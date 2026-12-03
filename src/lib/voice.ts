@@ -11,9 +11,9 @@ import { speakable } from './speech'
 // session early (Android does after short pauses), it restarts quietly.
 
 const PREF_KEY = 'gth_voice_name'
-export const MAX_LISTEN_MS = 20000
+export const MAX_LISTEN_MS = 45000
 const WAIT_FOR_SPEECH_MS = 10000
-const PAUSE_MS = 2600
+const PAUSE_MS = 3600
 
 // ── voices ──
 export function voicesReady(): Promise<SpeechSynthesisVoice[]> {

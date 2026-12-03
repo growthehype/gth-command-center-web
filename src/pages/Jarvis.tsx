@@ -344,6 +344,7 @@ export default function Jarvis() {
       onCommand: t => askRef.current(t),
       onError: m => { setNote(m); wakeRef.current?.stop(); wakeRef.current = null; setWakeOn(false) },
       quick: t => (musicRef.current?.active() ? quickMusic(t) : null),
+      busy: () => !!musicRef.current?.state.playing,
       onHint: () => {
         const m = musicRef.current
         if (!m?.active()) return

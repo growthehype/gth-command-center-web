@@ -189,6 +189,8 @@ export function startWake(opts: {
   quick?: (text: string) => string | null
   /** Something like "Jarvis" was just heard: a chance to turn music down before the command. */
   onHint?: () => void
+  /** Music is playing, so silence never comes. */
+  busy?: () => boolean
 }): WakeHandle {
   const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
   if (!SR) { opts.onError('"Hey Jarvis" needs Chrome or Edge on a computer. Tap the mic instead.'); return { stop() {}, pause() {}, resume() {} } }
@@ -209,9 +211,11 @@ export function startWake(opts: {
   const tick = window.setInterval(() => {
     if (!armedAt) return
     const now = Date.now()
-    // Over music the room is never silent, so a command also ends after a few seconds
-    if (command && (now - lastWord > 1400 || now - armedAt > 6000)) { const t = command; disarm(); opts.onCommand(t) }
-    else if (!command && now - armedAt > 8000) disarm()
+    // Room to think mid-sentence: a command ends after 3.5 s of quiet. Over music the
+    // room is never quiet, so then it also ends 10 s after "Hey Jarvis".
+    const busy = opts.busy?.() || false
+    if (command && (now - lastWord > 3500 || (busy && now - armedAt > 10000))) { const t = command; disarm(); opts.onCommand(t) }
+    else if (!command && now - armedAt > 12000) disarm()
   }, 150)
 
   const start = () => {
