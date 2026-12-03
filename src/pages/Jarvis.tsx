@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Mic, X, Settings2, Square, ArrowUp, Check, KeyRound, Radio, LayoutGrid, ArrowUpRight, Building2, Kanban, CheckSquare, Calendar, Inbox, Send, Bot, Receipt, Server, TrendingUp, Clock, HardDrive, Settings as Cog, Home, Music2, Play, Pause, SkipForward, SkipBack, Heart, ListMusic, Trash2 } from 'lucide-react'
+import { Mic, X, Settings2, Square, ArrowUp, Check, KeyRound, Radio, LayoutGrid, ArrowUpRight, Building2, Kanban, CheckSquare, Calendar, Inbox, Send, Bot, Receipt, Server, TrendingUp, Clock, HardDrive, Settings as Cog, Home, Music2, Play, Pause, SkipForward, SkipBack, Heart, ListMusic, Trash2, Sun, Moon, Cloud, CloudSun, CloudMoon, CloudFog, CloudRain, CloudSnow, CloudDrizzle, CloudLightning, Wind } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { useAppStore } from '@/lib/store'
 import { primeSpeech, listen, canListen, type ListenHandle } from '@/lib/voice'
@@ -150,6 +150,7 @@ export default function Jarvis() {
   const [links, setLinks] = useState<{ url: string; label: string }[]>([])
   const [live, setLive] = useState<Hud['oilers'] | null>(null)
   const [gameOpen, setGameOpen] = useState(false)
+  const [wxOpen, setWxOpen] = useState(false)
   const sports = live || hud?.oilers || null
   // While a game is on (or about to start), refresh the score every 30 seconds
   const gameSoon = !!sports?.today && !sports.today.result && new Date(sports.today.start).getTime() - Date.now() < 20 * 60000
@@ -454,7 +455,7 @@ export default function Jarvis() {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA') return
-      if (e.key === 'Escape') { if (gameOpen) setGameOpen(false); else if (card) setCard(null); else if (menu) setMenu(false); else if (agentOpen) setAgentOpen(null); else if (settings) setSettings(false); else if (stateRef.current === 'idle' || stateRef.current === 'boot') close(); else halt() }
+      if (e.key === 'Escape') { if (wxOpen) setWxOpen(false); else if (gameOpen) setGameOpen(false); else if (card) setCard(null); else if (menu) setMenu(false); else if (agentOpen) setAgentOpen(null); else if (settings) setSettings(false); else if (stateRef.current === 'idle' || stateRef.current === 'boot') close(); else halt() }
       if (e.code === 'Space' && stateRef.current !== 'boot') { e.preventDefault(); pushToTalk() }
     }
     window.addEventListener('keydown', onKey)
@@ -499,8 +500,8 @@ export default function Jarvis() {
         </div>
         <div className="jv-clock"><span>{time}</span><em>{date}</em></div>
         <div className="jv-topr">
-          {hud?.weather && <button className="jv-chip jv-chip-btn" onClick={() => { primeAudio(); ask("What's the weather looking like?") }} title={hud.weather.days.slice(0, 3).map(d => `${shortDate(d.date)}: ${d.high}° / ${d.low}°, ${d.sky}`).join('\n')}>{hud.weather.now.temp}° · {hud.weather.now.sky}</button>}
-          {sports && <GameStrip o={sports} onOpen={() => setGameOpen(true)} />}
+          {hud?.weather && <WeatherChip w={hud.weather} open={wxOpen} onToggle={() => { setGameOpen(false); setWxOpen(v => !v) }} />}
+          {sports && <GameStrip o={sports} onOpen={() => { setWxOpen(false); setGameOpen(v => !v) }} />}
           <span className={`jv-chip ${vstatus?.configured && vstatus.ok !== false ? 'is-ok' : ''}`}><i />Voice · {vstatus?.configured && vstatus.ok !== false ? voiceName : 'Device'}</span>
           <span className={`jv-chip ${wakeOn ? 'is-ok' : ''}`}><i />Wake word · {wakeOn ? 'On' : 'Off'}</span>
           <button className="jv-icon" onClick={() => { setMenu(m => !m); setSettings(false) }} aria-label="Open a section" aria-expanded={menu}><LayoutGrid size={16} /></button>
@@ -714,6 +715,7 @@ export default function Jarvis() {
         )
       })()}
 
+      {wxOpen && hud?.weather && <WeatherSheet w={hud.weather} onClose={() => setWxOpen(false)} onAsk={q => { setWxOpen(false); primeAudio(); ask(q) }} />}
       {gameOpen && sports && <GameSheet o={sports} now={clock} onClose={() => setGameOpen(false)} onAsk={q => { setGameOpen(false); primeAudio(); ask(q) }} />}
 
       {card && (() => {
@@ -834,9 +836,15 @@ const gameDay = (g: Game) => {
   return key(d) === key(t) ? 'Tonight' : key(d) === key(tm) ? 'Tomorrow' : d.toLocaleDateString('en-CA', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'America/Edmonton' })
 }
 const liveLabel = (g: Game) => g.live ? (g.live.clock === 'intermission' ? `${g.live.period.replace('period ', 'P')} · INT` : `${g.live.period.replace('period ', 'P').replace('overtime', 'OT').replace('shootout', 'SO')}${g.live.clock ? ` · ${g.live.clock}` : ''}`) : ''
-const Logo = ({ src, abbr, size = 22 }: { src?: string; abbr: string; size?: number }) => src
-  ? <img className="jv-tlogo" src={src} alt={abbr} width={size} height={size} loading="lazy" onError={e => { (e.currentTarget as HTMLImageElement).style.display = 'none' }} />
-  : <span className="jv-tlogo is-text" style={{ width: size, height: size }}>{abbr}</span>
+/** Team logo on a light plate, so dark logos (the Oilers' navy) stay readable on black. Uses the NHL's full-colour file. */
+const Logo = ({ src, abbr, size = 22 }: { src?: string; abbr: string; size?: number }) => {
+  const full = (src || '').replace(/_dark\.svg$/, '_light.svg')
+  return (
+    <span className="jv-tplate" style={{ width: size, height: size }} title={abbr}>
+      {full ? <img src={full} alt={abbr} loading="lazy" decoding="async" onError={e => { (e.currentTarget as HTMLImageElement).replaceWith(Object.assign(document.createElement('b'), { textContent: abbr })) }} /> : <b>{abbr}</b>}
+    </span>
+  )
+}
 
 /** The header scoreboard: tonight's game, the live score, or the next game. */
 export function GameStrip({ o, onOpen }: { o: Sports; onOpen: () => void }) {
@@ -848,9 +856,9 @@ export function GameStrip({ o, onOpen }: { o: Sports; onOpen: () => void }) {
   const scored = isLive || !!g.result
   return (
     <button className={`jv-game ${isLive ? 'is-live' : ''}`} onClick={onOpen} title="Game details">
-      <Logo src={away.l} abbr={away.a} size={20} />
+      <Logo src={away.l} abbr={away.a} size={24} />
       {scored ? <b className="jv-game-score">{away.s ?? 0}<i>–</i>{home.s ?? 0}</b> : <span className="jv-game-at">@</span>}
-      <Logo src={home.l} abbr={home.a} size={20} />
+      <Logo src={home.l} abbr={home.a} size={24} />
       <span className="jv-game-meta">{isLive ? <><i className="jv-live-dot" />{liveLabel(g) || 'Live'}</> : g.result ? 'Final' : `${gameDay(g)} ${gameTime(g)}`}</span>
     </button>
   )
@@ -897,6 +905,64 @@ export function GameSheet({ o, now, onClose, onAsk }: { o: Sports; now: Date; on
         <button onClick={() => onAsk("What's the betting line for the Oilers' next game?")}>Betting line</button>
         <button onClick={() => onAsk('Give me a quick Oilers preview for the next game')}>Preview</button>
         <a href="https://www.nhl.com/oilers/schedule" target="_blank" rel="noreferrer">NHL.com <ArrowUpRight size={12} /></a>
+      </div>
+    </div>
+  )
+}
+
+
+type Wx = NonNullable<Hud['weather']>
+/** A weather icon from the sky words; night icons after dark. */
+function WxIcon({ sky, size = 16, night = false }: { sky: string; size?: number; night?: boolean }) {
+  const k = (sky || '').toLowerCase()
+  const I = /thunder/.test(k) ? CloudLightning : /snow/.test(k) ? CloudSnow : /drizzle/.test(k) ? CloudDrizzle : /rain|shower/.test(k) ? CloudRain : /fog/.test(k) ? CloudFog
+    : /partly|mostly clear/.test(k) ? (night ? CloudMoon : CloudSun) : /cloud/.test(k) ? Cloud : night ? Moon : Sun
+  return <I size={size} strokeWidth={1.6} />
+}
+const isNight = () => { const h = Number(new Date().toLocaleString('en-CA', { hour: 'numeric', hour12: false, timeZone: 'America/Edmonton' })); return h < 7 || h >= 17 }
+const deg = (n: number) => `${n < 0 ? '−' : ''}${Math.abs(n)}°`
+const cap = (t: string) => t ? t[0].toUpperCase() + t.slice(1) : t
+
+export function WeatherChip({ w, open, onToggle }: { w: Wx; open: boolean; onToggle: () => void }) {
+  const today = w.days[0]
+  return (
+    <button className={`jv-wx ${open ? 'is-open' : ''}`} onClick={onToggle} aria-expanded={open} aria-label={`${deg(w.now.temp)}, ${w.now.sky}. Forecast`}>
+      <span className="jv-wx-ic"><WxIcon sky={w.now.sky} size={17} night={isNight()} /></span>
+      <b>{deg(w.now.temp)}</b>
+      <span className="jv-wx-t">{cap(w.now.sky)}{today && <em>H {deg(today.high)} · L {deg(today.low)}</em>}</span>
+    </button>
+  )
+}
+
+export function WeatherSheet({ w, onClose, onAsk }: { w: Wx; onClose: () => void; onAsk: (q: string) => void }) {
+  const today = w.days[0]
+  const all = w.days.flatMap(d => [d.high, d.low])
+  const lo = Math.min(...all), hi = Math.max(...all), span = Math.max(1, hi - lo)
+  return (
+    <div className="jv-wsheet" role="dialog" aria-label={`Weather in ${w.place}`}>
+      <button className="jv-icon jv-agent-x" onClick={onClose} aria-label="Close"><X size={15} /></button>
+      <p className="jv-ws-place">{w.place}</p>
+      <div className="jv-ws-now">
+        <span className="jv-ws-ic"><WxIcon sky={w.now.sky} size={44} night={isNight()} /></span>
+        <strong>{deg(w.now.temp)}</strong>
+        <div><b>{cap(w.now.sky)}</b><em>Feels like {deg(w.now.feels_like)}</em>{typeof (w.now as any).wind_kmh === 'number' && <em><Wind size={11} /> {(w.now as any).wind_kmh} km/h</em>}</div>
+      </div>
+      {today && <p className="jv-ws-today">Today {deg(today.high)} / {deg(today.low)}{(today as any).snow_cm ? ` · ${(today as any).snow_cm} cm snow` : ''}{(today as any).chance_of_precip ? ` · ${(today as any).chance_of_precip}% chance of precipitation` : ''}</p>}
+      <ul className="jv-ws-days">
+        {w.days.map((d, i) => (
+          <li key={d.date}>
+            <span>{i === 0 ? 'Today' : new Date(d.date + 'T12:00:00').toLocaleDateString('en-CA', { weekday: 'short' })}</span>
+            <WxIcon sky={d.sky} size={18} />
+            <em>{deg(d.low)}</em>
+            <i className="jv-ws-bar"><s style={{ left: `${((d.low - lo) / span) * 100}%`, right: `${100 - ((d.high - lo) / span) * 100}%` }} /></i>
+            <b>{deg(d.high)}</b>
+          </li>
+        ))}
+      </ul>
+      <div className="jv-card-acts jv-gs-acts">
+        <button onClick={() => onAsk("What's the weather looking like this weekend?")}>Weekend</button>
+        <button onClick={() => onAsk('Do I need to plan around the weather this week?')}>Plan my week</button>
+        <a href="https://www.theweathernetwork.com/en/city/ca/alberta/sherwood-park/current" target="_blank" rel="noreferrer">Full forecast <ArrowUpRight size={12} /></a>
       </div>
     </div>
   )
