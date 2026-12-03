@@ -49,13 +49,14 @@ export async function recurringRevenue(userId: string) {
   return { mrr: Math.round(total * 100) / 100, arr: Math.round(total * 12 * 100) / 100, paying_clients: rows.length, by_client: rows }
 }
 
-/** Money collected per month since the first invoice (before GST is not split out: invoice totals). */
+/** Paid invoices per month (by invoice date, totals include GST) since the first invoice. */
 export async function growth(userId: string) {
   const sb = getAdminClient()
   const { data } = await sb.from('invoices').select('amount, status, sent_date, paid_at').eq('user_id', userId).eq('status', 'paid')
   const byMonth = new Map<string, number>()
   for (const i of data || []) {
-    const d = i.paid_at ? dayOf(new Date(i.paid_at)) : String(i.sent_date || '').slice(0, 10)
+    // By invoice date: older invoices were marked paid in bulk when the CRM was set up, so paid_at would bunch them into one month
+    const d = /^\d{4}-\d{2}/.test(String(i.sent_date || '')) ? String(i.sent_date) : i.paid_at ? dayOf(new Date(i.paid_at)) : ''
     if (!/^\d{4}-\d{2}/.test(d)) continue
     const m = d.slice(0, 7)
     byMonth.set(m, (byMonth.get(m) || 0) + Number(i.amount || 0))
