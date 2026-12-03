@@ -67,6 +67,8 @@ const CLOSER_REPLIES = ['Anytime, sir.', "You're welcome. I'll be here.", 'Very 
 
 /** Daily routines (Snax and Opie) show as one line, not five rows. */
 const isRoutine = (t: string) => /^(snax|opie)\b/i.test(t || '')
+/** Phones (Android especially) let only one thing use the mic at a time, so the sound meter stays off there. */
+const MOBILE = typeof navigator !== 'undefined' && (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || ((navigator as any).maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)))
 const SHORT_ROLE: Record<string, string> = { fatima: 'Executive Assistant', amara: 'Finance Director', carlos: 'Creative Director', leo: 'Business Development', nia: 'Communications', kenji: 'Technical Director', zara: 'Account Director' }
 const SUGGESTIONS = ['Recap today', 'Are the Oilers playing tonight?', 'Play some Drake', "What's on my calendar today?", "What's outstanding today?", 'Break down revenue for the last 60 days', "What's our MRR?", 'What did the team do this week?']
 const PROBLEM: Record<string, string> = {
@@ -450,11 +452,13 @@ export default function Jarvis() {
     wakeRef.current?.pause()
     primeAudio(); primeSpeech()
     setError(''); setHeard(''); setState('listening')
-    listenRef.current = listen({
+    // Phones need a moment to hand the mic over from the "Hey Jarvis" listener
+    const begin = () => { if (stateRef.current !== 'listening') return; listenRef.current = listen({
       onUpdate: t => setHeard(t),
       onDone: t => { listenRef.current = null; if (t) ask(t); else backToIdle() },
       onError: m => { listenRef.current = null; setError(m); backToIdle() },
-    })
+    }) }
+    if (MOBILE && wakeRef.current) window.setTimeout(begin, 350); else begin()
   }
 
   /** Turn on the mic meter and "Hey Jarvis". Runs on its own once the mic was allowed before. */
@@ -462,7 +466,7 @@ export default function Jarvis() {
     if (voiceOn.current) return
     voiceOn.current = true
     setNeedsMic(false)
-    openMicMeter()
+    if (!MOBILE) openMicMeter()
     if (loadPrefs().wake) startWakeWord()
   }, [startWakeWord])
 

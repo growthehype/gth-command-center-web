@@ -217,6 +217,7 @@ export function startWake(opts: {
   let lastWord = 0
   let restartTimer: number | undefined
   let armWindow = 0
+  let langNow = 'en-CA'
   // Loudness gate: remember how loud Omar was when he said "Jarvis", then ignore
   // speech that is much quieter (a whisper next to him, a TV, someone across the room).
   const samples: { t: number; v: number }[] = []
@@ -247,12 +248,18 @@ export function startWake(opts: {
     full = ''; consumed = 0
     if (armedAt) { carry = command; wakeIdx = 0 }
     rec = new SR()
-    rec.lang = 'en-CA'
+    rec.lang = langNow
     rec.continuous = true
     rec.interimResults = true
     rec.onresult = (e: any) => {
+      // Android repeats earlier phrases inside later results: keep only results that add new words
       let out = ''
-      for (let i = 0; i < e.results.length; i++) out += String(e.results[i][0].transcript || '')
+      for (let i = 0; i < e.results.length; i++) {
+        const t = String(e.results[i][0].transcript || '').trim()
+        if (!t) continue
+        if (out && t.toLowerCase().startsWith(out.toLowerCase())) out = t
+        else if (!out.toLowerCase().endsWith(t.toLowerCase())) out = `${out} ${t}`.trim()
+      }
       full = out
       heardSome = true
       const prevWord = lastWord
@@ -276,6 +283,7 @@ export function startWake(opts: {
       if (q) { disarm(); opts.onCommand(q) }
     }
     rec.onerror = (e: any) => {
+      if (e?.error === 'language-not-supported') langNow = 'en-US'
       if (usedTrack && !['no-speech', 'aborted'].includes(e?.error)) trackBad = true
       if (e?.error === 'not-allowed' || e?.error === 'service-not-allowed') { stopped = true; opts.onError('Allow microphone access for this site to use "Hey Jarvis".') }
     }

@@ -138,9 +138,10 @@ export function listen(opts: { onUpdate: (text: string, msLeft: number) => void;
     opts.onDone(send ? text() : '')
   }
 
+  let langNow = 'en-CA'
   const start = () => {
     rec = new SR()
-    rec.lang = 'en-CA'
+    rec.lang = langNow
     rec.continuous = true
     rec.interimResults = true
     rec.maxAlternatives = 1
@@ -159,6 +160,7 @@ export function listen(opts: { onUpdate: (text: string, msLeft: number) => void;
       opts.onUpdate(text(), Math.max(0, MAX_LISTEN_MS - (Date.now() - started)))
     }
     rec.onerror = (e: any) => {
+      if (e?.error === 'language-not-supported') langNow = 'en-US'
       if (e?.error === 'not-allowed' || e?.error === 'service-not-allowed') { finished = true; if (tick) clearInterval(tick); opts.onError('Allow microphone access for this site, then tap the mic again.'); return }
       // 'no-speech' and 'aborted' are handled by our own timers
     }
