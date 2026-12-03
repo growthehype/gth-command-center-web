@@ -587,6 +587,7 @@ async function updateInvoice(userId: string, a: Args) {
   if (rows.length > 1) throw new ToolError(`Several invoices match: ${rows.map(r => `${r.num} ${money(r.amount)} (${r.status})`).join('; ')}. Say the invoice number.`)
   const inv = rows[0]
   const patch: any = {}
+  if (a.status === 'paid' && inv.status === 'paid' && !a.paid_date && !a.due_date) return { updated: false, invoice: inv.num, client: names.get(inv.client_id) || null, note: `${inv.num} is already marked paid (${String(inv.paid_at || '').slice(0, 10)}). Nothing changed.` }
   if (a.status === 'paid') {
     if (inv.status === 'draft') throw new ToolError(`${inv.num} is still a draft (not sent). It can't be marked paid until it has been sent.`)
     const d = date(a.paid_date, 'paid_date') || today()
