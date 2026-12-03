@@ -91,6 +91,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
     // File a document on a client (base64), with its text and a short summary for Claude
     // Self-check: billing check for a client and the PDFs Claudia would attach (nothing is emailed)
+    // Draft (never send) an invoice email from Omar's Gmail, proofread by Amara
+    if (body.draftInvoiceEmail) {
+      const { emailInvoices } = await import('./agent/_lib/billing')
+      const f = body.draftInvoiceEmail
+      const { data: cl } = await sb.from('clients').select('id, user_id, name, email, contact').eq('id', String(f.clientId)).single()
+      if (!cl) return res.status(404).json({ error: 'Client not found' })
+      try { return res.status(200).json(await emailInvoices(cl.user_id, cl, { invoices: (f.invoices || []).map(String), subject: String(f.subject || ''), message: String(f.message || ''), mode: 'draft' })) } catch (e: any) { return res.status(400).json({ error: e.message }) }
+    }
     if (body.billingTest) {
       const { billingCheck, invoicePdfFor } = await import('./agent/_lib/billing')
       const { data: cl } = await sb.from('clients').select('id, user_id, name, email, contact').eq('id', String(body.billingTest)).single()
