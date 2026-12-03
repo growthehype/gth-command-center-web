@@ -112,7 +112,7 @@ async function resolveClient(userId: string, ref: any, required = true, strict =
 }
 
 import { priceEstimate, RATE_CARD_TEXT } from './rate-card'
-import { businessRecap, recurringRevenue, growth, type Period } from './recap'
+import { businessRecap, recurringRevenue, growth, revenueByMonth, type Period } from './recap'
 import { agentReport } from './team'
 import { billingCheck, createInvoices, emailInvoices } from './billing'
 
@@ -333,6 +333,12 @@ export const TOOLS = [
       paid_date: { type: 'string', description: 'YYYY-MM-DD, defaults to today' },
       due_date: { type: 'string', description: 'YYYY-MM-DD' },
     } },
+  },
+  {
+    name: 'revenue_by_month',
+    description: 'All revenue month by month, not only recurring: every invoice sent or paid in each month, the total, how much is paid and still owing, recurring (retainers and hosting) versus project work, and a breakdown by client. Use for "what did we bring in the last 60 days", "break down November", "revenue by month". months = how many months back including this one (default 3).',
+    inputSchema: { type: 'object', properties: { months: { type: 'number' } } },
+    annotations: { readOnlyHint: true },
   },
   {
     name: 'billing_check',
@@ -968,6 +974,7 @@ export async function callTool(userId: string, name: string, args: Args) {
     case 'add_client': return addClient(userId, args)
     case 'list_invoices': return listInvoices(userId, args)
     case 'update_invoice': return updateInvoice(userId, args)
+    case 'revenue_by_month': return revenueByMonth(userId, Number(args.months) || 3)
     case 'billing_check': { const c = await resolveClient(userId, args.client); try { return await billingCheck(userId, c) } catch (e: any) { throw new ToolError(e.message) } }
     case 'create_invoices': { const c = await resolveClient(userId, args.client); try { return { created: await createInvoices(userId, c, Array.isArray(args.items) ? args.items : []) } } catch (e: any) { throw new ToolError(e.message) } }
     case 'email_invoices': {

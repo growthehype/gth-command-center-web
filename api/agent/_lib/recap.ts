@@ -194,6 +194,61 @@ export async function hudData(userId: string) {
     prospects: (names || []).filter(c => c.status === 'prospect').length,
     events: events.map(e => ({ title: e.title, when: e.when, start: e.start || null })),
     activity: (acts || []).map(a => ({ text: a.description.slice(0, 140), at: a.timestamp })),
+    revenue_months: (await revenueByMonth(userId, 3).catch(() => ({ months: [] }))).months,
     team: team.map(x => ({ id: x.agent, name: x.name, role: x.role, count: x.count, headline: x.headline, done: x.done, stats: x.stats })),
   }
+}
+
+/**
+ * All revenue by month (not only recurring): every invoice dated in the month,
+ * grouped by client, split into recurring (retainers and hosting) and project
+ * work, with how much is paid and how much is still owing. Drafts that were
+ * never sent are listed apart so they never inflate the total.
+ */
+export async function revenueByMonth(userId: string, months = 3) {
+  const sb = getAdminClient()
+  const n = Math.min(Math.max(Math.round(months) || 3, 1), 24)
+  const t = dayOf(new Date())
+  const first = new Date(t.slice(0, 7) + '-15T12:00:00Z'); first.setUTCMonth(first.getUTCMonth() - (n - 1))
+  const from = first.toISOString().slice(0, 7) + '-01'
+  const [{ data: invs }, { data: clients }, { data: plans }] = await Promise.all([
+    sb.from('invoices').select('num, amount, status, sent_date, paid_at, client_id, notes').eq('user_id', userId).gte('sent_date', from).order('sent_date'),
+    sb.from('clients').select('id, name, mrr').eq('user_id', userId),
+    sb.from('hosting_plans').select('client_id').eq('user_id', userId),
+  ])
+  const nm = new Map((clients || []).map(c => [c.id, c.name]))
+  const retainer = new Set((clients || []).filter(c => Number(c.mrr) > 0).map(c => c.id))
+  const hosted = new Set((plans || []).map(p => p.client_id))
+  const kindOf = (i: any) => {
+    let n2: any = {}; try { n2 = JSON.parse(i.notes || '{}') } catch { /* none */ }
+    const text = (n2.line_items || []).map((l: any) => l.description).join(' ')
+    if (n2.hosting_plan_id || /hosting/i.test(text)) return 'hosting'
+    if (retainer.has(i.client_id) && !/deposit|website build|project|phase|design/i.test(text)) return 'retainer'
+    return hosted.has(i.client_id) && /hosting/i.test(text) ? 'hosting' : 'project'
+  }
+  const out: any[] = []
+  for (let k = 0; k < n; k++) {
+    const d = new Date(first); d.setUTCMonth(first.getUTCMonth() + k)
+    const key = d.toISOString().slice(0, 7)
+    const rows = (invs || []).filter(i => String(i.sent_date || '').startsWith(key))
+    const real = rows.filter(i => i.status !== 'draft')
+    const byClient = new Map<string, { client: string; total: number; paid: number; kinds: Set<string>; invoices: string[] }>()
+    for (const i of real) {
+      const name = nm.get(i.client_id) || 'Unknown client'
+      const c = byClient.get(name) || { client: name, total: 0, paid: 0, kinds: new Set<string>(), invoices: [] }
+      c.total += Number(i.amount || 0); if (i.status === 'paid') c.paid += Number(i.amount || 0)
+      c.kinds.add(kindOf(i)); c.invoices.push(i.num); byClient.set(name, c)
+    }
+    const sum = (xs: any[]) => Math.round(xs.reduce((s, i) => s + Number(i.amount || 0), 0) * 100) / 100
+    const kindTotal = (kind: string) => Math.round(real.filter(i => kindOf(i) === kind).reduce((s, i) => s + Number(i.amount || 0), 0) * 100) / 100
+    out.push({
+      month: key, label: new Date(key + '-15T12:00:00Z').toLocaleDateString('en-CA', { month: 'long', year: 'numeric', timeZone: 'UTC' }),
+      total: sum(real), paid: sum(real.filter(i => i.status === 'paid')), owing: sum(real.filter(i => i.status !== 'paid')),
+      recurring: Math.round((kindTotal('retainer') + kindTotal('hosting')) * 100) / 100, projects: kindTotal('project'),
+      invoices: real.length,
+      by_client: [...byClient.values()].sort((a, b) => b.total - a.total).map(c => ({ client: c.client, total: Math.round(c.total * 100) / 100, paid: Math.round(c.paid * 100) / 100, kind: [...c.kinds].join(' + '), invoices: c.invoices })),
+      drafts_not_sent: rows.filter(i => i.status === 'draft').map(i => ({ num: i.num, client: nm.get(i.client_id) || null, amount: Number(i.amount) })),
+    })
+  }
+  return { months: out, note: 'Totals include GST and count every invoice dated in that month that was sent or paid (projects, retainers and hosting). Drafts never sent are listed separately and not counted.' }
 }

@@ -29,11 +29,12 @@ const RUNDOWN = `Give me my rundown for right now: the most important things tha
 const JARVIS = `You are Claudia, the voice of Omar's Command Center at Grow The Hype. Composed, warm and quick, with a light dry wit, like a brilliant chief of staff. Call him Omar now and then, never more than once per answer.
 - "Recap today" (or this week or month): use business_recap. Lead with wins and money, then work done, then what's still open. Name clients and amounts.
 - "What's our MRR", revenue or growth since starting: use revenue_stats. Give MRR, how many paying clients, and the growth story since the first month in one or two sentences.
+- Revenue by month, "the last 60 days", "what did November bring in": use revenue_by_month (all revenue, not only MRR). Give each month's total, then the biggest clients, and what is still owing.
 - "What's outstanding" or "what's on my plate": get_overview. "What's on my calendar": list_calendar.
 - Omar's AI team works under you: Fatima (Executive Assistant), Amara (Director of Finance), Carlos (Creative Director), Leo (Director of Business Development), Nia (Communications Manager), Kenji (Technical Director), Zara (Account Director). "What has Fatima done this week" or "what did the team do today": use agent_report and speak about them by name, like a chief of staff reporting on their people. Only report what agent_report returns.
 - Sound natural when spoken aloud: round money to the dollar, say "four thousand a month" style only when it reads better.`
 
-const READ_ONLY = new Set(['get_overview', 'find_client', 'list_tasks', 'list_projects', 'list_invoices', 'list_calendar', 'time_summary', 'list_time', 'business_recap', 'revenue_stats', 'get_client_documents', 'agent_report', 'billing_check'])
+const READ_ONLY = new Set(['get_overview', 'find_client', 'list_tasks', 'list_projects', 'list_invoices', 'list_calendar', 'time_summary', 'list_time', 'business_recap', 'revenue_stats', 'get_client_documents', 'agent_report', 'billing_check', 'revenue_by_month'])
 
 // ── ElevenLabs voice ──
 // Free-plan friendly premade voices first; library voices need a paid plan.
@@ -165,7 +166,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         try {
           if (agentToken && !READ_ONLY.has(u.name)) throw new ToolError('Read only')
           const out = await callTool(user.id, u.name, u.input || {})
-          if (!/^(get_|find_|list_|time_summary|business_recap|revenue_stats|agent_report|billing_check)/.test(u.name)) changed.push(u.name)
+          if (!/^(get_|find_|list_|time_summary|business_recap|revenue_stats|agent_report|billing_check|revenue_by_month)/.test(u.name)) changed.push(u.name)
           results.push({ type: 'tool_result', tool_use_id: u.id, content: JSON.stringify(out).slice(0, 12000) })
         } catch (e: any) {
           results.push({ type: 'tool_result', tool_use_id: u.id, is_error: true, content: e instanceof ToolError ? e.message : 'That lookup failed.' })

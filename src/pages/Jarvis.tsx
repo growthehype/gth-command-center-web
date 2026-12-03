@@ -21,6 +21,7 @@ type Hud = {
   active_clients: number; prospects: number; leads_contacted: number; emails_to_approve: number
   events: { title: string; when: string; start: string | null }[]
   activity: { text: string; at: string }[]
+  revenue_months?: { month: string; label: string; total: number; paid: number; owing: number; recurring: number; projects: number; invoices: number; by_client: { client: string; total: number; paid: number; kind: string; invoices: string[] }[]; drafts_not_sent: { num: string; client: string | null; amount: number }[] }[]
   team?: { id: AgentKey; name: string; role: string; count: number; headline: string; done: string[]; stats: Record<string, string | number> }[]
 }
 type Turn = { role: 'user' | 'assistant'; content: string }
@@ -50,7 +51,7 @@ function navTarget(q: string): string | null {
   return hit ? hit[1] : null
 }
 const SHORT_ROLE: Record<string, string> = { fatima: 'Executive Assistant', amara: 'Finance Director', carlos: 'Creative Director', leo: 'Business Development', nia: 'Communications', kenji: 'Technical Director', zara: 'Account Director' }
-const SUGGESTIONS = ['Recap today', "What's on my calendar today?", "What's outstanding today?", "What's our MRR since starting?", 'What did the team do this week?']
+const SUGGESTIONS = ['Recap today', "What's on my calendar today?", "What's outstanding today?", 'Break down revenue for the last 60 days', "What's our MRR?", 'What did the team do this week?']
 const PROBLEM: Record<string, string> = {
   no_key: "Using the device voice. Add your ElevenLabs key in settings for Claudia's voice.",
   bad_key: 'ElevenLabs rejected the saved key. Paste a new one in settings.',
@@ -110,6 +111,7 @@ export default function Jarvis() {
   const [clock, setClock] = useState(new Date())
   const [agentOpen, setAgentOpen] = useState<AgentKey | null>(null)
   const [menu, setMenu] = useState(false)
+  const [revMonth, setRevMonth] = useState('')
   const tick = Math.floor(clock.getTime() / 7000)
   const wakeRef = useRef<WakeHandle | null>(null)
   const listenRef = useRef<ListenHandle | null>(null)
@@ -383,18 +385,34 @@ export default function Jarvis() {
               {hud.next_renewal?.renews && <div className="jv-row"><span>Next renewal · {hud.next_renewal.client}</span><b>{shortDate(hud.next_renewal.renews)}</b></div>}
             </>}
           </Panel>
-          <Panel label="Growth" to={() => go('financials')} meta={hud?.first_month ? `Since ${new Date(hud.first_month + '-15').toLocaleDateString('en-CA', { month: 'short', year: 'numeric' })}` : ''}>
-            {!hud ? <Skel /> : <>
-              <div className="jv-row is-top"><span>Collected since the start</span><b>{money(hud.collected_since_start)}</b></div>
-              {hud.monthly.length > 1 && (
-                <div className="jv-bars" role="img" aria-label="Money collected each month">
-                  {hud.monthly.map(m => <span key={m.month} title={`${m.month}: ${money(m.collected)}`}><i style={{ height: `${Math.max(3, (m.collected / maxMonth) * 100)}%` }} /><em>{new Date(m.month + '-15').toLocaleDateString('en-CA', { month: 'narrow' })}</em></span>)}
+          <Panel label="Revenue" to={() => go('financials')} meta={hud?.revenue_months?.length ? `Last ${hud.revenue_months.length} months` : ''}>
+            {!hud ? <Skel /> : (() => {
+              const ms = hud.revenue_months || []
+              if (!ms.length) return <p className="jv-quiet">No invoices yet.</p>
+              const sel = ms.find(m => m.month === revMonth) || ms[ms.length - 1]
+              const maxM = Math.max(1, ...ms.map(m => m.total))
+              return <>
+                <div className="jv-rev-tabs" role="tablist">
+                  {ms.map(m => (
+                    <button key={m.month} role="tab" aria-selected={m.month === sel.month} className={m.month === sel.month ? 'is-on' : ''} onClick={() => setRevMonth(m.month)}>
+                      <i style={{ height: `${Math.max(6, (m.total / maxM) * 100)}%` }} />
+                      <span>{new Date(m.month + '-15').toLocaleDateString('en-CA', { month: 'short' })}</span>
+                      <b>{money(m.total)}</b>
+                    </button>
+                  ))}
                 </div>
-              )}
-              {hud.wins_this_month.length > 0 && <ul className="jv-wins">{hud.wins_this_month.slice(0, 2).map((w, i) => <li key={i}>{winLine(w)}</li>)}</ul>}
-              <div className="jv-row"><span>Tasks done this month</span><b>{hud.tasks_done_this_month}</b></div>
-              <div className="jv-row"><span>Leads contacted</span><b>{hud.leads_contacted}</b></div>
-            </>}
+                <div className="jv-rev-split" aria-label={`${money(sel.paid)} paid, ${money(sel.owing)} owing`}>
+                  <i style={{ width: `${sel.total ? (sel.paid / sel.total) * 100 : 0}%` }} />
+                </div>
+                <div className="jv-rev-legend"><span><em className="is-paid" />Paid {money(sel.paid)}</span>{sel.owing > 0 && <span><em />Owing {money(sel.owing)}</span>}<span className="jv-rev-kind">Recurring {money(sel.recurring)} · Projects {money(sel.projects)}</span></div>
+                <ul className="jv-mrr jv-rev-list">{sel.by_client.slice(0, 4).map(c => (
+                  <li key={c.client}><span>{c.client}<em>{c.kind === 'project' ? 'Project' : c.kind === 'hosting' ? 'Hosting' : c.kind === 'retainer' ? 'Retainer' : c.kind.replace(/\b\w/g, x => x.toUpperCase())} · {c.invoices.join(', ')}</em></span><b>{money(c.total)}</b></li>
+                ))}{!sel.by_client.length && <li><span>Nothing invoiced in {sel.label} yet.</span></li>}</ul>
+                {sel.by_client.length > 4 && <p className="jv-more is-flush">+{sel.by_client.length - 4} more clients</p>}
+                {sel.drafts_not_sent.length > 0 && <p className="jv-note is-left">{sel.drafts_not_sent.length} draft{sel.drafts_not_sent.length === 1 ? '' : 's'} not sent ({money(sel.drafts_not_sent.reduce((t, d) => t + d.amount, 0))}) not counted</p>}
+                <div className="jv-row"><span>Collected since {hud.first_month ? new Date(hud.first_month + '-15').toLocaleDateString('en-CA', { month: 'short', year: 'numeric' }) : 'the start'}</span><b>{money(hud.collected_since_start)}</b></div>
+              </>
+            })()}
           </Panel>
         </aside>
       </main>

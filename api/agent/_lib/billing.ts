@@ -49,14 +49,20 @@ export async function billingCheck(userId: string, client: { id: string; name: s
   const used = new Set<string>()
   const matched: { payment: Payment; invoice: string }[] = []
   const unmatched: Payment[] = []
-  // Pair each payment with an invoice of the same amount, closest date first
-  for (const p of payments) {
-    const candidates = invoices.filter(i => !used.has(i.id) && Math.abs(i.amount - p.amount) < 0.01)
-      .map(i => ({ i, gap: daysBetween(p.date, (i.paid_at ? dayOf(new Date(i.paid_at)) : i.sent_date) || p.date) }))
-      .filter(x => x.gap <= 75).sort((a, b) => a.gap - b.gap)
-    if (candidates[0]) { used.add(candidates[0].i.id); matched.push({ payment: p, invoice: candidates[0].i.num }) }
-    else unmatched.push(p)
+  // Pair payments and invoices of the same amount, closest dates first across all of them
+  const pairs: { p: Payment; i: any; gap: number }[] = []
+  for (const p of payments) for (const i of invoices) {
+    if (Math.abs(i.amount - p.amount) >= 0.01) continue
+    const gap = daysBetween(p.date, (i.paid_at ? dayOf(new Date(i.paid_at)) : i.sent_date) || p.date)
+    if (gap <= 75) pairs.push({ p, i, gap })
   }
+  pairs.sort((a, b) => a.gap - b.gap)
+  const paidUsed = new Set<Payment>()
+  for (const x of pairs) {
+    if (used.has(x.i.id) || paidUsed.has(x.p)) continue
+    used.add(x.i.id); paidUsed.add(x.p); matched.push({ payment: x.p, invoice: x.i.num })
+  }
+  for (const p of payments) if (!paidUsed.has(p)) unmatched.push(p)
   const byNum = new Map(invoices.map(i => [i.num, i]))
   const paidButNotMarked = matched.filter(m => byNum.get(m.invoice)?.status !== 'paid').map(m => ({ invoice: m.invoice, status: byNum.get(m.invoice)!.status, paid_on: m.payment.date, amount: money(m.payment.amount) }))
   const suggestions: string[] = []
