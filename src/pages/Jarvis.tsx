@@ -53,6 +53,15 @@ function navTarget(q: string): string | null {
   const hit = NAV_WORDS.find(([re]) => re.test(m[1]))
   return hit ? hit[1] : null
 }
+/** "Thanks, we're good", "that's all", "perfect, thank you": a wrap-up, not a new request. */
+const CLOSER = /\b(thanks?|thank you|thx|cheers|appreciate it|we'?re good|we are good|i'?m good|all good|that'?s (all|it|everything)|nothing else|no worries|not to worry|never ?mind|sounds good|got it|perfect|good stuff|that'?s great|awesome)\b/i
+const ASKS = /\b(what|what's|how|when|where|who|which|why|can you|could you|would you|will you|please|add|mark|send|create|draft|email|schedule|book|update|change|remind|move|cancel|delete|remove|set|log|play|open|show|tell me|check|find|give me|make)\b/i
+export function isCloser(q: string) {
+  const t = q.toLowerCase().replace(/^(hey |ok |okay )?(jarvis|claudia)[,\s]*/, '').trim()
+  return t.split(/\s+/).length <= 12 && CLOSER.test(t) && !ASKS.test(t)
+}
+const CLOSER_REPLIES = ['Anytime, sir.', "You're welcome. I'll be here.", 'Very good, sir.', 'Of course. Standing by.', 'Glad to help.']
+
 const SHORT_ROLE: Record<string, string> = { fatima: 'Executive Assistant', amara: 'Finance Director', carlos: 'Creative Director', leo: 'Business Development', nia: 'Communications', kenji: 'Technical Director', zara: 'Account Director' }
 const SUGGESTIONS = ['Recap today', 'Play some Drake', "What's on my calendar today?", "What's outstanding today?", 'Break down revenue for the last 60 days', "What's our MRR?", 'What did the team do this week?']
 const PROBLEM: Record<string, string> = {
@@ -242,6 +251,15 @@ export default function Jarvis() {
     if (nav) { go(nav); return }
     const mc = musicCommand(q, !!musicRef.current?.active())
     if (mc) { runMusic(mc, q); return }
+    if (isCloser(q)) {
+      // A thank-you gets a short reply, no lookups and no new topics
+      const line = CLOSER_REPLIES[Math.floor(Math.random() * CLOSER_REPLIES.length)]
+      stopJarvis(); wakeRef.current?.pause()
+      setError(''); setHeard(q); setAnswer(line); setChunk({ i: -1, parts: [] })
+      setHistory(h => [...h, { role: 'user' as const, content: q }, { role: 'assistant' as const, content: line }].slice(-8))
+      await say(line)
+      return
+    }
     stopJarvis(); listenRef.current?.stop(false); listenRef.current = null
     wakeRef.current?.pause()
     const my = ++reqRef.current

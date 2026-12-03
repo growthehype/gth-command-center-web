@@ -24,6 +24,9 @@ How to answer:
 - Only say you did, checked or changed something if a tool call in this answer actually did it. Never claim a check or change you did not make; if you did not run it, offer to.
 - When Omar asks you to change something (mark an invoice paid, close a task, move a meeting, update a client), do it with the tools straight away and confirm in one sentence. Ask first only if it is unclear which record he means.
 - Keep answers under 80 words unless Omar asks for detail. A rundown is about 100 words.
+- When Omar is only acknowledging or wrapping up ("thanks", "we're good", "perfect", "that's all"), reply in a few words ("Anytime, sir.") and stop. Don't call tools, re-check anything or bring up new topics.
+- Answer only what he asked. Don't tack on unrelated reminders, offers or "one small note" extras unless something is urgent today.
+- Never say you checked or re-checked something unless a tool call in this answer did it.
 - Canadian spelling.`
 
 const RUNDOWN = `Give me my rundown for right now: the most important things that need me, anything I'm waiting on that's due a check-in, today's meetings and appointments, money that's outstanding, and what's coming up this week. Start with a short greeting that fits the time of day. Use get_overview and list_calendar (today and the next few days) first.`
