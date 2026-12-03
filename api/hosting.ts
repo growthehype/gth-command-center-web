@@ -99,6 +99,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (!cl) return res.status(404).json({ error: 'Client not found' })
       try { return res.status(200).json(await emailInvoices(cl.user_id, cl, { invoices: (f.invoices || []).map(String), subject: String(f.subject || ''), message: String(f.message || ''), mode: 'draft' })) } catch (e: any) { return res.status(400).json({ error: e.message }) }
     }
+    // Create invoices for a client (e.g. past months paid without an invoice). Never emails anything.
+    if (body.createInvoices) {
+      const { createInvoices } = await import('./agent/_lib/billing')
+      const f = body.createInvoices
+      const { data: cl } = await sb.from('clients').select('id, user_id, name, email, contact').eq('id', String(f.clientId)).single()
+      if (!cl) return res.status(404).json({ error: 'Client not found' })
+      try { return res.status(200).json({ created: await createInvoices(cl.user_id, cl, f.items || []) }) } catch (e: any) { return res.status(400).json({ error: e.message }) }
+    }
     if (body.billingTest) {
       const { billingCheck, invoicePdfFor } = await import('./agent/_lib/billing')
       const { data: cl } = await sb.from('clients').select('id, user_id, name, email, contact').eq('id', String(body.billingTest)).single()
