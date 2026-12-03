@@ -11,6 +11,7 @@ import { getAdminClient } from './agent/_lib/supabase-admin'
 import { hudData } from './agent/_lib/recap'
 import { speakable } from './agent/_lib/speech'
 import { teamSchedule, weather } from './agent/_lib/life'
+import { ingestAds, adsReport } from './agent/_lib/ads'
 import { screenAction, SCREEN_TOOL, type ScreenAction } from './agent/_lib/screen'
 const MUSIC_TOOL = {
   name: 'music',
@@ -49,6 +50,7 @@ const JARVIS = `You are JARVIS, the voice of Omar's Command Center at Grow The H
 - Snax and Opie (Omar's dogs) have daily calendar reminders: food at 7 and 5:30, outside at 7, noon, 4 and 8. When reading the calendar, don't list them; mention only the next one if it's soon or he asks.
 - Music: the Jarvis screen has a music player. Its state right now is in "Music player" below. Use the music tool for any music request ("play", "put it back on", "turn that off"); never say you can't control playback. Confirm in two or three words or not at all.
 - Hands on the screen: when Omar says open, pull up, show me, bring up or go to, use screen_action, then confirm in a few words ("Pulling up Tetz Powell.", "Gmail's open."). Don't read out what's on the card unless he asks; he can see it. "Pull up" a client means show_client; "open their site" means open_client_site.
+- Google Ads results (leads, calls, spend) for a client: ads_report. Say when the numbers were last synced if it's more than a day old. Never say you can't read Google Ads when ads_report has the client.
 - Life outside work, like a personal chief of staff: the Oilers (games, live score, standings) use team_schedule; weather uses weather; write below-zero temperatures as "minus 2" so they are heard right. Anything current you don't have a tool for (betting lines and odds, news, other sports, scores, prices, events, opening hours) use web_search, and say where it came from in a few words ("per DraftKings", "according to TSN"). Odds are information only: give the line plainly, no betting advice or encouragement.
 - "What's outstanding" or "what's on my plate": get_overview. "What's on my calendar": list_calendar.
 - Planning or optimizing his calendar (routines, workouts, walks, focus time, "start my day at 8"): read the coming week with list_calendar first, then plan around what's already there. Routines go in as repeating events (add_calendar_event with repeat_days), e.g. a walk on Tue and Thu and a workout on Mon, Wed and Fri, so it's two or three events, not dozens. If he clearly asked you to put it in, book it, then say the plan back in two sentences (days, times). If it's still an idea or a detail is missing (how long, which time), say the plan in two sentences and ask one question: "Want me to book it?". Never leave him without an answer.
@@ -126,17 +128,29 @@ const anthropicTools = TOOLS.map(t => ({ name: t.name, description: t.descriptio
 // Omar's life outside the CRM
 const LIFE_TOOLS = [
   { name: 'team_schedule', description: "An NHL team's games from the NHL's live feed: today's game with the live score, the next games with times (Edmonton time) and TV, recent results and the standings. Default is the Edmonton Oilers (EDM). Use for \"are the Oilers playing\", \"what's the score\", \"when's the next game\".", input_schema: { type: 'object', properties: { team: { type: 'string', description: 'Three-letter NHL code, e.g. EDM, CGY, TOR. Default EDM.' } } } },
+  { name: 'ads_report', description: "A client's Google Ads results from the daily feed: clicks, spend, leads (conversions by type), phone calls, cost per lead, last lead, by campaign and by day. Use for \"any new leads or calls from the ads\", \"how are T&C's ads doing\". Default last 7 days.", input_schema: { type: 'object', properties: { client: { type: 'string' }, days: { type: 'number', description: '1 = today, 7 = last week, 30 = last month' } }, required: ['client'] } },
   { name: 'weather', description: 'Weather now and the next 4 days in Sherwood Park (Omar lives there). Pass lat/lon and place for somewhere else.', input_schema: { type: 'object', properties: { lat: { type: 'number' }, lon: { type: 'number' }, place: { type: 'string' } } } },
 ]
 const WEB_SEARCH = { type: 'web_search_20250305', name: 'web_search', max_uses: 3, user_location: { type: 'approximate', city: 'Sherwood Park', region: 'Alberta', country: 'CA', timezone: 'America/Edmonton' } }
-async function lifeTool(name: string, input: any) {
+async function lifeTool(name: string, input: any, userId: string) {
   if (name === 'team_schedule') return teamSchedule(input?.team)
+  if (name === 'ads_report') return adsReport(userId, String(input?.client || ''), Number(input?.days) || 7)
   if (name === 'weather') return typeof input?.lat === 'number' && typeof input?.lon === 'number' ? weather(input.lat, input.lon, String(input.place || 'there')) : weather()
   return null
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' })
+  // Google Ads scripts post their daily numbers here with a write-only token
+  const adsToken = String(req.headers['x-ads-token'] || '')
+  if (adsToken) {
+    const { data: ok } = await getAdminClient().rpc('ads_ingest_token_ok', { t: adsToken })
+    if (ok !== true) return res.status(401).json({ error: 'Unauthorized' })
+    try {
+      const body = (typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body) || {}
+      return res.status(200).json(await ingestAds(body))
+    } catch (e: any) { return res.status(400).json({ error: String(e?.message || e).slice(0, 200) }) }
+  }
   let user: { id: string } | null = null
   const agentToken = String(req.headers['x-agent-token'] || '')
   if (agentToken) {
@@ -285,7 +299,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             continue
           }
           if (LIFE_TOOLS.some(t => t.name === u.name)) {
-            const out = await lifeTool(u.name, u.input || {}).catch(() => { throw new ToolError(`The ${u.name === 'weather' ? 'weather' : 'NHL'} feed didn't answer. Try web_search instead.`) })
+            const out = await lifeTool(u.name, u.input || {}, user.id).catch(() => { throw new ToolError(`The ${u.name === 'weather' ? 'weather' : u.name === 'ads_report' ? 'Google Ads' : 'NHL'} feed didn't answer.${u.name === 'ads_report' ? '' : ' Try web_search instead.'}`) })
             results.push({ type: 'tool_result', tool_use_id: u.id, content: JSON.stringify(out).slice(0, 12000) })
             continue
           }
