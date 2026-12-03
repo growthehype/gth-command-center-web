@@ -58,7 +58,7 @@ const PROBLEM: Record<string, string> = {
   no_key: "Using the device voice. Add your ElevenLabs key in settings for Jarvis's voice.",
   bad_key: 'ElevenLabs rejected the saved key. Paste a new one in settings.',
   out_of_credits: 'ElevenLabs credits are used up for this month. Using the device voice.',
-  voice_needs_plan: 'Nathaniel needs a paid ElevenLabs plan, so Jarvis is using Daniel for now.',
+  voice_needs_plan: 'That voice needs a paid ElevenLabs plan, so Jarvis is using Daniel for now.',
   not_owner: "Jarvis's voice is only set up for Omar's account.",
   tts_failed: 'ElevenLabs didn\'t answer. Using the device voice for now.',
 }
@@ -313,7 +313,7 @@ export default function Jarvis() {
   const parts = chunk.parts.length ? chunk.parts : answer ? [answer] : []
   const maxMonth = useMemo(() => Math.max(1, ...(hud?.monthly || []).map(m => m.collected)), [hud])
   const usedPct = vstatus?.limit ? Math.min(100, Math.round(((vstatus.used || 0) / vstatus.limit) * 100)) : null
-  const voiceName = JARVIS_VOICES.find(v => v.id === voiceId)?.name || 'Nathaniel'
+  const voiceName = JARVIS_VOICES.find(v => v.id === voiceId)?.name || 'Daniel'
   const date = clock.toLocaleDateString('en-CA', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'America/Edmonton' })
   const time = clock.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', second: '2-digit', timeZone: 'America/Edmonton' }).replace('a.m.', 'AM').replace('p.m.', 'PM')
 

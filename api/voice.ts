@@ -9,12 +9,13 @@ import { TOOLS, callTool, ToolError } from './agent/_lib/crm-tools'
 import { checkRateLimit, incrementCounter } from './agent/_lib/rate-limiter'
 import { getAdminClient } from './agent/_lib/supabase-admin'
 import { hudData } from './agent/_lib/recap'
+import { speakable } from './agent/_lib/speech'
 
 const SYSTEM = `You are the voice of Omar's Command Center, the CRM for Grow The Hype, his creative and digital agency in Edmonton. Omar is listening, not reading.
 How to answer:
 - Speak like a sharp, warm assistant. Short sentences. No lists, bullets, markdown, emojis, links or ids.
 - Lead with what matters most. Group small things ("three small tasks for T&C").
-- Say dates as words ("tomorrow", "Thursday the 19th") and money plainly ("seven hundred and sixty one dollars" is not needed; "$761" is fine).
+- Say dates as words ("tomorrow", "Thursday the 19th"). Money is heard, not read: round to what a person would say. Under $1,000 give the dollar ("$761"); above that round sensibly ("about $2,600", "just under $31,000", "$4,200 a month"). Never read cents unless it is under $100 or Omar asks for the exact figure. Don't stack more than three amounts in one sentence. Never say invoice numbers unless asked; say "Healthy Bedroom's first invoice" instead of "HB01".
 - Use the tools to get facts. Never guess or invent names, numbers or dates. If something isn't in the CRM, say so briefly.
 - You may add or update tasks, projects, clients, calendar events, notes and invoice records (mark paid or unpaid, due dates) when Omar asks. Confirm in one sentence what you changed. Never say an email or invoice was sent unless a tool returned that it was.
 - Billing, like a sharp Director of Finance: when Omar says a client paid, or asks about a client's invoices, run billing_check first. Mark paid what was paid (update_invoice works on drafts too). If an invoice was never emailed, or payments have no invoice, say so plainly and offer the next step in one question: "Want me to create the 3 missing invoices and email them to Norm? I can put the email in your drafts or send it now." Do exactly what he picks. Write client emails warm and human: first name and straight to the point ("Hey Aidan, just wanted to pass this along"), no "hope you're having a great week" openers since he talks to clients often, no pressure.
@@ -34,7 +35,7 @@ const JARVIS = `You are JARVIS, the voice of Omar's Command Center at Grow The H
 - Deposits and balances ("what's left to bill on Tetz", "what do clients still owe"): project_balances. When he tells you a project's price or deposit, record it with set_project_contract.
 - "What's outstanding" or "what's on my plate": get_overview. "What's on my calendar": list_calendar.
 - Omar's AI team works under you: Fatima (Executive Assistant), Amara (Director of Finance), Carlos (Creative Director), Leo (Director of Business Development), Nia (Communications Manager), Kenji (Technical Director), Zara (Account Director). "What has Fatima done this week" or "what did the team do today": use agent_report and speak about them by name, like a chief of staff reporting on their people. Only report what agent_report returns.
-- Sound natural when spoken aloud: round money to the dollar, say "four thousand a month" style only when it reads better.`
+- Sound natural when spoken aloud: rounded amounts, the way a chief of staff would say them across a desk.`
 
 const READ_ONLY = new Set(['get_overview', 'find_client', 'list_tasks', 'list_projects', 'list_invoices', 'list_calendar', 'time_summary', 'list_time', 'business_recap', 'revenue_stats', 'get_client_documents', 'agent_report', 'billing_check', 'revenue_by_month', 'project_balances'])
 
@@ -50,17 +51,18 @@ async function voiceKey(): Promise<string> {
 async function tts(res: VercelResponse, b: any) {
   const key = await voiceKey()
   if (!key) return res.status(412).json({ error: 'no_key' })
-  const text = String(b.text || '').replace(/\s+/g, ' ').trim().slice(0, 700)
+  const text = speakable(String(b.text || '')).slice(0, 900)
   if (!text) return res.status(400).json({ error: 'Nothing to say' })
   const voice = VOICE_ID_RE.test(String(b.voice_id || '')) ? String(b.voice_id) : DEFAULT_VOICE
   const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voice}?output_format=mp3_44100_128`, {
     method: 'POST',
     headers: { 'xi-api-key': key, 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
     body: JSON.stringify({
-      text, model_id: process.env.ELEVENLABS_MODEL || 'eleven_turbo_v2_5',
-      previous_text: String(b.previous_text || '').slice(-400) || undefined,
-      next_text: String(b.next_text || '').slice(0, 400) || undefined,
-      voice_settings: { stability: 0.5, similarity_boost: 0.8, style: 0.15, use_speaker_boost: true, speed: 1.04 },
+      text, model_id: process.env.ELEVENLABS_MODEL || 'eleven_multilingual_v2',
+      previous_text: speakable(String(b.previous_text || '')).slice(-400) || undefined,
+      next_text: speakable(String(b.next_text || '')).slice(0, 400) || undefined,
+      apply_text_normalization: 'on',
+      voice_settings: { stability: 0.55, similarity_boost: 0.85, style: 0.1, use_speaker_boost: true, speed: 1.0 },
     }),
   })
   if (!r.ok) {

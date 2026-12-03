@@ -1,3 +1,4 @@
+import { speakable } from './speech'
 // Voice in and out using what the browser already has.
 //
 // Speaking: one shared speaker. Every call to speak() starts a new "session";
@@ -86,7 +87,7 @@ export async function speak(text: string, opts: { voiceName?: string; onStart?: 
   const ranked = await rankedVoices()
   if (my !== session) return 'stopped'
   const v = (opts.voiceName && ranked.find(x => x.name === opts.voiceName)) || ranked.find(x => x.name === savedVoiceName()) || ranked[0] || null
-  const clean = text.replace(/[*_#`>]/g, '').replace(/\s+/g, ' ').trim()
+  const clean = speakable(text.replace(/[*_#`>]/g, ''))
   const parts = clean.split(/(?<=[.!?]["')\]]*)\s+/).map(p => p.trim()).filter(Boolean)
   // Chrome on desktop pauses long speech after ~15s; a gentle resume keeps it going
   keepAlive = window.setInterval(() => { if (s.speaking && !s.paused) { s.pause(); s.resume() } }, 10000)
