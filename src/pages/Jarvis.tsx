@@ -876,11 +876,14 @@ const gameDay = (g: Game) => {
 }
 const liveLabel = (g: Game) => g.live ? (g.live.clock === 'intermission' ? `${g.live.period.replace('period ', 'P')} · INT` : `${g.live.period.replace('period ', 'P').replace('overtime', 'OT').replace('shootout', 'SO')}${g.live.clock ? ` · ${g.live.clock}` : ''}`) : ''
 /** Team logo on a light plate, so dark logos (the Oilers' navy) stay readable on black. Uses the NHL's full-colour file. */
-const Logo = ({ src, abbr, size = 22 }: { src?: string; abbr: string; size?: number }) => {
+function Logo({ src, abbr, size = 22 }: { src?: string; abbr: string; size?: number }) {
   const full = (src || '').replace(/_dark\.svg$/, '_light.svg')
+  const [failed, setFailed] = useState(0)
+  // Try the full-colour file, then the original, then the team code. React state only, never DOM swaps.
+  const url = failed === 0 ? full : failed === 1 && src && src !== full ? src : ''
   return (
     <span className="jv-tplate" style={{ width: size, height: size }} title={abbr}>
-      {full ? <img src={full} alt={abbr} loading="lazy" decoding="async" onError={e => { (e.currentTarget as HTMLImageElement).replaceWith(Object.assign(document.createElement('b'), { textContent: abbr })) }} /> : <b>{abbr}</b>}
+      {url ? <img key={url} src={url} alt={abbr} loading="lazy" decoding="async" onError={() => setFailed(f => f + 1)} /> : <b>{abbr}</b>}
     </span>
   )
 }
