@@ -167,6 +167,7 @@ export default function Jarvis() {
   const micLevel = useRef(0)
   const micStop = useRef<() => void>(() => {})
   const micTrack = useRef<MediaStreamTrack | null>(null)
+  const micAt = useRef(0)
   const stateRef = useRef(state)
   stateRef.current = state
 
@@ -236,16 +237,17 @@ export default function Jarvis() {
       const an = ac.createAnalyser(); an.fftSize = 512
       ac.createMediaStreamSource(stream).connect(an)
       const buf = new Uint8Array(an.fftSize)
-      let raf = 0
-      const loop = () => {
+      // A timer, not animation frames, so the level keeps updating when the window is in the background
+      const read = () => {
         an.getByteTimeDomainData(buf)
         let s = 0; for (let i = 0; i < buf.length; i++) { const v = (buf[i] - 128) / 128; s += v * v }
         micLevel.current = Math.min(1, Math.sqrt(s / buf.length) * 5)
-        raf = requestAnimationFrame(loop)
+        micAt.current = Date.now()
       }
-      loop()
+      read()
+      const raf = window.setInterval(read, 40)
       micTrack.current = stream.getAudioTracks()[0] || null
-      micStop.current = () => { cancelAnimationFrame(raf); stream.getTracks().forEach(t => t.stop()); ac.close().catch(() => {}) }
+      micStop.current = () => { clearInterval(raf); stream.getTracks().forEach(t => t.stop()); ac.close().catch(() => {}) }
     } catch { /* meter is optional */ }
   }
 
@@ -285,6 +287,8 @@ export default function Jarvis() {
     const mc = musicCommand(q, !!musicRef.current?.active())
     if (mc) { runMusic(mc, q); return }
     if (/^(close|hide|dismiss|clear)( that| it| this| the card| the client)?[.!]*$/i.test(q.replace(/^(hey |ok |okay )?jarvis[,\s]*/i, '').trim()) && (card || links.length)) { setCard(null); setLinks([]); setHeard(''); return }
+    // "Never mind", "cancel": drop it quietly
+    if (/^(never ?mind|cancel|cancel that|forget it|forget that|nothing|stop listening|not you|i wasn'?t talking to you)[.!]*$/i.test(q.replace(/^(hey |ok |okay )?jarvis[,\s]*/i, '').trim())) { stopJarvis(); setHeard(''); setAnswer(''); backToIdle(); return }
     if (isCloser(q)) {
       // A thank-you gets a short reply, no lookups and no new topics
       const line = CLOSER_REPLIES[Math.floor(Math.random() * CLOSER_REPLIES.length)]
@@ -423,6 +427,7 @@ export default function Jarvis() {
       onError: m => { setNote(m); wakeRef.current?.stop(); wakeRef.current = null; setWakeOn(false) },
       quick: t => (musicRef.current?.active() ? quickMusic(t) : null),
       busy: () => !!musicRef.current?.state.playing,
+      level: () => (Date.now() - micAt.current > 400 || musicRef.current?.state.playing ? -1 : micLevel.current),
       track: () => (micTrack.current && micTrack.current.readyState === 'live' ? micTrack.current : null),
       settled: t => !!musicCommand(t, !!musicRef.current?.active()) && t.split(/\s+/).length <= 3,
       onHint: () => {

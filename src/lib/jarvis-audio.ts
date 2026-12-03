@@ -196,6 +196,8 @@ export function startWake(opts: {
   busy?: () => boolean
   /** Already a complete short command ("play"): end it after a brief pause instead of the long one. */
   settled?: (text: string) => boolean
+  /** Live mic loudness 0..1, used to tell Omar's voice from quieter voices in the room. */
+  level?: () => number
   /** An echo-cancelled microphone track to listen through, when the browser supports it. */
   track?: () => MediaStreamTrack | null
 }): WakeHandle {
@@ -214,6 +216,16 @@ export function startWake(opts: {
   let lastWord = 0
   let restartTimer: number | undefined
   let armWindow = 0
+  // Loudness gate: remember how loud Omar was when he said "Jarvis", then ignore
+  // speech that is much quieter (a whisper next to him, a TV, someone across the room).
+  const samples: { t: number; v: number }[] = []
+  let voiceLevel = 0
+  const peak = (ms: number) => { const since = Date.now() - ms; let m = 0; for (const x of samples) if (x.t >= since && x.v > m) m = x.v; return m }
+  const sampler = opts.level ? window.setInterval(() => {
+    const now = Date.now()
+    samples.push({ t: now, v: opts.level!() })
+    while (samples.length && samples[0].t < now - 2500) samples.shift()
+  }, 50) : 0
   let trackBad = false     // the echo-cancelled track didn't work here: use the normal mic
   let usedTrack = false, sessionStart = 0, quickEnds = 0, heardSome = false  // a reply window after Jarvis answers; 0 means the normal wake-word wait
 
@@ -242,6 +254,7 @@ export function startWake(opts: {
       for (let i = 0; i < e.results.length; i++) out += String(e.results[i][0].transcript || '')
       full = out
       heardSome = true
+      const prevWord = lastWord
       lastWord = Date.now()
       if (!armedAt) {
         const rest = full.slice(consumed)
@@ -249,9 +262,13 @@ export function startWake(opts: {
         const m = rest.match(WAKE)
         if (!m) return
         armedAt = Date.now()
+        // No reliable reading (meter asleep, music playing): don't gate this command
+        voiceLevel = samples.length && samples[samples.length - 1].v >= 0 ? Math.min(Math.max(peak(1500), 0.06), 0.5) : 0
         wakeIdx = consumed + (m.index || 0) + m[0].length
         opts.onArmed(true)
       }
+      // Words that arrive while the room is much quieter than Omar's own voice are someone else
+      if (opts.level && voiceLevel && command && samples.length && samples[samples.length - 1].v >= 0 && peak(800) < voiceLevel * 0.3) { lastWord = prevWord; return }
       command = `${carry} ${full.slice(Math.max(0, wakeIdx))}`.replace(/\s+/g, ' ').replace(/^[\s,.!?]+/, '').trim()
       opts.onHeard(command)
       const q = command && opts.quick?.(command)
@@ -276,12 +293,13 @@ export function startWake(opts: {
   }
   start()
   return {
-    stop() { stopped = true; clearInterval(tick); clearTimeout(restartTimer); try { rec?.abort() } catch { /* */ } },
+    stop() { stopped = true; clearInterval(tick); if (sampler) clearInterval(sampler); clearTimeout(restartTimer); try { rec?.abort() } catch { /* */ } },
     pause() { paused = true; if (armedAt) { armedAt = 0; wakeIdx = -1; carry = ''; command = ''; opts.onArmed(false) } clearTimeout(restartTimer); try { rec?.abort() } catch { /* */ } },
     resume() { if (stopped || !paused) return; paused = false; if (!rec) start() },
     arm(ms: number) {
       if (stopped || paused || armedAt) return
       armWindow = ms; armedAt = Date.now(); lastWord = armedAt
+      voiceLevel = voiceLevel ? Math.max(voiceLevel * 0.8, 0.06) : 0
       wakeIdx = full.length; consumed = full.length; carry = ''; command = ''
       opts.onArmed(true)
     },
