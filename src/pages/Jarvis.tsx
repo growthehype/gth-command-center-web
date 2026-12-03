@@ -453,7 +453,8 @@ export default function Jarvis() {
     primeAudio(); primeSpeech()
     setError(''); setHeard(''); setState('listening')
     // Phones need a moment to hand the mic over from the "Hey Jarvis" listener
-    const begin = () => { if (stateRef.current !== 'listening') return; listenRef.current = listen({
+    const my = reqRef.current
+    const begin = () => { if (my !== reqRef.current) return; listenRef.current = listen({
       onUpdate: t => setHeard(t),
       onDone: t => { listenRef.current = null; if (t) ask(t); else backToIdle() },
       onError: m => { listenRef.current = null; setError(m); backToIdle() },
