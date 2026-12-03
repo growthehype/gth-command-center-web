@@ -507,7 +507,7 @@ export default function Jarvis() {
   })
 
   const pickVoice = (id: string) => { setVoiceId(id); saveJarvisVoice(id); resetVoiceProblems(); setNote('') }
-  const sample = (id: string) => { pickVoice(id); speakJarvis('Good afternoon, sir. Healthy Bedroom signed for $24,150, and Jasper still owes $2,598.75 at launch. Monthly recurring sits at $1,247.50.', { voiceId: id, onProblem: p => setNote(PROBLEM[p as Exclude<VoiceProblem, ''>] || '') }) }
+  const sample = (id: string) => { pickVoice(id); speakJarvis(JARVIS_VOICES.find(v => v.id === id)?.style === 'yard' ? 'Wah gwan, boss! Healthy Bedroom signed for $24,150, and Jasper still owes $2,598.75 at launch. Everyting criss.' : 'Good afternoon, sir. Healthy Bedroom signed for $24,150, and Jasper still owes $2,598.75 at launch. Monthly recurring sits at $1,247.50.', { voiceId: id, onProblem: p => setNote(PROBLEM[p as Exclude<VoiceProblem, ''>] || '') }) }
   const saveKey = async (clear = false) => {
     setKeyMsg('')
     try {
@@ -530,7 +530,7 @@ export default function Jarvis() {
   const parts = chunk.parts.length ? chunk.parts : answer ? [answer] : []
   const maxMonth = useMemo(() => Math.max(1, ...(hud?.monthly || []).map(m => m.collected)), [hud])
   const usedPct = vstatus?.limit ? Math.min(100, Math.round(((vstatus.used || 0) / vstatus.limit) * 100)) : null
-  const voiceName = JARVIS_VOICES.find(v => v.id === voiceId)?.name || 'Daniel'
+  const voiceName = JARVIS_VOICES.find(v => v.id === voiceId)?.name || 'Yard'
   const date = clock.toLocaleDateString('en-CA', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'America/Edmonton' })
   const time = clock.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', second: '2-digit', timeZone: 'America/Edmonton' }).replace('a.m.', 'AM').replace('p.m.', 'PM')
 
