@@ -53,7 +53,7 @@ export default function Reactor({ state, level }: { state: ReactorState; level: 
       const R = Math.min(w, h) * 0.34
       g.clearRect(0, 0, w, h)
       g.globalCompositeOperation = 'lighter'
-      const hue = st === 'armed' || st === 'listening' ? '205, 245, 255' : '96, 214, 255'
+      const hue = st === 'armed' || st === 'listening' ? '228, 240, 255' : '90, 170, 255'
       const col = (a: number) => `rgba(${hue}, ${Math.max(0, Math.min(1, a * boot))})`
 
       // soft field

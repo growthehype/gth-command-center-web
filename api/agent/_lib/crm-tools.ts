@@ -323,6 +323,17 @@ export const TOOLS = [
     annotations: { readOnlyHint: true },
   },
   {
+    name: 'update_invoice',
+    description: 'Update an invoice record in the CRM when Omar asks: mark it paid (optionally with the date it was paid), mark it unpaid again, or change its due date. Find it by invoice number (e.g. CVE04), or by client when that client has only one unpaid invoice. This only changes the CRM record; it never sends anything to the client. Say back exactly what changed.',
+    inputSchema: { type: 'object', properties: {
+      invoice: { type: 'string', description: 'Invoice number, e.g. CVE04' },
+      client: { type: 'string', description: 'Client name, when the number is not known' },
+      status: { type: 'string', enum: ['paid', 'unpaid'] },
+      paid_date: { type: 'string', description: 'YYYY-MM-DD, defaults to today' },
+      due_date: { type: 'string', description: 'YYYY-MM-DD' },
+    } },
+  },
+  {
     name: 'agent_report',
     description: 'Omar\'s AI agent team and what each one did. The team: Fatima (calendar and scheduling), Amara (invoices and money), Carlos (content and creative: design, ad creative, video, copy), Leo (leads and outreach), Nia (inbox and replies), Kenji (websites and builds), Zara (client ops and CRM: tasks, projects, agreements). Give agent (a name) and period to hear what that agent did, from real CRM records. Leave agent empty for the whole team. Use for "what has Fatima done this week", "what did my team do today".',
     inputSchema: { type: 'object', properties: { agent: { type: 'string' }, period: { type: 'string', enum: ['today', 'yesterday', 'week', 'last_week', 'month', 'last_month'] } } },
@@ -556,6 +567,43 @@ async function addClient(userId: string, a: Args) {
   if (error) throw new ToolError(error.message)
   await logActivity(userId, 'client', `Client added: ${name}`, 'client', data.id)
   return { created: true, client: data }
+}
+
+async function updateInvoice(userId: string, a: Args) {
+  const sb = getAdminClient()
+  const names = await clientNames(userId)
+  let rows: any[] = []
+  if (a.invoice) {
+    const num = str(a.invoice, 30).toUpperCase().replace(/\s+/g, '')
+    const { data } = await sb.from('invoices').select('id, num, amount, status, client_id, paid_at, due_date, sent_date').eq('user_id', userId).ilike('num', num).limit(5)
+    rows = data || []
+  } else if (a.client) {
+    const c = await resolveClient(userId, a.client)
+    const want = a.status === 'unpaid' ? ['paid'] : ['sent', 'overdue']
+    const { data } = await sb.from('invoices').select('id, num, amount, status, client_id, paid_at, due_date, sent_date').eq('user_id', userId).eq('client_id', c.id).in('status', want).limit(5)
+    rows = data || []
+  } else throw new ToolError('Say which invoice (number) or which client.')
+  if (!rows.length) throw new ToolError('No matching invoice found.')
+  if (rows.length > 1) throw new ToolError(`Several invoices match: ${rows.map(r => `${r.num} ${money(r.amount)} (${r.status})`).join('; ')}. Say the invoice number.`)
+  const inv = rows[0]
+  const patch: any = {}
+  if (a.status === 'paid') {
+    if (inv.status === 'draft') throw new ToolError(`${inv.num} is still a draft (not sent). It can't be marked paid until it has been sent.`)
+    const d = date(a.paid_date, 'paid_date') || today()
+    patch.status = 'paid'; patch.paid_at = new Date(`${d}T12:00:00-07:00`).toISOString()
+  } else if (a.status === 'unpaid') {
+    patch.status = inv.due_date && inv.due_date < today() ? 'overdue' : 'sent'; patch.paid_at = null
+  }
+  if (a.due_date) patch.due_date = date(a.due_date, 'due_date')
+  if (!Object.keys(patch).length) throw new ToolError('Nothing to change: give status or due_date.')
+  const { error } = await sb.from('invoices').update(patch).eq('id', inv.id).eq('user_id', userId)
+  if (error) throw new ToolError(error.message)
+  const who = names.get(inv.client_id) || 'client'
+  const what = patch.status === 'paid' ? `marked paid (${String(patch.paid_at).slice(0, 10)})` : patch.status ? `marked unpaid (${patch.status})` : ''
+  const line = `Invoice ${inv.num} for ${who} (${money(inv.amount)}) ${[what, patch.due_date ? `due date set to ${patch.due_date}` : ''].filter(Boolean).join(', ')}`
+  await logActivity(userId, 'invoice', line, 'invoice', inv.id)
+  await touchClient(inv.client_id)
+  return { updated: true, invoice: inv.num, client: who, amount: money(inv.amount), ...patch, note: 'CRM record only; nothing was sent to the client.' }
 }
 
 async function listInvoices(userId: string, a: Args) {
@@ -894,6 +942,7 @@ export async function callTool(userId: string, name: string, args: Args) {
     case 'update_client': return updateClient(userId, args)
     case 'add_client': return addClient(userId, args)
     case 'list_invoices': return listInvoices(userId, args)
+    case 'update_invoice': return updateInvoice(userId, args)
     case 'agent_report': return agentReport(userId, str(args.agent, 40), (['today', 'yesterday', 'week', 'last_week', 'month', 'last_month'].includes(String(args.period)) ? args.period : 'week') as Period)
     case 'business_recap': return businessRecap(userId, (['today', 'yesterday', 'week', 'last_week', 'month', 'last_month', 'year', 'all'].includes(String(args.period)) ? args.period : 'today') as Period)
     case 'revenue_stats': { const [now, since] = await Promise.all([recurringRevenue(userId), growth(userId)]); return { right_now: now, since_start: since } }

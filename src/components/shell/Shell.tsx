@@ -61,7 +61,7 @@ interface ShellProps {
 
 const pageMap: Record<string, React.ComponentType> = {
   home: HomePage,
-  jarvis: Jarvis,
+  claudia: Jarvis,
   briefing: DailyBriefing,
   dashboard: Dashboard,
   calendar: tabbed([

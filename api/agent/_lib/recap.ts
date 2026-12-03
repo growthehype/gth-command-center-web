@@ -1,4 +1,4 @@
-// Business recaps for the voice assistant (Jarvis) and the Claude connector:
+// Business recaps for the voice assistant (Claudia) and the Claude connector:
 // what happened in a period (wins, money in, work done, time), recurring revenue
 // right now, and how monthly revenue has grown since the first invoice.
 import { getAdminClient } from './supabase-admin'
@@ -150,7 +150,7 @@ export async function businessRecap(userId: string, period: Period = 'today') {
   }
 }
 
-/** Everything the Jarvis screen shows, in one call. */
+/** Everything the Claudia screen shows, in one call. */
 export async function hudData(userId: string) {
   const sb = getAdminClient()
   const t = dayOf(new Date())

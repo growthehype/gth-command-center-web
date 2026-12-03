@@ -87,7 +87,7 @@ export async function speak(text: string, opts: { voiceName?: string; onStart?: 
   if (my !== session) return 'stopped'
   const v = (opts.voiceName && ranked.find(x => x.name === opts.voiceName)) || ranked.find(x => x.name === savedVoiceName()) || ranked[0] || null
   const clean = text.replace(/[*_#`>]/g, '').replace(/\s+/g, ' ').trim()
-  const parts = (clean.match(/[^.!?]+[.!?]+["')\]]*|[^.!?]+$/g) || [clean]).map(p => p.trim()).filter(Boolean)
+  const parts = clean.split(/(?<=[.!?]["')\]]*)\s+/).map(p => p.trim()).filter(Boolean)
   // Chrome on desktop pauses long speech after ~15s; a gentle resume keeps it going
   keepAlive = window.setInterval(() => { if (s.speaking && !s.paused) { s.pause(); s.resume() } }, 10000)
   opts.onStart?.()

@@ -1,4 +1,4 @@
-// Jarvis voice: ElevenLabs audio played through one shared <audio> element,
+// Claudia's voice: ElevenLabs audio played through one shared <audio> element,
 // measured by a WebAudio analyser so the reactor moves with the voice.
 // Answers are spoken in short chunks; the first chunk starts as soon as it is
 // ready and the next ones are fetched while it plays. If ElevenLabs is not set
@@ -8,12 +8,14 @@ import { speak as deviceSpeak, stopSpeaking as stopDevice } from '@/lib/voice'
 
 export type JarvisVoice = { id: string; name: string; note: string; paid?: boolean }
 export const JARVIS_VOICES: JarvisVoice[] = [
+  { id: 'pFZP5JQG7iQjIQuC4Bku', name: 'Lily', note: 'Warm, confident British' },
+  { id: 'Xb7hH8MSUJpSbSDYk0k2', name: 'Alice', note: 'Clear, friendly British' },
+  { id: 'EXAVITQu4vr4xnSDxMaL', name: 'Sarah', note: 'Warm, reassuring North American' },
   { id: 'onwK4e9ZLuTAKqWW03F9', name: 'Daniel', note: 'Steady British broadcaster' },
-  { id: 'JBFqnCBsd6RMkjVDRZzb', name: 'George', note: 'Warm British storyteller' },
   { id: 'wiF43F1vngB3iRFsbWhJ', name: 'Nathaniel', note: 'Crisp RP assistant, dry wit', paid: true },
   { id: 'Kvz8PYxEASZVHoP2dkYm', name: 'Sam', note: 'Calm, reassuring British', paid: true },
 ]
-const VOICE_KEY = 'gth_jarvis_voice'
+const VOICE_KEY = 'gth_claudia_voice'
 export const savedJarvisVoice = () => { try { return localStorage.getItem(VOICE_KEY) || JARVIS_VOICES[0].id } catch { return JARVIS_VOICES[0].id } }
 export const saveJarvisVoice = (id: string) => { try { localStorage.setItem(VOICE_KEY, id) } catch { /* private mode */ } }
 
@@ -62,7 +64,7 @@ export function primeAudio() {
   try { a.muted = true; a.src = silentWav(); a.play().catch(() => {}).finally(() => { a.muted = false }) } catch { /* ignore */ }
 }
 
-/** 0..1 loudness of whatever Jarvis is saying right now. */
+/** 0..1 loudness of whatever Claudia is saying right now. */
 const buf = new Uint8Array(256)
 export function voiceLevel(): number {
   if (!analyser || !el || el.paused) return 0
@@ -82,7 +84,7 @@ export function stopJarvis() {
 /** Split into speakable chunks: the first sentence alone (fast start), then about two sentences each. */
 export function chunks(text: string): string[] {
   const clean = text.replace(/[*_#`>]/g, '').replace(/\s+/g, ' ').trim()
-  const s = (clean.match(/[^.!?]+[.!?]+["')\]]*|[^.!?]+$/g) || [clean]).map(p => p.trim()).filter(Boolean)
+  const s = clean.split(/(?<=[.!?]["')\]]*)\s+/).map(p => p.trim()).filter(Boolean)
   const out: string[] = []
   let cur = ''
   s.forEach((x, i) => {
@@ -111,7 +113,7 @@ async function fetchChunk(text: string, prev: string, next: string, voiceId: str
 }
 
 /**
- * Speak with the Jarvis voice. onChunk reports which chunk is playing so the
+ * Speak with Claudia's voice. onChunk reports which chunk is playing so the
  * answer text can follow along. onProblem says why the device voice was used.
  */
 export async function speakJarvis(text: string, opts: { voiceId?: string; onStart?: () => void; onChunk?: (i: number, parts: string[]) => void; onProblem?: (p: VoiceProblem) => void } = {}): Promise<SpeakResult> {
@@ -166,18 +168,18 @@ export async function speakJarvis(text: string, opts: { voiceId?: string; onStar
 /** Let ElevenLabs be tried again (after saving a new key). */
 export function resetVoiceProblems() { elevenOff = '' }
 
-// ── "Hey Jarvis" wake word ──
+// ── "Hey Claudia" wake word ──
 export type WakeHandle = { stop: () => void; pause: () => void; resume: () => void }
 
 /**
- * Listens in the background for "Jarvis". Whatever is said after it, until a
- * short pause, is the command. "Hey Jarvis" on its own opens the mic for up
- * to eight seconds. Paused while Jarvis is talking so it never hears itself.
+ * Listens in the background for "Claudia". Whatever is said after it, until a
+ * short pause, is the command. "Hey Claudia" on its own opens the mic for up
+ * to eight seconds. Paused while Claudia is talking so it never hears itself.
  */
 export function startWake(opts: { onArmed: (on: boolean) => void; onHeard: (text: string) => void; onCommand: (text: string) => void; onError: (msg: string) => void }): WakeHandle {
   const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
-  if (!SR) { opts.onError('"Hey Jarvis" needs Chrome or Edge on a computer. Tap the mic instead.'); return { stop() {}, pause() {}, resume() {} } }
-  const WAKE = /\b(?:(?:hey|hi|okay|ok|yo)[\s,]+)?(?:jarvis|jervis|jarvas|charvis)\b[\s,.!?]*/i
+  if (!SR) { opts.onError('"Hey Claudia" needs Chrome or Edge on a computer. Tap the mic instead.'); return { stop() {}, pause() {}, resume() {} } }
+  const WAKE = /\b(?:(?:hey|hi|okay|ok|yo)[\s,]+)?(?:claudia|claudio|cloudia|clodia|klaudia|claudya|gladia)\b[\s,.!?]*/i
   let rec: any = null
   let stopped = false
   let paused = false
@@ -223,7 +225,7 @@ export function startWake(opts: { onArmed: (on: boolean) => void; onHeard: (text
       opts.onHeard(command)
     }
     rec.onerror = (e: any) => {
-      if (e?.error === 'not-allowed' || e?.error === 'service-not-allowed') { stopped = true; opts.onError('Allow microphone access for this site to use "Hey Jarvis".') }
+      if (e?.error === 'not-allowed' || e?.error === 'service-not-allowed') { stopped = true; opts.onError('Allow microphone access for this site to use "Hey Claudia".') }
     }
     rec.onend = () => { rec = null; if (!stopped && !paused) restartTimer = window.setTimeout(start, 200) }
     try { rec.start() } catch { restartTimer = window.setTimeout(start, 800) }

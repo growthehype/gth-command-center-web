@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Mic, X, Settings2, Square, ArrowUp, Check, KeyRound, Radio } from 'lucide-react'
+import { Mic, X, Settings2, Square, ArrowUp, Check, KeyRound, Radio, LayoutGrid, ArrowUpRight, Building2, Kanban, CheckSquare, Calendar, Inbox, Send, Bot, Receipt, Server, TrendingUp, Clock, HardDrive, Settings as Cog, Home } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { useAppStore } from '@/lib/store'
 import { primeSpeech, listen, canListen, type ListenHandle } from '@/lib/voice'
@@ -26,18 +26,37 @@ type Hud = {
 type Turn = { role: 'user' | 'assistant'; content: string }
 type VoiceStatus = { configured: boolean; ok?: boolean; tier?: string | null; used?: number | null; limit?: number | null; from_env?: boolean } | null
 
-const PREF = 'gth_jarvis_prefs'
+const PREF = 'gth_claudia_prefs'
 const loadPrefs = () => { try { return { wake: true, greet: true, ...JSON.parse(localStorage.getItem(PREF) || '{}') } } catch { return { wake: true, greet: true } } }
 const savePrefs = (p: any) => { try { localStorage.setItem(PREF, JSON.stringify(p)) } catch { /* private mode */ } }
 
+const SECTIONS: [string, string, any][] = [
+  ['home', 'Overview', Home], ['clients', 'Clients', Building2], ['projects', 'Projects', Kanban], ['tasks', 'Tasks', CheckSquare],
+  ['calendar', 'Calendar', Calendar], ['gmail', 'Inbox', Inbox], ['outreach', 'Leads & outreach', Send], ['agents', 'AI agents', Bot],
+  ['invoices', 'Invoices', Receipt], ['hosting', 'Hosting', Server], ['financials', 'Financials', TrendingUp], ['profitability', 'Time & profit', Clock],
+  ['drive', 'Files', HardDrive], ['settings', 'Settings', Cog],
+]
+const NAV_WORDS: [RegExp, string][] = [
+  [/clients?|customers?/, 'clients'], [/projects?/, 'projects'], [/tasks?|to ?dos?/, 'tasks'], [/calendar|schedule|meetings?/, 'calendar'],
+  [/inbox|e-?mails?|gmail/, 'gmail'], [/leads?|outreach|prospects?/, 'outreach'], [/agents?/, 'agents'], [/invoices?|billing/, 'invoices'],
+  [/hosting/, 'hosting'], [/financials?|finances?|revenue/, 'financials'], [/time|profit/, 'profitability'], [/files?|documents?|drive/, 'drive'],
+  [/settings?/, 'settings'], [/overview|dashboard|home/, 'home'],
+]
+/** "Open invoices", "take me to my clients", "show the calendar": go there without asking the server. */
+function navTarget(q: string): string | null {
+  const m = q.toLowerCase().replace(/^(hey |ok |okay )?claudia[,\s]*/, '').match(/^(?:please\s+)?(?:open|show(?: me)?|go to|take me to|pull up|bring up|switch to)\s+(?:the\s+|my\s+|our\s+)?([a-z &-]{3,30}?)(?:\s+(?:page|section|tab|screen))?[.!?]*$/)
+  if (!m) return null
+  const hit = NAV_WORDS.find(([re]) => re.test(m[1]))
+  return hit ? hit[1] : null
+}
 const SHORT_ROLE: Record<string, string> = { fatima: 'Calendar', amara: 'Money', carlos: 'Creative', leo: 'Outreach', nia: 'Inbox', kenji: 'Websites', zara: 'Client ops' }
 const SUGGESTIONS = ['Recap today', "What's on my calendar today?", "What's outstanding today?", "What's our MRR since starting?", 'What did the team do this week?']
 const PROBLEM: Record<string, string> = {
-  no_key: 'Using the device voice. Add your ElevenLabs key in settings for the Jarvis voice.',
+  no_key: "Using the device voice. Add your ElevenLabs key in settings for Claudia's voice.",
   bad_key: 'ElevenLabs rejected the saved key. Paste a new one in settings.',
   out_of_credits: 'ElevenLabs credits are used up for this month. Using the device voice.',
   voice_needs_plan: 'That voice needs a paid ElevenLabs plan. Pick Daniel or George, or upgrade.',
-  not_owner: 'The Jarvis voice is only set up for Omar\'s account.',
+  not_owner: "Claudia's voice is only set up for Omar's account.",
   tts_failed: 'ElevenLabs didn\'t answer. Using the device voice for now.',
 }
 
@@ -90,6 +109,7 @@ export default function Jarvis() {
   const [wakeOn, setWakeOn] = useState(false)
   const [clock, setClock] = useState(new Date())
   const [agentOpen, setAgentOpen] = useState<AgentKey | null>(null)
+  const [menu, setMenu] = useState(false)
   const tick = Math.floor(clock.getTime() / 7000)
   const wakeRef = useRef<WakeHandle | null>(null)
   const listenRef = useRef<ListenHandle | null>(null)
@@ -100,6 +120,8 @@ export default function Jarvis() {
   stateRef.current = state
 
   const close = useCallback(() => store.setCurrentPage?.('home'), [store])
+  /** Leave Claudia for a CRM section. */
+  const go = useCallback((page: string) => { stopJarvis(); store.setCurrentPage?.(page) }, [store])
 
   const loadHud = useCallback(() => api({ mode: 'hud' }).then(setHud).then(() => setHudErr('')).catch(e => setHudErr(e.message)), [])
   useEffect(() => { loadHud(); const t = setInterval(loadHud, 120000); return () => clearInterval(t) }, [loadHud])
@@ -160,12 +182,14 @@ export default function Jarvis() {
   const ask = useCallback(async (question: string) => {
     const q = question.trim()
     if (!q) return
+    const nav = navTarget(q)
+    if (nav) { go(nav); return }
     stopJarvis(); listenRef.current?.stop(false); listenRef.current = null
     wakeRef.current?.pause()
     const my = ++reqRef.current
     setError(''); setNote(n => (n.startsWith('Using the device') || n.startsWith('That voice') ? n : '')); setHeard(q); setAnswer(''); setChunk({ i: -1, parts: [] }); setState('thinking')
     try {
-      const j = await api({ question: q, persona: 'jarvis', history, now: new Date().toLocaleString('en-CA', { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Edmonton' }) })
+      const j = await api({ question: q, persona: 'claudia', history, now: new Date().toLocaleString('en-CA', { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Edmonton' }) })
       if (my !== reqRef.current) return
       setAnswer(j.answer)
       setHistory(h => [...h, { role: 'user' as const, content: q }, { role: 'assistant' as const, content: j.answer }].slice(-8))
@@ -175,7 +199,7 @@ export default function Jarvis() {
       if (my !== reqRef.current) return
       setError(e.message); backToIdle()
     }
-  }, [history, say, store, loadHud, backToIdle])
+  }, [history, say, store, loadHud, backToIdle, go])
 
   const askRef = useRef(ask)
   askRef.current = ask
@@ -230,7 +254,7 @@ export default function Jarvis() {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA') return
-      if (e.key === 'Escape') { if (settings) setSettings(false); else if (stateRef.current === 'idle' || stateRef.current === 'boot') close(); else halt() }
+      if (e.key === 'Escape') { if (menu) setMenu(false); else if (agentOpen) setAgentOpen(null); else if (settings) setSettings(false); else if (stateRef.current === 'idle' || stateRef.current === 'boot') close(); else halt() }
       if (e.code === 'Space' && stateRef.current !== 'boot') { e.preventDefault(); pushToTalk() }
     }
     window.addEventListener('keydown', onKey)
@@ -244,7 +268,7 @@ export default function Jarvis() {
     try {
       const j = await api({ mode: 'set_key', key: clear ? '' : keyInput.trim() })
       setKeyInput(''); resetVoiceProblems(); setNote('')
-      setKeyMsg(j.saved ? 'Saved. Jarvis will use your ElevenLabs voice.' : 'Key removed.')
+      setKeyMsg(j.saved ? 'Saved. Claudia will use your ElevenLabs voice.' : 'Key removed.')
       api({ mode: 'voice_status' }).then(setVstatus).catch(() => {})
     } catch (e: any) { setKeyMsg(e.message) }
   }
@@ -257,39 +281,39 @@ export default function Jarvis() {
     const t = `${heard} ${answer}`.toLowerCase()
     return (hud?.team || []).filter(a => new RegExp(`\\b${a.name.toLowerCase()}\\b`).test(t)).map(a => a.id)
   }, [heard, answer, hud])
-  const statusLabel = state === 'boot' ? 'Standing by' : state === 'armed' ? 'Listening' : state === 'listening' ? 'Listening' : state === 'thinking' ? 'Checking the Command Center' : state === 'speaking' ? 'Speaking' : wakeOn ? 'Say "Hey Jarvis"' : 'Tap the mic or press space'
+  const statusLabel = state === 'boot' ? 'Standing by' : state === 'armed' ? 'Listening' : state === 'listening' ? 'Listening' : state === 'thinking' ? 'Checking the Command Center' : state === 'speaking' ? 'Speaking' : wakeOn ? 'Say "Hey Claudia"' : 'Tap the mic or press space'
   const parts = chunk.parts.length ? chunk.parts : answer ? [answer] : []
   const maxMonth = useMemo(() => Math.max(1, ...(hud?.monthly || []).map(m => m.collected)), [hud])
   const usedPct = vstatus?.limit ? Math.min(100, Math.round(((vstatus.used || 0) / vstatus.limit) * 100)) : null
-  const voiceName = JARVIS_VOICES.find(v => v.id === voiceId)?.name || 'Daniel'
+  const voiceName = JARVIS_VOICES.find(v => v.id === voiceId)?.name || 'Lily'
   const date = clock.toLocaleDateString('en-CA', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'America/Edmonton' })
   const time = clock.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', second: '2-digit', timeZone: 'America/Edmonton' }).replace('a.m.', 'AM').replace('p.m.', 'PM')
 
   const screen = (
-    <div className={`jv is-${state}${(answer || heard) && state !== 'boot' ? ' has-dialog' : ''}`} role="dialog" aria-modal="true" aria-label="Jarvis">
+    <div className={`jv is-${state}${(answer || heard) && state !== 'boot' ? ' has-dialog' : ''}`} role="dialog" aria-modal="true" aria-label="Claudia">
       <div className="jv-grid" aria-hidden="true" />
       <header className="jv-top">
         <div className="jv-brand">
-          <span className="jv-mark">J.A.R.V.I.S.</span>
-          <span className="jv-sub">Grow The Hype · Command Center</span>
+          <img src="/icons/gth-clear-192.png" alt="" className="jv-logo" />
+          <span className="jv-brand-t"><span className="jv-mark">Claudia</span><span className="jv-sub">Grow The Hype · Command Center</span></span>
         </div>
         <div className="jv-clock"><span>{time}</span><em>{date}</em></div>
         <div className="jv-topr">
           <span className={`jv-chip ${vstatus?.configured && vstatus.ok !== false ? 'is-ok' : ''}`}><i />Voice · {vstatus?.configured && vstatus.ok !== false ? voiceName : 'Device'}</span>
           <span className={`jv-chip ${wakeOn ? 'is-ok' : ''}`}><i />Wake word · {wakeOn ? 'On' : 'Off'}</span>
-          <button className="jv-icon" onClick={() => setSettings(s => !s)} aria-label="Jarvis settings"><Settings2 size={16} /></button>
-          <button className="jv-icon" onClick={close} aria-label="Close Jarvis"><X size={17} /></button>
+          <button className="jv-icon" onClick={() => { setMenu(m => !m); setSettings(false) }} aria-label="Open a section" aria-expanded={menu}><LayoutGrid size={16} /></button>
+          <button className="jv-icon" onClick={() => { setSettings(s => !s); setMenu(false) }} aria-label="Claudia settings"><Settings2 size={16} /></button>
         </div>
       </header>
 
       <section className="jv-kpis" aria-label="Key numbers">
-        <Kpi label="Monthly recurring" value={hud?.mrr} money />
-        <Kpi label="Annual recurring" value={hud?.annual_recurring} money />
-        <Kpi label="Collected this year" value={hud?.collected_this_year} money />
-        <Kpi label={hud?.unpaid.overdue ? `Awaiting payment · ${hud.unpaid.overdue} late` : 'Awaiting payment'} value={hud?.unpaid.total} money tone={hud?.unpaid.overdue ? 'warn' : ''} />
-        <Kpi label={hud?.drafts.count ? `Invoice drafts · ${money(hud.drafts.total)}` : 'Invoice drafts'} value={hud?.drafts.count} tone={hud?.drafts.count ? 'hot' : ''} />
-        <Kpi label="Emails to approve" value={hud?.emails_to_approve} tone={hud?.emails_to_approve ? 'hot' : ''} />
-        <Kpi label={hud ? `Active clients · ${hud.prospects} prospects` : 'Active clients'} value={hud?.active_clients} />
+        <Kpi label="Monthly recurring" value={hud?.mrr} money onClick={() => go('financials')} />
+        <Kpi label="Annual recurring" value={hud?.annual_recurring} money onClick={() => go('hosting')} />
+        <Kpi label="Collected this year" value={hud?.collected_this_year} money onClick={() => go('financials')} />
+        <Kpi label={hud?.unpaid.overdue ? `Awaiting payment · ${hud.unpaid.overdue} late` : 'Awaiting payment'} value={hud?.unpaid.total} money tone={hud?.unpaid.overdue ? 'warn' : ''} onClick={() => go('invoices')} />
+        <Kpi label={hud?.drafts.count ? `Invoice drafts · ${money(hud.drafts.total)}` : 'Invoice drafts'} value={hud?.drafts.count} tone={hud?.drafts.count ? 'hot' : ''} onClick={() => go('invoices')} />
+        <Kpi label="Emails to approve" value={hud?.emails_to_approve} tone={hud?.emails_to_approve ? 'hot' : ''} onClick={() => go('outreach')} />
+        <Kpi label={hud ? `Active clients · ${hud.prospects} prospects` : 'Active clients'} value={hud?.active_clients} onClick={() => go('clients')} />
       </section>
 
       <nav className="jv-team" aria-label="Your AI team">
@@ -306,7 +330,7 @@ export default function Jarvis() {
 
       <main className="jv-main">
         <aside className="jv-col">
-          <Panel label="Today" meta={hud ? `${hud.events.length} on calendar` : ''}>
+          <Panel label="Today" to={() => go('calendar')} meta={hud ? `${hud.events.length} on calendar` : ''}>
             {!hud ? <Skel /> : hud.events.length ? (
               <ul className="jv-list">{hud.events.slice(0, 5).map((e, i) => {
                 const nextIdx = hud.events.findIndex(x => x.start && new Date(x.start).getTime() > clock.getTime() - 30 * 60000)
@@ -314,13 +338,13 @@ export default function Jarvis() {
               })}</ul>
             ) : <p className="jv-quiet">Nothing on the calendar today.</p>}
           </Panel>
-          <Panel label="Needs you" meta={hud ? `${hud.needs_you_count} due today` : ''}>
+          <Panel label="Needs you" to={() => go('tasks')} meta={hud ? `${hud.needs_you_count} due today` : ''}>
             {!hud ? <Skel /> : hud.needs_you.length ? <>
               <ul className="jv-list is-tasks">{hud.needs_you.slice(0, 3).map((t, i) => <li key={i} className={t.overdue ? 'is-late' : ''}><b>{t.overdue ? 'Late' : 'Today'}</b><span>{t.text}{t.client && <em>{t.client}</em>}</span></li>)}</ul>
               {hud.needs_you_count > 3 && <p className="jv-more">+{hud.needs_you_count - 3} more</p>}
             </> : <p className="jv-quiet">You're clear for today.</p>}
           </Panel>
-          <Panel label="Waiting on" meta={hud ? `${hud.waiting_count} open` : ''}>
+          <Panel label="Waiting on" to={() => go('tasks')} meta={hud ? `${hud.waiting_count} open` : ''}>
             {!hud ? <Skel /> : hud.waiting.length ? (
               <ul className="jv-list is-tasks">{hud.waiting.slice(0, 3).map((t, i) => <li key={i}><b>{t.due ? shortDate(t.due) : 'Open'}</b><span>{t.text.replace(/^Waiting on /i, '')}{t.client && <em>{t.client}</em>}</span></li>)}</ul>
             ) : <p className="jv-quiet">Nobody owes you anything.</p>}
@@ -333,7 +357,7 @@ export default function Jarvis() {
             {state === 'boot' && (
               <button className="jv-power" onClick={powerUp}>
                 <span>Initialize</span>
-                <em>Turns on voice and the "Hey Jarvis" wake word</em>
+                <em>Turns on voice and the "Hey Claudia" wake word</em>
               </button>
             )}
           </div>
@@ -350,7 +374,7 @@ export default function Jarvis() {
         </section>
 
         <aside className="jv-col">
-          <Panel label="Recurring" meta={hud ? `${hud.paying_monthly} monthly · ${hud.yearly_hosting_count} yearly` : ''}>
+          <Panel label="Recurring" to={() => go('hosting')} meta={hud ? `${hud.paying_monthly} monthly · ${hud.yearly_hosting_count} yearly` : ''}>
             {!hud ? <Skel /> : <>
               <ul className="jv-mrr">{hud.mrr_by_client.slice(0, 4).map(r => (
                 <li key={r.client + r.what}><span>{r.client}<em>{r.what}</em></span><b>{money(r.monthly)}</b><i style={{ width: `${Math.max(4, (r.monthly / Math.max(1, hud.mrr)) * 100)}%` }} /></li>
@@ -359,7 +383,7 @@ export default function Jarvis() {
               {hud.next_renewal?.renews && <div className="jv-row"><span>Next renewal · {hud.next_renewal.client}</span><b>{shortDate(hud.next_renewal.renews)}</b></div>}
             </>}
           </Panel>
-          <Panel label="Growth" meta={hud?.first_month ? `Since ${new Date(hud.first_month + '-15').toLocaleDateString('en-CA', { month: 'short', year: 'numeric' })}` : ''}>
+          <Panel label="Growth" to={() => go('financials')} meta={hud?.first_month ? `Since ${new Date(hud.first_month + '-15').toLocaleDateString('en-CA', { month: 'short', year: 'numeric' })}` : ''}>
             {!hud ? <Skel /> : <>
               <div className="jv-row is-top"><span>Collected since the start</span><b>{money(hud.collected_since_start)}</b></div>
               {hud.monthly.length > 1 && (
@@ -379,9 +403,9 @@ export default function Jarvis() {
         <div className="jv-suggest">{SUGGESTIONS.map(s => <button key={s} disabled={state === 'boot'} onClick={() => ask(s)}>{s}</button>)}</div>
         <div className="jv-controls">
           {(state === 'speaking' || state === 'thinking') && <button className="jv-stop" onClick={halt}><Square size={12} /> Stop</button>}
-          <button className={`jv-mic ${state === 'listening' || state === 'armed' ? 'is-on' : ''}`} onClick={pushToTalk} disabled={state === 'boot'} aria-label={state === 'listening' ? 'Done talking' : 'Talk to Jarvis'}><Mic size={20} /></button>
+          <button className={`jv-mic ${state === 'listening' || state === 'armed' ? 'is-on' : ''}`} onClick={pushToTalk} disabled={state === 'boot'} aria-label={state === 'listening' ? 'Done talking' : 'Talk to Claudia'}><Mic size={20} /></button>
           <form className="jv-type" onSubmit={e => { e.preventDefault(); const q = typed; setTyped(''); primeAudio(); ask(q) }}>
-            <input value={typed} onChange={e => setTyped(e.target.value)} placeholder="Or type to Jarvis" aria-label="Type to Jarvis" disabled={state === 'boot'} />
+            <input value={typed} onChange={e => setTyped(e.target.value)} placeholder="Or type to Claudia" aria-label="Type to Claudia" disabled={state === 'boot'} />
             <button type="submit" disabled={!typed.trim()} aria-label="Send"><ArrowUp size={15} /></button>
           </form>
         </div>
@@ -405,13 +429,22 @@ export default function Jarvis() {
             {stats.length > 0 && <div className="jv-agent-stats">{stats.slice(0, 4).map(([k, v]) => <div key={k}><b>{String(v)}</b><em>{k.replace(/_/g, ' ')}</em></div>)}</div>}
             <h4>This week</h4>
             {a.done.length ? <ul className="jv-agent-log">{a.done.map((d, i) => <li key={i}>{d}</li>)}</ul> : <p className="jv-hint">Nothing logged for {a.name} yet this week.</p>}
-            <button className="jv-agent-ask" disabled={state === 'boot'} onClick={() => { primeAudio(); ask(`What has ${a.name} done this week?`) }}><Mic size={14} /> Ask Jarvis about {a.name}</button>
+            <button className="jv-agent-ask" disabled={state === 'boot'} onClick={() => { primeAudio(); ask(`What has ${a.name} done this week?`) }}><Mic size={14} /> Ask Claudia about {a.name}</button>
           </div>
         )
       })()}
 
+      {menu && (
+        <div className="jv-menu" role="menu" aria-label="Sections">
+          {SECTIONS.map(([id, label, Icon]) => (
+            <button key={id} role="menuitem" onClick={() => go(id)}><Icon size={17} /><span>{label}</span></button>
+          ))}
+          <p className="jv-hint">Or say "Claudia, open invoices".</p>
+        </div>
+      )}
+
       {settings && (
-        <div className="jv-settings" role="dialog" aria-label="Jarvis settings">
+        <div className="jv-settings" role="dialog" aria-label="Claudia settings">
           <div className="jv-set-head"><span>Settings</span><button className="jv-icon" onClick={() => setSettings(false)} aria-label="Close settings"><X size={15} /></button></div>
           <h4>Voice</h4>
           <ul className="jv-voices">
@@ -438,8 +471,8 @@ export default function Jarvis() {
           {vstatus?.configured && !vstatus.from_env && <button className="jv-link" onClick={() => saveKey(true)}>Remove key</button>}
           {keyMsg && <p className="jv-hint">{keyMsg}</p>}
           <h4>Behaviour</h4>
-          <label className="jv-toggle"><input type="checkbox" checked={prefs.wake} onChange={e => setPref('wake', e.target.checked)} /><span>Listen for "Hey Jarvis"</span></label>
-          <label className="jv-toggle"><input type="checkbox" checked={prefs.greet} onChange={e => setPref('greet', e.target.checked)} /><span>Greet me when Jarvis starts</span></label>
+          <label className="jv-toggle"><input type="checkbox" checked={prefs.wake} onChange={e => setPref('wake', e.target.checked)} /><span>Listen for "Hey Claudia"</span></label>
+          <label className="jv-toggle"><input type="checkbox" checked={prefs.greet} onChange={e => setPref('greet', e.target.checked)} /><span>Greet me when Claudia starts</span></label>
           <p className="jv-hint">Space bar to talk. Escape to stop.</p>
         </div>
       )}
@@ -448,19 +481,19 @@ export default function Jarvis() {
   return createPortal(screen, document.body)
 }
 
-function Kpi({ label, value, money: isMoney, tone }: { label: string; value: number | undefined; money?: boolean; tone?: string }) {
+function Kpi({ label, value, money: isMoney, tone, onClick }: { label: string; value: number | undefined; money?: boolean; tone?: string; onClick?: () => void }) {
   return (
-    <div className={`jv-kpi ${tone ? `is-${tone}` : ''}`}>
+    <div className={`jv-kpi ${tone ? `is-${tone}` : ''}`} role="button" tabIndex={0} onClick={onClick} onKeyDown={e => { if (e.key === 'Enter') onClick?.() }}>
       <b>{value == null ? '—' : <CountUp value={value} format={isMoney ? money : (n: number) => String(Math.round(n))} />}</b>
       <em>{label}</em>
     </div>
   )
 }
 
-function Panel({ label, meta, children }: { label: string; meta?: string; children: React.ReactNode }) {
+function Panel({ label, meta, children, to }: { label: string; meta?: string; children: React.ReactNode; to?: () => void }) {
   return (
     <section className="jv-panel">
-      <header><span>{label}</span>{meta && <em>{meta}</em>}</header>
+      <header>{to ? <button className="jv-panel-link" onClick={to}>{label}<ArrowUpRight size={12} /></button> : <span>{label}</span>}{meta && <em>{meta}</em>}</header>
       {children}
     </section>
   )

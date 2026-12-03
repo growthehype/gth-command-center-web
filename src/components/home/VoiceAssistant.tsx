@@ -101,7 +101,7 @@ export default function VoiceAssistant({ events }: { events: Ev[] }) {
   const rundown = () => { primeSpeech(); ask({ mode: 'rundown' }) }
   const sendTyped = () => { const q = typed.trim(); if (!q) return; setTyped(''); primeSpeech(); ask({ question: q }) }
 
-  const sentences = answer ? (answer.match(/[^.!?]+[.!?]+["')\]]*|[^.!?]+$/g) || [answer]).map(s => s.trim()).filter(Boolean) : []
+  const sentences = answer ? answer.split(/(?<=[.!?]["')\]]*)\s+/).map(s => s.trim()).filter(Boolean) : []
   const secs = Math.ceil(msLeft / 1000)
   const R = 34, C = 2 * Math.PI * R
 

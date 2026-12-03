@@ -29,8 +29,8 @@ const navGroups: NavGroup[] = [
     key: 'command',
     label: 'Command',
     items: [
-      { id: 'home', label: 'Home', icon: Home, shortcut: 'h' },
-      { id: 'jarvis', label: 'Jarvis', icon: AudioLines },
+      { id: 'claudia', label: 'Claudia', icon: AudioLines },
+      { id: 'home', label: 'Overview', icon: Home, shortcut: 'h' },
       { id: 'briefing', label: 'Briefing', icon: Sparkles, shortcut: 'b' },
       { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, shortcut: 'd' },
       { id: 'calendar', label: 'Calendar', icon: Calendar, shortcut: 'c' },
