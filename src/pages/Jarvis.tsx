@@ -31,7 +31,7 @@ type Turn = { role: 'user' | 'assistant'; content: string }
 type VoiceStatus = { configured: boolean; ok?: boolean; tier?: string | null; used?: number | null; limit?: number | null; from_env?: boolean } | null
 
 const PREF = 'gth_jarvis_prefs_v2'
-const loadPrefs = () => { try { return { wake: true, ...JSON.parse(localStorage.getItem(PREF) || '{}') } } catch { return { wake: true } } }
+const loadPrefs = () => { try { return { wake: true, followUp: true, ...JSON.parse(localStorage.getItem(PREF) || '{}') } } catch { return { wake: true, followUp: true } } }
 const savePrefs = (p: any) => { try { localStorage.setItem(PREF, JSON.stringify(p)) } catch { /* private mode */ } }
 
 const SECTIONS: [string, string, any][] = [
@@ -114,6 +114,8 @@ export default function Jarvis() {
   const [history, setHistory] = useState<Turn[]>([])
   const [typed, setTyped] = useState('')
   const [prefs, setPrefs] = useState(loadPrefs)
+  const prefsRef = useRef(prefs)
+  prefsRef.current = prefs
   const [voiceId, setVoiceId] = useState(savedJarvisVoice)
   const [settings, setSettings] = useState(false)
   const [vstatus, setVstatus] = useState<VoiceStatus>(null)
@@ -271,6 +273,8 @@ export default function Jarvis() {
       setHistory(h => [...h, { role: 'user' as const, content: q }, { role: 'assistant' as const, content: j.answer }].slice(-8))
       if (j.changed?.length) { store.refreshTasks?.(); store.refreshProjects?.(); store.refreshActivity?.(); store.refreshClients?.(); loadHud() }
       await say(j.answer)
+      // Conversation mode: keep listening a few seconds so Omar can just reply
+      if (my === reqRef.current && prefsRef.current.followUp) window.setTimeout(() => { if (stateRef.current === 'idle' && my === reqRef.current) wakeRef.current?.arm(8000) }, 350)
     } catch (e: any) {
       if (my !== reqRef.current) return
       setError(e.message); backToIdle()
@@ -431,7 +435,7 @@ export default function Jarvis() {
       api({ mode: 'voice_status' }).then(setVstatus).catch(() => {})
     } catch (e: any) { setKeyMsg(e.message) }
   }
-  const setPref = (k: 'wake', v: boolean) => {
+  const setPref = (k: 'wake' | 'followUp', v: boolean) => {
     const p = { ...prefs, [k]: v }; setPrefs(p); savePrefs(p)
     if (k === 'wake') { if (v && voiceOn.current) startWakeWord(); if (!v) stopWakeWord() }
   }
@@ -440,7 +444,7 @@ export default function Jarvis() {
     const t = `${heard} ${answer}`.toLowerCase()
     return (hud?.team || []).filter(a => new RegExp(`\\b${a.name.toLowerCase()}\\b`).test(t)).map(a => a.id)
   }, [heard, answer, hud])
-  const statusLabel = state === 'boot' ? 'Standing by' : state === 'armed' ? 'Listening' : state === 'listening' ? 'Listening' : state === 'thinking' ? 'Checking the Command Center' : state === 'speaking' ? 'Speaking' : wakeOn ? 'Say "Hey Jarvis"' : 'Tap the mic or press space'
+  const statusLabel = state === 'boot' ? 'Standing by' : state === 'armed' ? 'Listening, go ahead' : state === 'listening' ? 'Listening' : state === 'thinking' ? 'Checking the Command Center' : state === 'speaking' ? 'Speaking' : wakeOn ? 'Say "Hey Jarvis"' : 'Tap the mic or press space'
   const parts = chunk.parts.length ? chunk.parts : answer ? [answer] : []
   const maxMonth = useMemo(() => Math.max(1, ...(hud?.monthly || []).map(m => m.collected)), [hud])
   const usedPct = vstatus?.limit ? Math.min(100, Math.round(((vstatus.used || 0) / vstatus.limit) * 100)) : null
@@ -716,6 +720,7 @@ export default function Jarvis() {
           {ytMsg && <p className="jv-hint">{ytMsg}</p>}
           <h4>Behaviour</h4>
           <label className="jv-toggle"><input type="checkbox" checked={prefs.wake} onChange={e => setPref('wake', e.target.checked)} /><span>Listen for "Hey Jarvis"</span></label>
+          <label className="jv-toggle"><input type="checkbox" checked={prefs.followUp} onChange={e => setPref('followUp', e.target.checked)} /><span>Keep listening after Jarvis answers, so you can just reply</span></label>
           <p className="jv-hint">Space bar to talk. Escape to stop.</p>
         </div>
       )}

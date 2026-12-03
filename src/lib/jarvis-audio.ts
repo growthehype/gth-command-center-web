@@ -176,7 +176,7 @@ export async function speakJarvis(text: string, opts: { voiceId?: string; onStar
 export function resetVoiceProblems() { elevenOff = '' }
 
 // ── "Hey Jarvis" wake word ──
-export type WakeHandle = { stop: () => void; pause: () => void; resume: () => void }
+export type WakeHandle = { stop: () => void; pause: () => void; resume: () => void; /** Listen for a reply without the wake word, for a few seconds. */ arm: (ms: number) => void }
 
 /**
  * Listens in the background for "Jarvis". Whatever is said after it, until a
@@ -193,7 +193,7 @@ export function startWake(opts: {
   busy?: () => boolean
 }): WakeHandle {
   const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
-  if (!SR) { opts.onError('"Hey Jarvis" needs Chrome or Edge on a computer. Tap the mic instead.'); return { stop() {}, pause() {}, resume() {} } }
+  if (!SR) { opts.onError('"Hey Jarvis" needs Chrome or Edge on a computer. Tap the mic instead.'); return { stop() {}, pause() {}, resume() {}, arm() {} } }
   const WAKE = /\b(?:(?:hey|hi|okay|ok|yo)[\s,]+)?(?:jarvis|jervis|jarvas|charvis|javis|jarvise)\b[\s,.!?]*/i
   let rec: any = null
   let stopped = false
@@ -206,8 +206,9 @@ export function startWake(opts: {
   let armedAt = 0
   let lastWord = 0
   let restartTimer: number | undefined
+  let armWindow = 0  // a reply window after Jarvis answers; 0 means the normal wake-word wait
 
-  const disarm = () => { armedAt = 0; wakeIdx = -1; carry = ''; command = ''; consumed = full.length; opts.onArmed(false) }
+  const disarm = () => { armWindow = 0; armedAt = 0; wakeIdx = -1; carry = ''; command = ''; consumed = full.length; opts.onArmed(false) }
   const tick = window.setInterval(() => {
     if (!armedAt) return
     const now = Date.now()
@@ -215,7 +216,7 @@ export function startWake(opts: {
     // room is never quiet, so then it also ends 10 s after "Hey Jarvis".
     const busy = opts.busy?.() || false
     if (command && (now - lastWord > 3500 || (busy && now - armedAt > 10000))) { const t = command; disarm(); opts.onCommand(t) }
-    else if (!command && now - armedAt > 12000) disarm()
+    else if (!command && now - armedAt > (armWindow || 12000)) disarm()
   }, 150)
 
   const start = () => {
@@ -256,5 +257,11 @@ export function startWake(opts: {
     stop() { stopped = true; clearInterval(tick); clearTimeout(restartTimer); try { rec?.abort() } catch { /* */ } },
     pause() { paused = true; if (armedAt) { armedAt = 0; wakeIdx = -1; carry = ''; command = ''; opts.onArmed(false) } clearTimeout(restartTimer); try { rec?.abort() } catch { /* */ } },
     resume() { if (stopped || !paused) return; paused = false; if (!rec) start() },
+    arm(ms: number) {
+      if (stopped || paused || armedAt) return
+      armWindow = ms; armedAt = Date.now(); lastWord = armedAt
+      wakeIdx = full.length; consumed = full.length; carry = ''; command = ''
+      opts.onArmed(true)
+    },
   }
 }
