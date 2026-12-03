@@ -54,7 +54,10 @@ async function tts(res: VercelResponse, b: any) {
   const text = speakable(String(b.text || '')).slice(0, 900)
   if (!text) return res.status(400).json({ error: 'Nothing to say' })
   const voice = VOICE_ID_RE.test(String(b.voice_id || '')) ? String(b.voice_id) : DEFAULT_VOICE
-  const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voice}?output_format=mp3_44100_128`, {
+  // The free plan allows two requests at once; wait briefly and retry instead of dropping to the robot voice
+  let r!: Response
+  for (let attempt = 0; attempt < 4; attempt++) {
+  r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voice}?output_format=mp3_44100_128`, {
     method: 'POST',
     headers: { 'xi-api-key': key, 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
     body: JSON.stringify({
@@ -65,6 +68,9 @@ async function tts(res: VercelResponse, b: any) {
       voice_settings: { stability: 0.55, similarity_boost: 0.85, style: 0.1, use_speaker_boost: true, speed: 1.0 },
     }),
   })
+  if (r.status !== 429) break
+  await new Promise(ok => setTimeout(ok, 500 + attempt * 500))
+  }
   if (!r.ok) {
     const j: any = await r.json().catch(() => ({}))
     const detail = String(j?.detail?.message || j?.detail?.status || j?.detail || r.statusText).slice(0, 200)
