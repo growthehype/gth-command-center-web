@@ -288,7 +288,8 @@ export default function Jarvis() {
     const my = ++reqRef.current
     setError(''); setNote(n => (n.startsWith('Using the device') || n.startsWith('That voice') ? n : '')); setHeard(q); setAnswer(''); setChunk({ i: -1, parts: [] }); setState('thinking')
     try {
-      const j = await api({ question: q, persona: 'jarvis', style: JARVIS_VOICES.find(v => v.id === voiceId)?.style, history, now: new Date().toLocaleString('en-CA', { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Edmonton' }) })
+      const mcur = musicRef.current
+      const j = await api({ question: q, music: mcur ? { active: mcur.active(), playing: mcur.state.playing, title: mcur.current()?.title || '' } : null, persona: 'jarvis', style: JARVIS_VOICES.find(v => v.id === voiceId)?.style, history, now: new Date().toLocaleString('en-CA', { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Edmonton' }) })
       if (my !== reqRef.current) return
       setAnswer(j.answer)
       setHistory(h => [...h, { role: 'user' as const, content: q }, { role: 'assistant' as const, content: j.answer }].slice(-8))
@@ -314,12 +315,36 @@ export default function Jarvis() {
         if (!w) blocked.push({ url: a.url, label: a.label })
       } else if (a.kind === 'client') { setCard(a.data); setLists(false); setMenu(false); setSettings(false) }
       else if (a.kind === 'close') setCard(null)
+      else if (a.kind === 'music') {
+        const act = a.action as string, qy = String(a.query || '')
+        const cmd: any = act === 'play' ? { kind: 'play', query: qy || 'feel good hits' } : act === 'save' ? { kind: 'save', playlist: qy || 'Saved' } : act === 'playlist' ? { kind: 'playlist', playlist: qy || 'Saved' } : { kind: act }
+        window.setTimeout(() => runMusicQuietRef.current?.(cmd), 0)
+      }
       else if (a.kind === 'section') { if (a.client_id) store.setSelectedClientId?.(a.client_id); go(a.page) }
     }
     setLinks(blocked)
   }
 
   /** "Play some Drake", "pause", "next song", "turn it up": handled here, fast, without the server. */
+  /** Music asked for through Jarvis's answer: Jarvis already said it, so just do it. */
+  const runMusicQuiet = async (c: any) => {
+    const m = musicRef.current
+    if (!m) return
+    try {
+      if (c.kind === 'pause') m.pause(); else if (c.kind === 'resume') { if (m.active()) m.resume(); else c = { kind: 'play', query: 'feel good hits' } }
+      if (c.kind === 'next') m.next(); else if (c.kind === 'prev') m.prev(); else if (c.kind === 'stop') m.stop(); else if (c.kind === 'louder') m.louder(); else if (c.kind === 'quieter') m.quieter()
+      else if (c.kind === 'save') { const t = m.current(); if (t) await saveTrack(t, c.playlist) }
+      else if (c.kind === 'playlist') { if (!(await playList(c.playlist))) c = { kind: 'play', query: `${c.playlist} playlist` } }
+      if (c.kind === 'play') {
+        const j = await api({ mode: 'music_search', q: c.query })
+        if (j.tracks?.length) await m.play(j.tracks, c.query)
+        else if (j.error === 'no_music_key') setSettings(true)
+      }
+    } catch (e: any) { setError(e.message) }
+  }
+  const runMusicQuietRef = useRef(runMusicQuiet)
+  runMusicQuietRef.current = runMusicQuiet
+
   const runMusic = async (cmd: MusicCommand, q: string) => {
     let c = cmd
     const m = musicRef.current
@@ -387,6 +412,7 @@ export default function Jarvis() {
       onError: m => { setNote(m); wakeRef.current?.stop(); wakeRef.current = null; setWakeOn(false) },
       quick: t => (musicRef.current?.active() ? quickMusic(t) : null),
       busy: () => !!musicRef.current?.state.playing,
+      settled: t => !!musicCommand(t, !!musicRef.current?.active()) && t.split(/\s+/).length <= 3,
       onHint: () => {
         const m = musicRef.current
         if (!m?.active()) return

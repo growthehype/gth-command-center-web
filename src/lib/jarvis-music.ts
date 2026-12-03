@@ -25,7 +25,7 @@ export function musicCommand(raw: string, active: boolean): MusicCommand | null 
   if (/^(pause|hold)( the)?( music| song| it| that)?( for a (sec|second|minute))?( please)?$/.test(q)) return active ? { kind: 'pause' } : null
   if (/^(stop|kill|turn off|shut off)( the)? (music|song|songs|track)( please)?$/.test(q)) return { kind: 'stop' }
   if (active && /^(stop|stop it|turn it off)$/.test(q)) return { kind: 'stop' }
-  if (/^(resume|unpause|keep playing|play it again|continue)( the)?( music| song| it)?( please)?$/.test(q) || /^play( the)? (music|it)$/.test(q)) return { kind: 'resume' }
+  if (/^(resume|unpause|un-pause|keep playing|keep going|play it again|continue|start it( again)?|start the music|go|go ahead and play|carry on)( the)?( music| song| it| playing)?( again| please)?$/.test(q) || /^(play|press play|hit play)( the| that| this| my)?( music| it| song| again| back)?( again| please)?$/.test(q)) return active ? { kind: 'resume' } : { kind: 'play', query: 'feel good hits' }
   if (/^(next|skip)( (song|track|one|this|it|this one|this song))?( please)?$/.test(q) || /^play the next (song|one|track)$/.test(q)) return active ? { kind: 'next' } : null
   if (/^(previous|go back|last song|play the last (song|one)|back)( (song|track|one))?$/.test(q)) return active ? { kind: 'prev' } : null
   if (/^(turn (it|the music) up|louder|volume up|pump it up|crank it( up)?)( a bit| please)?$/.test(q)) return active ? { kind: 'louder' } : null
@@ -56,6 +56,8 @@ export function quickMusic(text: string): string | null {
   for (let n = 1; n <= Math.min(5, words.length); n++) {
     const pre = words.slice(0, n).join(' ')
     const c = musicCommand(pre, true)
+    // "play" could still become "play some Drake", so it waits for the end of the sentence
+    if (c && c.kind === 'resume' && /^(play|start|hit play|press play|go)\b/i.test(pre)) continue
     if (c && !['play', 'save', 'unsave', 'playlist'].includes(c.kind)) return pre
   }
   return null

@@ -194,6 +194,8 @@ export function startWake(opts: {
   onHint?: () => void
   /** Music is playing, so silence never comes. */
   busy?: () => boolean
+  /** Already a complete short command ("play"): end it after a brief pause instead of the long one. */
+  settled?: (text: string) => boolean
 }): WakeHandle {
   const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
   if (!SR) { opts.onError('"Hey Jarvis" needs Chrome or Edge on a computer. Tap the mic instead.'); return { stop() {}, pause() {}, resume() {}, arm() {} } }
@@ -218,7 +220,8 @@ export function startWake(opts: {
     // Room to think mid-sentence: a command ends after 3.5 s of quiet. Over music the
     // room is never quiet, so then it also ends 10 s after "Hey Jarvis".
     const busy = opts.busy?.() || false
-    if (command && (now - lastWord > 3500 || (busy && now - armedAt > 10000))) { const t = command; disarm(); opts.onCommand(t) }
+    const gap = opts.settled?.(command) ? 1500 : 3500
+    if (command && (now - lastWord > gap || (busy && now - armedAt > 10000))) { const t = command; disarm(); opts.onCommand(t) }
     else if (!command && now - armedAt > (armWindow || 12000)) disarm()
   }, 150)
 

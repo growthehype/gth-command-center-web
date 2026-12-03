@@ -12,6 +12,14 @@ import { hudData } from './agent/_lib/recap'
 import { speakable } from './agent/_lib/speech'
 import { teamSchedule, weather } from './agent/_lib/life'
 import { screenAction, SCREEN_TOOL, type ScreenAction } from './agent/_lib/screen'
+const MUSIC_TOOL = {
+  name: 'music',
+  description: "Control the music player on the Jarvis screen (YouTube songs). Use for anything about music: play, pause, resume, next, previous, stop, louder, quieter, play a song or artist, save the current song, play a saved playlist.",
+  input_schema: { type: 'object', properties: {
+    action: { type: 'string', enum: ['resume', 'pause', 'next', 'prev', 'stop', 'louder', 'quieter', 'play', 'save', 'playlist'] },
+    query: { type: 'string', description: 'For play: artist, song or vibe. For save/playlist: playlist name (Saved if none).' },
+  }, required: ['action'] },
+}
 
 const SYSTEM = `You are the voice of Omar's Command Center, the CRM for Grow The Hype, his creative and digital agency in Edmonton. Omar is listening, not reading.
 How to answer:
@@ -39,6 +47,7 @@ const JARVIS = `You are JARVIS, the voice of Omar's Command Center at Grow The H
 - Revenue by month, "the last 60 days", "what did November bring in": use revenue_by_month (all revenue, not only MRR). Give each month's total, then the biggest clients, and what is still owing.
 - Deposits and balances ("what's left to bill on Tetz", "what do clients still owe"): project_balances. When he tells you a project's price or deposit, record it with set_project_contract.
 - Snax and Opie (Omar's dogs) have daily calendar reminders: food at 7 and 5:30, outside at 7, noon, 4 and 8. When reading the calendar, don't list them; mention only the next one if it's soon or he asks.
+- Music: the Jarvis screen has a music player. Its state right now is in "Music player" below. Use the music tool for any music request ("play", "put it back on", "turn that off"); never say you can't control playback. Confirm in two or three words or not at all.
 - Hands on the screen: when Omar says open, pull up, show me, bring up or go to, use screen_action, then confirm in a few words ("Pulling up Tetz Powell.", "Gmail's open."). Don't read out what's on the card unless he asks; he can see it. "Pull up" a client means show_client; "open their site" means open_client_site.
 - Life outside work, like a personal chief of staff: the Oilers (games, live score, standings) use team_schedule; weather uses weather; write below-zero temperatures as "minus 2" so they are heard right. Anything current you don't have a tool for (betting lines and odds, news, other sports, scores, prices, events, opening hours) use web_search, and say where it came from in a few words ("per DraftKings", "according to TSN"). Odds are information only: give the line plainly, no betting advice or encouragement.
 - "What's outstanding" or "what's on my plate": get_overview. "What's on my calendar": list_calendar.
@@ -220,7 +229,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const { data: cl } = await getAdminClient().from('clients').select('name, status').eq('user_id', user.id).in('status', ['active', 'prospect']).order('name').limit(120)
   const roster = (cl || []).map(c => `${c.name}${c.status === 'prospect' ? ' (prospect)' : ''}`).join('; ')
   const names = roster ? `\n\nOmar's clients: ${roster}.\nHe is speaking, so names arrive spelled by sound ("Tets Powell" is Tetz Powell, "TNC" is T&C LLP, "Jasper Cairo" is Jasper Chiropractic). Always use the closest real name from this list without asking or pointing out the spelling. Ask only if two names are equally close.` : ''
-  const system = `${SYSTEM}${names}${(b.persona === 'claudia' || b.persona === 'jarvis') ? `\n\n${JARVIS}` : ''}${b.style === 'yard' ? `\n\n${YARD}` : ''}\n\nRight now it is ${now} for Omar (Edmonton). Today's date is ${new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Edmonton' }).format(new Date())}.\nUse list_calendar for meetings and add_calendar_event to book things in his Google Calendar.${events ? `\nCRM calendar items:\n${events}` : ''}`
+  const system = `${SYSTEM}${names}${(b.persona === 'claudia' || b.persona === 'jarvis') ? `\n\n${JARVIS}` : ''}${b.style === 'yard' ? `\n\n${YARD}` : ''}\n\nRight now it is ${now} for Omar (Edmonton). Today's date is ${new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Edmonton' }).format(new Date())}.\nUse list_calendar for meetings and add_calendar_event to book things in his Google Calendar.${b.music ? `\nMusic player: ${b.music.active ? `${b.music.playing ? 'playing' : 'paused'} "${String(b.music.title || '').slice(0, 120)}"` : 'nothing loaded'}.` : ''}${events ? `\nCRM calendar items:\n${events}` : ''}`
   const messages: any[] = [...history, { role: 'user', content: question }]
   const changed: string[] = []
 
@@ -228,7 +237,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const began = Date.now()
     const crmTools = agentToken ? anthropicTools.filter(t => READ_ONLY.has(t.name)) : anthropicTools
     let webOk = true
-    const toolsNow = () => [...crmTools, ...LIFE_TOOLS, ...(agentToken ? [] : [SCREEN_TOOL]), ...(webOk ? [WEB_SEARCH] : [])]
+    const toolsNow = () => [...crmTools, ...LIFE_TOOLS, ...(agentToken ? [] : [SCREEN_TOOL, MUSIC_TOOL]), ...(webOk ? [WEB_SEARCH] : [])]
     const actions: ScreenAction[] = []
     // Always end with something spoken: if the work ran long or came back without words,
     // ask for a short wrap-up of what was done instead of "I didn't catch that".
@@ -264,6 +273,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const results = []
       for (const u of uses) {
         try {
+          if (u.name === 'music') {
+            actions.push({ kind: 'music', action: String(u.input?.action || ''), query: String(u.input?.query || '') } as any)
+            results.push({ type: 'tool_result', tool_use_id: u.id, content: JSON.stringify({ done: true, now: b.music || null }) })
+            continue
+          }
           if (u.name === 'screen_action') {
             const out = await screenAction(user.id, u.input || {})
             if (out.action) actions.push(out.action)
