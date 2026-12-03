@@ -163,6 +163,13 @@ export class JarvisMusic {
   }
   louder() { this.setVolume(this.state.volume + 15) }
   quieter() { this.setVolume(this.state.volume - 15) }
+  private muted = false
+  /** Silence the music completely while Jarvis is listening, so the mic only hears Omar. The song keeps its place. */
+  hush(on: boolean) {
+    if (on === this.muted || !this.player) { this.muted = on; return }
+    this.muted = on
+    try { on ? this.player.mute() : this.player.unMute() } catch { /* player not ready */ }
+  }
   /** Dip the music while Jarvis listens or talks. */
   duck(on: boolean) {
     if (on === this.ducked) return

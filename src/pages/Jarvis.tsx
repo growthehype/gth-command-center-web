@@ -166,6 +166,7 @@ export default function Jarvis() {
   const reqRef = useRef(0)
   const micLevel = useRef(0)
   const micStop = useRef<() => void>(() => {})
+  const micTrack = useRef<MediaStreamTrack | null>(null)
   const stateRef = useRef(state)
   stateRef.current = state
 
@@ -210,7 +211,16 @@ export default function Jarvis() {
     return true
   }
   // Music dips while Jarvis listens or talks
-  useEffect(() => { musicRef.current?.duck(state === 'armed' || state === 'listening' || state === 'speaking') }, [state])
+  // While Jarvis listens, the music goes silent so the mic hears only Omar (not the lyrics).
+  // While Jarvis talks, it dips under the voice. Then it comes straight back.
+  useEffect(() => {
+    const m = musicRef.current
+    if (!m) return
+    const listening = state === 'armed' || state === 'listening'
+    m.hush(listening)
+    m.duck(state === 'speaking' || state === 'thinking')
+    if (!listening) clearTimeout(hintTimer.current)
+  }, [state])
 
   // Teardown
   useEffect(() => () => { reqRef.current++; stopJarvis(); musicRef.current?.stop(); wakeRef.current?.stop(); listenRef.current?.stop(false); micStop.current() }, [])
@@ -234,6 +244,7 @@ export default function Jarvis() {
         raf = requestAnimationFrame(loop)
       }
       loop()
+      micTrack.current = stream.getAudioTracks()[0] || null
       micStop.current = () => { cancelAnimationFrame(raf); stream.getTracks().forEach(t => t.stop()); ac.close().catch(() => {}) }
     } catch { /* meter is optional */ }
   }
@@ -412,13 +423,15 @@ export default function Jarvis() {
       onError: m => { setNote(m); wakeRef.current?.stop(); wakeRef.current = null; setWakeOn(false) },
       quick: t => (musicRef.current?.active() ? quickMusic(t) : null),
       busy: () => !!musicRef.current?.state.playing,
+      track: () => (micTrack.current && micTrack.current.readyState === 'live' ? micTrack.current : null),
       settled: t => !!musicCommand(t, !!musicRef.current?.active()) && t.split(/\s+/).length <= 3,
       onHint: () => {
         const m = musicRef.current
         if (!m?.active()) return
-        m.duck(true)
+        // Sounded like "Jarvis": cut the music now, before the command starts
+        m.hush(true)
         clearTimeout(hintTimer.current)
-        hintTimer.current = window.setTimeout(() => { if (stateRef.current === 'idle') m.duck(false) }, 4000)
+        hintTimer.current = window.setTimeout(() => { if (stateRef.current === 'idle') m.hush(false) }, 3000)
       },
     })
     setWakeOn(true)

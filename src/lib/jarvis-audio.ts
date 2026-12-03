@@ -196,6 +196,8 @@ export function startWake(opts: {
   busy?: () => boolean
   /** Already a complete short command ("play"): end it after a brief pause instead of the long one. */
   settled?: (text: string) => boolean
+  /** An echo-cancelled microphone track to listen through, when the browser supports it. */
+  track?: () => MediaStreamTrack | null
 }): WakeHandle {
   const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
   if (!SR) { opts.onError('"Hey Jarvis" needs Chrome or Edge on a computer. Tap the mic instead.'); return { stop() {}, pause() {}, resume() {}, arm() {} } }
@@ -211,7 +213,9 @@ export function startWake(opts: {
   let armedAt = 0
   let lastWord = 0
   let restartTimer: number | undefined
-  let armWindow = 0  // a reply window after Jarvis answers; 0 means the normal wake-word wait
+  let armWindow = 0
+  let trackBad = false     // the echo-cancelled track didn't work here: use the normal mic
+  let usedTrack = false, sessionStart = 0, quickEnds = 0, heardSome = false  // a reply window after Jarvis answers; 0 means the normal wake-word wait
 
   const disarm = () => { armWindow = 0; armedAt = 0; wakeIdx = -1; carry = ''; command = ''; consumed = full.length; opts.onArmed(false) }
   const tick = window.setInterval(() => {
@@ -237,6 +241,7 @@ export function startWake(opts: {
       let out = ''
       for (let i = 0; i < e.results.length; i++) out += String(e.results[i][0].transcript || '')
       full = out
+      heardSome = true
       lastWord = Date.now()
       if (!armedAt) {
         const rest = full.slice(consumed)
@@ -253,10 +258,21 @@ export function startWake(opts: {
       if (q) { disarm(); opts.onCommand(q) }
     }
     rec.onerror = (e: any) => {
+      if (usedTrack && !['no-speech', 'aborted'].includes(e?.error)) trackBad = true
       if (e?.error === 'not-allowed' || e?.error === 'service-not-allowed') { stopped = true; opts.onError('Allow microphone access for this site to use "Hey Jarvis".') }
     }
-    rec.onend = () => { rec = null; if (!stopped && !paused) restartTimer = window.setTimeout(start, 200) }
-    try { rec.start() } catch { restartTimer = window.setTimeout(start, 800) }
+    rec.onend = () => {
+      // A track session that keeps dying straight away without hearing anything: fall back to the plain mic
+      if (usedTrack && !heardSome && Date.now() - sessionStart < 1500) { if (++quickEnds >= 2) trackBad = true } else quickEnds = 0
+      rec = null; if (!stopped && !paused) restartTimer = window.setTimeout(start, 200) }
+    // Newer Chrome can listen through an echo-cancelled mic track, which filters out
+    // sound the computer itself is playing (music, Jarvis). Older browsers ignore it.
+    const track = trackBad ? null : opts.track?.() || null
+    usedTrack = !!track; sessionStart = Date.now(); heardSome = false
+    try { if (track) rec.start(track); else rec.start() }
+    catch {
+      try { rec.start() } catch { restartTimer = window.setTimeout(start, 800) }
+    }
   }
   start()
   return {
