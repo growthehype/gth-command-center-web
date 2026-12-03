@@ -29,6 +29,8 @@ const hrs = (min: number) => Math.round((min / 60) * 10) / 10
 
 const WORK: Record<string, AgentId> = { design: 'carlos', video: 'carlos', copywriting: 'carlos', ads: 'carlos', development: 'kenji', email: 'nia', strategy: 'zara', admin: 'zara' }
 const ACT: [RegExp, AgentId][] = [
+  [/agreement|proposal|contract/i, 'zara'],
+  [/tracking|pixel|analytics|conversion/i, 'kenji'],
   [/^Calendar:|meeting|booked|rescheduled/i, 'fatima'],
   [/invoice|paid|payment|hosting plan|e-transfer|deposit/i, 'amara'],
   [/ replied:|inbox|email to|reply to/i, 'nia'],
@@ -65,7 +67,12 @@ export async function teamReports(userId: string, period: Period = 'week'): Prom
   const byAgentMin = new Map<AgentId, { claude: number; hand: number }>()
   for (const t of time || []) {
     if (t.source === 'calendar') continue
-    const id = WORK[t.work_type || ''] || 'zara'
+    const d = String(t.description || '')
+    const id: AgentId = /concept|outreach|lead|cold email|prospect/i.test(d) ? 'leo'
+      : /agreement|proposal|contract|scope|onboard/i.test(d) ? 'zara'
+      : /invoice|billing|payment/i.test(d) ? 'amara'
+      : /tracking|pixel|analytics|deploy|netlify|dns|launch|hosting setup/i.test(d) ? 'kenji'
+      : WORK[t.work_type || ''] || 'zara'
     const m = byAgentMin.get(id) || { claude: 0, hand: 0 }
     m.claude += Number(t.duration_minutes || 0); m.hand += Number(t.human_minutes || 0)
     byAgentMin.set(id, m)
