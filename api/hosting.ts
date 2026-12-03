@@ -90,6 +90,17 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(200).json({ ok: true, id: row.id, attachment: part.filename, bytes: bytes.length })
     }
     // File a document on a client (base64), with its text and a short summary for Claude
+    // Self-check: billing check for a client and the PDFs Claudia would attach (nothing is emailed)
+    if (body.billingTest) {
+      const { billingCheck, invoicePdfFor } = await import('./agent/_lib/billing')
+      const { data: cl } = await sb.from('clients').select('id, user_id, name, email, contact').eq('id', String(body.billingTest)).single()
+      if (!cl) return res.status(404).json({ error: 'Client not found' })
+      const check = await billingCheck(cl.user_id, cl)
+      const { data: invs } = await sb.from('invoices').select('*').eq('client_id', cl.id)
+      const pdfs = []
+      for (const inv of invs || []) { const b64 = await invoicePdfFor(cl.user_id, inv, cl.name, cl.email || ''); pdfs.push({ num: inv.num, bytes: Math.round(b64.length * 0.75) }) }
+      return res.status(200).json({ check, pdfs })
+    }
     if (body.storeClientFile) {
       const f = body.storeClientFile
       const { data: cl } = await sb.from('clients').select('id, user_id').eq('id', String(f.clientId)).single()

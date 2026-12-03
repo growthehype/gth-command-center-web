@@ -1,0 +1,185 @@
+// Billing intelligence for Claudia and the Claude connector.
+// billingCheck lines a client's invoices up against the Interac e-Transfers in
+// Omar's Gmail, so it can say "Primo paid you 4 times but only 1 invoice is on
+// file" or "JC03 was paid but is still a draft". createInvoices fills the gaps;
+// emailInvoices sends (or drafts) invoices from Omar's Gmail with his signature.
+// Nothing is emailed unless Omar asked for it to be sent.
+import { getAdminClient } from './supabase-admin'
+import { searchMessageMeta, sendEmail, createDraft } from './gmail-server'
+import { generateInvoicePDF } from './invoice-pdf'
+import { rebuildSaved } from './hosting'
+
+const TZ = 'America/Edmonton'
+const EMAIL_RE = /^[^\s@,;]+@[^\s@,;]+\.[a-z]{2,}$/i
+const money = (n: number) => '$' + Number(n || 0).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const r2 = (n: number) => Math.round(n * 100) / 100
+const dayOf = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d)
+const monthName = (d: string) => new Date(d.slice(0, 7) + '-15T12:00:00Z').toLocaleDateString('en-CA', { timeZone: 'UTC', month: 'long', year: 'numeric' })
+const daysBetween = (a: string, b: string) => Math.abs((new Date(a + 'T12:00:00Z').getTime() - new Date(b + 'T12:00:00Z').getTime()) / 86400000)
+const DEFAULT_FROM = { from_name: 'Grow The Hype Inc.', from_email: 'omar@growthehype.ca', from_phone: '7809664986', from_address: '983 Lamb Crescent Northwest, Edmonton, Alberta T6R 2X8, Canada', from_website: 'www.growthehype.ca', gst_number: '720385129' }
+
+export type Payment = { date: string; amount: number; from: string; message_id: string }
+
+/** Interac e-Transfers from this client found in Omar's Gmail (last 18 months). */
+export async function etransfersFrom(userId: string, clientName: string): Promise<Payment[]> {
+  const words = clientName.replace(/[^A-Za-z0-9 ]/g, ' ').split(/\s+/).filter(w => w.length > 2 && !/^(the|and|inc|ltd|llp|corp)$/i.test(w))
+  if (!words.length) return []
+  const key = words.slice(0, 2).join(' ')
+  const msgs = await searchMessageMeta(userId, `from:notify@payments.interac.ca "${key}" newer_than:18m`, 80).catch(() => [])
+  const out: Payment[] = []
+  for (const m of msgs) {
+    const hit = m.subject.match(/received \$([\d,]+\.\d{2}) from (.+?) and/i)
+    if (!hit) continue
+    const sender = hit[2].trim()
+    if (!sender.toLowerCase().includes(words[0].toLowerCase())) continue
+    out.push({ date: dayOf(new Date(m.internalDate)), amount: Number(hit[1].replace(/,/g, '')), from: sender, message_id: m.id })
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date))
+}
+
+/** A client's invoices next to the payments in Gmail, with what doesn't line up. */
+export async function billingCheck(userId: string, client: { id: string; name: string; email?: string | null; contact?: string | null }) {
+  const sb = getAdminClient()
+  const [{ data: invs }, { data: plan }, payments] = await Promise.all([
+    sb.from('invoices').select('id, num, amount, status, sent_date, due_date, paid_at, notes').eq('user_id', userId).eq('client_id', client.id).order('sent_date'),
+    sb.from('hosting_plans').select('cadence, amount, tax_rate, description, next_date, send_to, contact_name, status').eq('user_id', userId).eq('client_id', client.id).eq('status', 'active').maybeSingle(),
+    etransfersFrom(userId, client.name),
+  ])
+  const invoices = (invs || []).map(i => ({ ...i, amount: Number(i.amount) }))
+  const used = new Set<string>()
+  const matched: { payment: Payment; invoice: string }[] = []
+  const unmatched: Payment[] = []
+  // Pair each payment with an invoice of the same amount, closest date first
+  for (const p of payments) {
+    const candidates = invoices.filter(i => !used.has(i.id) && Math.abs(i.amount - p.amount) < 0.01)
+      .map(i => ({ i, gap: daysBetween(p.date, (i.paid_at ? dayOf(new Date(i.paid_at)) : i.sent_date) || p.date) }))
+      .filter(x => x.gap <= 75).sort((a, b) => a.gap - b.gap)
+    if (candidates[0]) { used.add(candidates[0].i.id); matched.push({ payment: p, invoice: candidates[0].i.num }) }
+    else unmatched.push(p)
+  }
+  const byNum = new Map(invoices.map(i => [i.num, i]))
+  const paidButNotMarked = matched.filter(m => byNum.get(m.invoice)?.status !== 'paid').map(m => ({ invoice: m.invoice, status: byNum.get(m.invoice)!.status, paid_on: m.payment.date, amount: money(m.payment.amount) }))
+  const suggestions: string[] = []
+  if (paidButNotMarked.length) suggestions.push(`Mark ${paidButNotMarked.map(x => x.invoice).join(', ')} paid (payment found in Gmail).`)
+  if (unmatched.length) suggestions.push(`${unmatched.length} payment${unmatched.length === 1 ? '' : 's'} with no invoice on file: offer to create ${unmatched.length === 1 ? 'that invoice' : 'those invoices'} (marked paid) and email them to the client as a set.`)
+  const neverSent = invoices.filter(i => i.status === 'draft')
+  if (neverSent.length) suggestions.push(`${neverSent.map(i => i.num).join(', ')} ${neverSent.length === 1 ? 'was' : 'were'} never emailed: offer to email ${neverSent.length === 1 ? 'it' : 'them'} to the client.`)
+  return {
+    client: client.name, contact: client.contact || null, email: plan?.send_to || client.email || null,
+    hosting_plan: plan ? { cadence: plan.cadence, amount_before_gst: money(Number(plan.amount)), description: plan.description, next_invoice: plan.next_date } : null,
+    invoices: invoices.map(i => ({ num: i.num, total: money(i.amount), status: i.status, issued: i.sent_date, paid: i.paid_at ? dayOf(new Date(i.paid_at)) : null })),
+    payments_in_gmail: payments.map(p => ({ date: p.date, amount: money(p.amount), from: p.from, matches_invoice: matched.find(m => m.payment === p)?.invoice || null })),
+    paid_but_not_marked: paidButNotMarked,
+    payments_without_invoice: unmatched.map(p => ({ date: p.date, amount: money(p.amount), month: monthName(p.date) })),
+    suggestions,
+    note: 'Payments are read from Interac e-Transfer notices in Gmail. Cheques, cash or other payment methods will not show here.',
+  }
+}
+
+async function nextNum(userId: string, clientId: string, clientName: string) {
+  const sb = getAdminClient()
+  const { data } = await sb.from('invoices').select('num').eq('user_id', userId).eq('client_id', clientId)
+  const seen = (data || []).map(r => String(r.num).match(/^([A-Z]+)\d+$/i)?.[1]?.toUpperCase()).filter(Boolean) as string[]
+  const pre = seen[seen.length - 1] || clientName.split(/[^A-Za-z]+/).filter(w => w && !/^(and|the|of|inc|ltd|llp)$/i.test(w)).map(w => w[0]).join('').toUpperCase().slice(0, 4) || 'GTH'
+  const { data: all } = await sb.from('invoices').select('num').eq('user_id', userId).ilike('num', `${pre}%`)
+  const max = Math.max(0, ...(all || []).map(r => Number(String(r.num).slice(pre.length)) || 0).filter(n => Number.isFinite(n)))
+  return { pre, next: max + 1 }
+}
+
+/**
+ * Create invoices for payments that have none (marked paid on the day the money
+ * arrived) or for months that were never billed. Uses the client's hosting plan
+ * wording and amount when the payment matches it.
+ */
+export async function createInvoices(userId: string, client: { id: string; name: string; email?: string | null; contact?: string | null }, items: { date: string; amount_total: number; description?: string; paid?: boolean }[]) {
+  const sb = getAdminClient()
+  if (!items.length) throw new Error('Nothing to create.')
+  const { data: plan } = await sb.from('hosting_plans').select('id, cadence, amount, tax_rate, description, payment_instructions, contact_name, send_to, bill_day').eq('user_id', userId).eq('client_id', client.id).eq('status', 'active').maybeSingle()
+  const { data: last } = await sb.from('invoices').select('notes').eq('user_id', userId).not('notes', 'is', null).order('created_at', { ascending: false }).limit(1)
+  let from: any = {}
+  try { from = { ...DEFAULT_FROM, ...JSON.parse(last?.[0]?.notes || '{}') } } catch { from = DEFAULT_FROM }
+  let { pre, next } = await nextNum(userId, client.id, client.name)
+  const made: any[] = []
+  for (const it of items.sort((a, b) => a.date.localeCompare(b.date))) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(it.date) || !(it.amount_total > 0)) throw new Error('Each invoice needs a date (YYYY-MM-DD) and a total above 0.')
+    const tax = plan ? Number(plan.tax_rate) : 5
+    const planTotal = plan ? r2(Number(plan.amount) * (1 + tax / 100)) : null
+    const sub = planTotal && Math.abs(planTotal - it.amount_total) < 0.01 ? Number(plan!.amount) : r2(it.amount_total / (1 + tax / 100))
+    const desc = it.description || (plan ? `${plan.description}: ${monthName(it.date)}` : `Services: ${monthName(it.date)}`)
+    const num = pre + String(next++).padStart(2, '0')
+    const total = r2(sub * (1 + tax / 100))
+    const notes = {
+      line_items: [{ description: desc, qty: 1, rate: sub }], tax_rate: tax, tax_label: 'GST', gst_number: from.gst_number || DEFAULT_FROM.gst_number, currency: 'CAD',
+      payment_terms: 'Due on Receipt', payment_instructions: plan?.payment_instructions || 'E-transfer to omar@growthehype.ca', terms_text: '', memo: `Thank you, ${(plan?.contact_name || client.contact || client.name).split(/\s+/)[0]}.`,
+      from_name: from.from_name, from_email: from.from_email, from_phone: from.from_phone, from_address: from.from_address, from_website: from.from_website,
+      client_phone: '', client_address: '', client_contact_name: plan?.contact_name || client.contact || '', created_by: 'claudia',
+      ...(plan && planTotal && Math.abs(planTotal - it.amount_total) < 0.01 ? { hosting_plan_id: plan.id, hosting_period: it.date.slice(0, 8) + String(plan.bill_day || 1).padStart(2, '0') } : {}),
+    }
+    const paid = it.paid !== false
+    const { data, error } = await sb.from('invoices').insert({
+      user_id: userId, client_id: client.id, num, amount: total, sent_date: it.date, due_date: it.date,
+      status: paid ? 'paid' : 'draft', paid_at: paid ? new Date(`${it.date}T12:00:00-07:00`).toISOString() : null, notes: JSON.stringify(notes),
+    }).select('id').single()
+    if (error) throw new Error(error.message)
+    // Claim the hosting period so the daily billing job never invoices it again
+    if ((notes as any).hosting_plan_id) await sb.from('hosting_log').insert({ user_id: userId, plan_id: plan!.id, period: (notes as any).hosting_period, kind: 'invoice', invoice_id: data.id, detail: 'created by Claudia for a past payment' }).then(() => {}, () => {})
+    made.push({ id: data.id, num, total: money(total), date: it.date, status: paid ? 'paid' : 'draft', for: desc })
+  }
+  await sb.from('activity_log').insert({ user_id: userId, type: 'invoice', entity: 'client', entity_id: client.id, description: `${client.name}: created ${made.length} invoice${made.length === 1 ? '' : 's'} (${made.map(m => m.num).join(', ')})${made.every(m => m.status === 'paid') ? ', marked paid' : ''}`, timestamp: new Date().toISOString() }).then(() => {}, () => {})
+  return made
+}
+
+/** The PDF for a saved invoice, rebuilt from what is stored so it matches the CRM exactly. */
+export async function invoicePdfFor(userId: string, inv: any, clientName: string, clientEmail: string) {
+  const n = (() => { try { return JSON.parse(inv.notes || '{}') } catch { return {} } })()
+  if (n.hosting_plan_id && n.created_by !== 'claudia') {
+    try { const { b } = await rebuildSaved(userId, inv.id); return b.pdfBase64 } catch { /* fall back to the stored lines */ }
+  }
+  const lines = Array.isArray(n.line_items) && n.line_items.length ? n.line_items : [{ description: 'Services', qty: 1, rate: r2(Number(inv.amount) / 1.05) }]
+  const pdf = generateInvoicePDF({
+    invoiceNum: inv.num, date: inv.sent_date, dueDate: inv.due_date || inv.sent_date, status: inv.status,
+    fromName: n.from_name || DEFAULT_FROM.from_name, fromEmail: n.from_email || DEFAULT_FROM.from_email, fromPhone: n.from_phone || DEFAULT_FROM.from_phone,
+    fromAddress: n.from_address || DEFAULT_FROM.from_address, fromWebsite: n.from_website || DEFAULT_FROM.from_website, gstNumber: n.gst_number || DEFAULT_FROM.gst_number,
+    clientName, clientEmail, clientContactName: n.client_contact_name || undefined,
+    lineItems: lines, taxRate: Number(n.tax_rate ?? 5), taxLabel: n.tax_label || 'GST', currency: n.currency || 'CAD',
+    paymentTerms: inv.status === 'paid' ? 'Paid. Thank you.' : (n.payment_terms || 'Due on Receipt'), paymentInstructions: inv.status === 'paid' ? undefined : n.payment_instructions, memo: n.memo || '',
+  } as any)
+  return Buffer.from(pdf.output('arraybuffer')).toString('base64')
+}
+
+/**
+ * Email one or more invoices to the client from Omar's Gmail (his own address
+ * and signature). mode 'draft' puts it in Gmail Drafts for him to review;
+ * mode 'send' sends it now and is only used when Omar said to send it.
+ */
+export async function emailInvoices(userId: string, client: { id: string; name: string; email?: string | null; contact?: string | null }, a: { invoices: string[]; subject: string; message: string; mode: 'draft' | 'send'; to?: string; cc?: string }) {
+  const sb = getAdminClient()
+  if (!a.invoices.length) throw new Error('Say which invoices to email.')
+  const { data: invs } = await sb.from('invoices').select('*').eq('user_id', userId).eq('client_id', client.id).in('num', a.invoices.map(n => n.toUpperCase()))
+  if (!invs || invs.length !== a.invoices.length) {
+    const found = new Set((invs || []).map(i => i.num))
+    throw new Error(`Not found for ${client.name}: ${a.invoices.filter(n => !found.has(n.toUpperCase())).join(', ')}`)
+  }
+  const { data: plan } = await sb.from('hosting_plans').select('send_to, cc').eq('user_id', userId).eq('client_id', client.id).maybeSingle()
+  const to = (a.to || plan?.send_to || client.email || '').trim()
+  if (!EMAIL_RE.test(to)) throw new Error(`No valid email address for ${client.name}. Give the address to send to.`)
+  const cc = (a.cc ?? plan?.cc ?? '').trim()
+  const message = String(a.message || '').trim()
+  if (message.length < 20) throw new Error('Write the email body (a short, friendly note to the client).')
+  if (/\bdue now\b|immediately|overdue|final notice|failure to pay/i.test(message)) throw new Error('Keep invoice emails friendly: no "due now", "overdue" or pressure lines. Rewrite the message.')
+  const sorted = invs.sort((x, y) => String(x.sent_date).localeCompare(String(y.sent_date)))
+  const attachments = []
+  for (const inv of sorted) attachments.push({ filename: `Invoice-${inv.num}.pdf`, contentType: 'application/pdf', base64: await invoicePdfFor(userId, inv, client.name, to) })
+  const subject = String(a.subject || '').trim().slice(0, 160) || `${client.name}: invoice${sorted.length > 1 ? 's' : ''} ${sorted.map(i => i.num).join(', ')}`
+  const params = { to, cc: cc || undefined, subject, body: message, attachments }
+  if (a.mode === 'send') {
+    const sent = await sendEmail(userId, params)
+    const drafts = sorted.filter(i => i.status === 'draft').map(i => i.id)
+    if (drafts.length) await sb.from('invoices').update({ status: 'sent' }).in('id', drafts)
+    await sb.from('activity_log').insert({ user_id: userId, type: 'invoice', entity: 'client', entity_id: client.id, description: `${client.name}: emailed invoice${sorted.length > 1 ? 's' : ''} ${sorted.map(i => i.num).join(', ')} to ${to}`, timestamp: new Date().toISOString() }).then(() => {}, () => {})
+    return { sent: true, to, cc: cc || null, invoices: sorted.map(i => i.num), gmail_id: sent.id }
+  }
+  const d = await createDraft(userId, params)
+  await sb.from('activity_log').insert({ user_id: userId, type: 'invoice', entity: 'client', entity_id: client.id, description: `${client.name}: email with invoice${sorted.length > 1 ? 's' : ''} ${sorted.map(i => i.num).join(', ')} saved to Gmail Drafts for review`, timestamp: new Date().toISOString() }).then(() => {}, () => {})
+  return { drafted: true, to, cc: cc || null, invoices: sorted.map(i => i.num), gmail_draft_id: d.draftId, note: 'In Gmail Drafts with your signature. Not sent.' }
+}

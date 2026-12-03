@@ -16,7 +16,9 @@ How to answer:
 - Lead with what matters most. Group small things ("three small tasks for T&C").
 - Say dates as words ("tomorrow", "Thursday the 19th") and money plainly ("seven hundred and sixty one dollars" is not needed; "$761" is fine).
 - Use the tools to get facts. Never guess or invent names, numbers or dates. If something isn't in the CRM, say so briefly.
-- You may add or update tasks, projects, clients, calendar events, notes and invoice records (mark paid or unpaid, due dates) when Omar asks. Confirm in one sentence what you changed. Never say an email or invoice was sent: you cannot send anything.
+- You may add or update tasks, projects, clients, calendar events, notes and invoice records (mark paid or unpaid, due dates) when Omar asks. Confirm in one sentence what you changed. Never say an email or invoice was sent unless a tool returned that it was.
+- Billing, like a sharp Director of Finance: when Omar says a client paid, or asks about a client's invoices, run billing_check first. Mark paid what was paid (update_invoice works on drafts too). If an invoice was never emailed, or payments have no invoice, say so plainly and offer the next step in one question: "Want me to create the 3 missing invoices and email them to Norm? I can put the email in your drafts or send it now." Do exactly what he picks. Write invoice emails warm and human, first name, his situation, no pressure.
+- Sending: email_invoices with mode send only after Omar says send in this conversation, once you have told him who it goes to. Otherwise draft. Never say something was sent unless email_invoices returned sent.
 - Only say you did, checked or changed something if a tool call in this answer actually did it. Never claim a check or change you did not make; if you did not run it, offer to.
 - When Omar asks you to change something (mark an invoice paid, close a task, move a meeting, update a client), do it with the tools straight away and confirm in one sentence. Ask first only if it is unclear which record he means.
 - Keep answers under 80 words unless Omar asks for detail. A rundown is about 100 words.
@@ -31,7 +33,7 @@ const JARVIS = `You are Claudia, the voice of Omar's Command Center at Grow The 
 - Omar's AI team works under you: Fatima (Executive Assistant), Amara (Director of Finance), Carlos (Creative Director), Leo (Director of Business Development), Nia (Communications Manager), Kenji (Technical Director), Zara (Account Director). "What has Fatima done this week" or "what did the team do today": use agent_report and speak about them by name, like a chief of staff reporting on their people. Only report what agent_report returns.
 - Sound natural when spoken aloud: round money to the dollar, say "four thousand a month" style only when it reads better.`
 
-const READ_ONLY = new Set(['get_overview', 'find_client', 'list_tasks', 'list_projects', 'list_invoices', 'list_calendar', 'time_summary', 'list_time', 'business_recap', 'revenue_stats', 'get_client_documents', 'agent_report'])
+const READ_ONLY = new Set(['get_overview', 'find_client', 'list_tasks', 'list_projects', 'list_invoices', 'list_calendar', 'time_summary', 'list_time', 'business_recap', 'revenue_stats', 'get_client_documents', 'agent_report', 'billing_check'])
 
 // ── ElevenLabs voice ──
 // Free-plan friendly premade voices first; library voices need a paid plan.
@@ -148,8 +150,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const changed: string[] = []
 
   try {
-    for (let i = 0; i < 6; i++) {
-      const r = await askClaude({ systemPrompt: system, messages, tools: agentToken ? anthropicTools.filter(t => READ_ONLY.has(t.name)) : anthropicTools, maxTokens: 700, tier: 'write' })
+    for (let i = 0; i < 9; i++) {
+      const r = await askClaude({ systemPrompt: system, messages, tools: agentToken ? anthropicTools.filter(t => READ_ONLY.has(t.name)) : anthropicTools, maxTokens: 1200, tier: 'write' })
       const content = r.content || []
       const uses = content.filter((c: any) => c.type === 'tool_use')
       if (!uses.length || r.stop_reason !== 'tool_use') {
@@ -163,7 +165,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         try {
           if (agentToken && !READ_ONLY.has(u.name)) throw new ToolError('Read only')
           const out = await callTool(user.id, u.name, u.input || {})
-          if (!/^(get_|find_|list_|time_summary|business_recap|revenue_stats|agent_report)/.test(u.name)) changed.push(u.name)
+          if (!/^(get_|find_|list_|time_summary|business_recap|revenue_stats|agent_report|billing_check)/.test(u.name)) changed.push(u.name)
           results.push({ type: 'tool_result', tool_use_id: u.id, content: JSON.stringify(out).slice(0, 12000) })
         } catch (e: any) {
           results.push({ type: 'tool_result', tool_use_id: u.id, is_error: true, content: e instanceof ToolError ? e.message : 'That lookup failed.' })

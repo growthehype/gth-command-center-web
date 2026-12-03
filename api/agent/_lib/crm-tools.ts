@@ -114,6 +114,7 @@ async function resolveClient(userId: string, ref: any, required = true, strict =
 import { priceEstimate, RATE_CARD_TEXT } from './rate-card'
 import { businessRecap, recurringRevenue, growth, type Period } from './recap'
 import { agentReport } from './team'
+import { billingCheck, createInvoices, emailInvoices } from './billing'
 
 async function logActivity(userId: string, type: string, description: string, entity?: string, entityId?: string | null) {
   await getAdminClient().from('activity_log').insert({ user_id: userId, type, entity: entity || null, entity_id: entityId || null, description: description.slice(0, 500), timestamp: new Date().toISOString() }).then(() => {}, () => {})
@@ -332,6 +333,29 @@ export const TOOLS = [
       paid_date: { type: 'string', description: 'YYYY-MM-DD, defaults to today' },
       due_date: { type: 'string', description: 'YYYY-MM-DD' },
     } },
+  },
+  {
+    name: 'billing_check',
+    description: 'Check a client\'s billing end to end: every invoice on file next to the Interac e-Transfers in Omar\'s Gmail. Finds payments with no invoice (e.g. a client who pays monthly but was never invoiced), invoices that were paid but not marked paid, and invoices that were never emailed. Use it whenever Omar talks about a client paying, being billed, or asks if anything is missing, then offer the fixes it suggests (create_invoices, update_invoice, email_invoices).',
+    inputSchema: { type: 'object', properties: { client: { type: 'string' } }, required: ['client'] },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'create_invoices',
+    description: 'Create invoices for a client in one go, usually for payments billing_check found with no invoice. Each item: date (YYYY-MM-DD, the day paid or the billing date), amount_total (including GST), optional description, paid (default true: marked paid on that date). When the total matches the client\'s hosting plan, the invoice uses the plan wording ("Website hosting and management: November 2026") and the period is claimed so it is never billed twice. Only after Omar says yes to creating them. Then offer to email them as one set with email_invoices.',
+    inputSchema: { type: 'object', properties: {
+      client: { type: 'string' },
+      items: { type: 'array', items: { type: 'object', properties: { date: { type: 'string' }, amount_total: { type: 'number' }, description: { type: 'string' }, paid: { type: 'boolean' } }, required: ['date', 'amount_total'] } },
+    }, required: ['client', 'items'] },
+  },
+  {
+    name: 'email_invoices',
+    description: `Email one or more of a client's invoices (PDFs attached, in one email) from Omar's own Gmail with his Gmail signature. Write the message yourself in Omar's voice: warm, friendly, plain and human, addressed to the contact by first name ("Hi Norm,"), saying what the email is about in his situation (e.g. "Here are Primo's invoices to date for your records, all paid. Thank you!"). Mention whether they are paid or what is owing, never pressure: no "due now", "overdue" or "final notice". Do not sign off with a name; his signature is added. Canadian spelling, no dashes as punctuation. mode 'draft' (default) puts it in Gmail Drafts for Omar to review. Use mode 'send' only when Omar has clearly said to send it in this conversation after you told him who it goes to and what it says.`,
+    inputSchema: { type: 'object', properties: {
+      client: { type: 'string' }, invoices: { type: 'array', items: { type: 'string' }, description: 'Invoice numbers' },
+      subject: { type: 'string' }, message: { type: 'string', description: 'The email body, without signature' },
+      mode: { type: 'string', enum: ['draft', 'send'] }, to: { type: 'string', description: 'Only to override the client email' },
+    }, required: ['client', 'invoices', 'message'] },
   },
   {
     name: 'agent_report',
@@ -589,7 +613,6 @@ async function updateInvoice(userId: string, a: Args) {
   const patch: any = {}
   if (a.status === 'paid' && inv.status === 'paid' && !a.paid_date && !a.due_date) return { updated: false, invoice: inv.num, client: names.get(inv.client_id) || null, note: `${inv.num} is already marked paid (${String(inv.paid_at || '').slice(0, 10)}). Nothing changed.` }
   if (a.status === 'paid') {
-    if (inv.status === 'draft') throw new ToolError(`${inv.num} is still a draft (not sent). It can't be marked paid until it has been sent.`)
     const d = date(a.paid_date, 'paid_date') || today()
     patch.status = 'paid'; patch.paid_at = new Date(`${d}T12:00:00-07:00`).toISOString()
   } else if (a.status === 'unpaid') {
@@ -604,7 +627,8 @@ async function updateInvoice(userId: string, a: Args) {
   const line = `Invoice ${inv.num} for ${who} (${money(inv.amount)}) ${[what, patch.due_date ? `due date set to ${patch.due_date}` : ''].filter(Boolean).join(', ')}`
   await logActivity(userId, 'invoice', line, 'invoice', inv.id)
   await touchClient(inv.client_id)
-  return { updated: true, invoice: inv.num, client: who, amount: money(inv.amount), ...patch, note: 'CRM record only; nothing was sent to the client.' }
+  const wasDraft = inv.status === 'draft'
+  return { updated: true, invoice: inv.num, client: who, amount: money(inv.amount), ...patch, note: 'CRM record only; nothing was sent to the client.', ...(wasDraft && patch.status === 'paid' ? { next: `${inv.num} was never emailed to the client. Offer to email it (drafted in Gmail for review, or sent now) with email_invoices.` } : {}) }
 }
 
 async function listInvoices(userId: string, a: Args) {
@@ -944,6 +968,12 @@ export async function callTool(userId: string, name: string, args: Args) {
     case 'add_client': return addClient(userId, args)
     case 'list_invoices': return listInvoices(userId, args)
     case 'update_invoice': return updateInvoice(userId, args)
+    case 'billing_check': { const c = await resolveClient(userId, args.client); try { return await billingCheck(userId, c) } catch (e: any) { throw new ToolError(e.message) } }
+    case 'create_invoices': { const c = await resolveClient(userId, args.client); try { return { created: await createInvoices(userId, c, Array.isArray(args.items) ? args.items : []) } } catch (e: any) { throw new ToolError(e.message) } }
+    case 'email_invoices': {
+      const c = await resolveClient(userId, args.client)
+      try { return await emailInvoices(userId, c, { invoices: Array.isArray(args.invoices) ? args.invoices.map(String) : [], subject: str(args.subject, 160), message: str(args.message, 4000), mode: args.mode === 'send' ? 'send' : 'draft', to: str(args.to, 200) || undefined }) } catch (e: any) { throw new ToolError(e.message) }
+    }
     case 'agent_report': return agentReport(userId, str(args.agent, 40), (['today', 'yesterday', 'week', 'last_week', 'month', 'last_month'].includes(String(args.period)) ? args.period : 'week') as Period)
     case 'business_recap': return businessRecap(userId, (['today', 'yesterday', 'week', 'last_week', 'month', 'last_month', 'year', 'all'].includes(String(args.period)) ? args.period : 'today') as Period)
     case 'revenue_stats': { const [now, since] = await Promise.all([recurringRevenue(userId), growth(userId)]); return { right_now: now, since_start: since } }
@@ -968,6 +998,6 @@ export const SERVER_INSTRUCTIONS = `This is Omar's Command Center, the CRM for G
 - Track time, measured not guessed: at the very start of any reply where you will do work for a client or lead, call start_work before anything else (pass the work_id from earlier in this chat to resume the same piece of work). As the last step of that reply, call log_work with the work_id and a breakdown of the by-hand work done in that reply as rate-card lines (real quantities: pages, screens, slides, features, emails). The CRM times Claude and prices the by-hand hours, so you never pick totals. Tell Omar in one line plus the lines. If Omar questions a by-hand number, show the breakdown from list_time and fix only a line that is actually wrong (quantity or item), with update_time and a reason; never halve or re-guess a total to agree with him. File time only under the client or lead the work was for; if unsure which, ask. When Omar mentions his own time, log_work with kind 'omar'. Calendar meetings with clients are logged automatically.
 - Do the work, don't hand it back: when reviewing or cleaning up a client's open tasks, do every task you can finish with the tools in this chat right away (CRM updates, calendar, Netlify forms and deploys, Google Ads or other sites through the browser, invoice drafts, Gmail drafts, research, writing, plans), then close it. Bring Omar only what needs a person, as short yes/no questions he can answer in one word (e.g. "Did Tarin record his Quo voicemail?"), and close those tasks as soon as he answers. List what you did, what is left only for him, and anything you could not reach (and why), in that order.
 - Agreements: before answering what we owe a client, what is in scope, or quoting extra work, read their agreement with get_client_documents. When Omar shares a signed agreement or proposal in a chat, tell him to add it on the client's Files tab (category Agreement) so it lives in the CRM.
-- Invoices are only ever created as drafts. Never claim an email or invoice was sent.
+- Invoices: new work is invoiced with create_invoice_draft. When a client pays or billing comes up, run billing_check and offer its fixes (mark paid, create missing invoices, email them). Email invoices with email_invoices: Gmail draft by default; send only when Omar says send. Never claim an email or invoice was sent unless the tool returned it was sent.
 - When Omar asks what's on his plate, call get_overview, and list_calendar for today's meetings.
 - You can add or move events in his Google Calendar (no guests, no invitations). Confirm the day and time back to him.`
