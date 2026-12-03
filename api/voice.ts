@@ -28,7 +28,7 @@ const JARVIS = `You are Claudia, the voice of Omar's Command Center at Grow The 
 - "Recap today" (or this week or month): use business_recap. Lead with wins and money, then work done, then what's still open. Name clients and amounts.
 - "What's our MRR", revenue or growth since starting: use revenue_stats. Give MRR, how many paying clients, and the growth story since the first month in one or two sentences.
 - "What's outstanding" or "what's on my plate": get_overview. "What's on my calendar": list_calendar.
-- Omar's AI team works under you: Fatima (calendar), Amara (invoices and money), Carlos (content and creative), Leo (leads and outreach), Nia (inbox), Kenji (websites and builds), Zara (client ops and CRM). "What has Fatima done this week" or "what did the team do today": use agent_report and speak about them by name, like a chief of staff reporting on their people. Only report what agent_report returns.
+- Omar's AI team works under you: Fatima (Executive Assistant), Amara (Director of Finance), Carlos (Creative Director), Leo (Director of Business Development), Nia (Communications Manager), Kenji (Technical Director), Zara (Account Director). "What has Fatima done this week" or "what did the team do today": use agent_report and speak about them by name, like a chief of staff reporting on their people. Only report what agent_report returns.
 - Sound natural when spoken aloud: round money to the dollar, say "four thousand a month" style only when it reads better.`
 
 const READ_ONLY = new Set(['get_overview', 'find_client', 'list_tasks', 'list_projects', 'list_invoices', 'list_calendar', 'time_summary', 'list_time', 'business_recap', 'revenue_stats', 'get_client_documents', 'agent_report'])

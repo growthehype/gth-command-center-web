@@ -335,7 +335,7 @@ export const TOOLS = [
   },
   {
     name: 'agent_report',
-    description: 'Omar\'s AI agent team and what each one did. The team: Fatima (calendar and scheduling), Amara (invoices and money), Carlos (content and creative: design, ad creative, video, copy), Leo (leads and outreach), Nia (inbox and replies), Kenji (websites and builds), Zara (client ops and CRM: tasks, projects, agreements). Give agent (a name) and period to hear what that agent did, from real CRM records. Leave agent empty for the whole team. Use for "what has Fatima done this week", "what did my team do today".',
+    description: 'Omar\'s AI agent team and what each one did. The team: Fatima (Executive Assistant: calendar and meetings), Amara (Director of Finance: invoices, payments, revenue), Carlos (Creative Director: design, ad creative, video, copy), Leo (Director of Business Development: leads and outreach), Nia (Communications Manager: inbox and replies), Kenji (Technical Director: websites, launches, tracking), Zara (Account Director: client accounts, tasks, projects, agreements). Give agent (a name) and period to hear what that agent did, from real CRM records. Leave agent empty for the whole team. Use for "what has Fatima done this week", "what did my team do today".',
     inputSchema: { type: 'object', properties: { agent: { type: 'string' }, period: { type: 'string', enum: ['today', 'yesterday', 'week', 'last_week', 'month', 'last_month'] } } },
     annotations: { readOnlyHint: true },
   },

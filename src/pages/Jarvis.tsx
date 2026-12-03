@@ -49,7 +49,7 @@ function navTarget(q: string): string | null {
   const hit = NAV_WORDS.find(([re]) => re.test(m[1]))
   return hit ? hit[1] : null
 }
-const SHORT_ROLE: Record<string, string> = { fatima: 'Calendar', amara: 'Money', carlos: 'Creative', leo: 'Outreach', nia: 'Inbox', kenji: 'Websites', zara: 'Client ops' }
+const SHORT_ROLE: Record<string, string> = { fatima: 'Executive Assistant', amara: 'Finance Director', carlos: 'Creative Director', leo: 'Business Development', nia: 'Communications', kenji: 'Technical Director', zara: 'Account Director' }
 const SUGGESTIONS = ['Recap today', "What's on my calendar today?", "What's outstanding today?", "What's our MRR since starting?", 'What did the team do this week?']
 const PROBLEM: Record<string, string> = {
   no_key: "Using the device voice. Add your ElevenLabs key in settings for Claudia's voice.",

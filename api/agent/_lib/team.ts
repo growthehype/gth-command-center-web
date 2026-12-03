@@ -8,13 +8,13 @@ import { listEvents } from './calendar-server'
 
 export type AgentId = 'fatima' | 'amara' | 'carlos' | 'leo' | 'nia' | 'kenji' | 'zara'
 export const TEAM: { id: AgentId; name: string; role: string; owns: string }[] = [
-  { id: 'fatima', name: 'Fatima', role: 'Calendar & scheduling', owns: 'Google Calendar, meetings, bookings, and logging client meeting time' },
-  { id: 'amara', name: 'Amara', role: 'Invoices & money', owns: 'Invoices, hosting billing, payments and revenue' },
-  { id: 'carlos', name: 'Carlos', role: 'Content & creative', owns: 'Design, ad creative, video, social content and copy' },
-  { id: 'leo', name: 'Leo', role: 'Leads & outreach', owns: 'Finding leads, outreach emails and follow-ups, homepage concepts' },
-  { id: 'nia', name: 'Nia', role: 'Inbox & replies', owns: 'Reading the inbox, turning emails into tasks, client and prospect emails' },
-  { id: 'kenji', name: 'Kenji', role: 'Websites & builds', owns: 'Website and app development, launches and hosting setup' },
-  { id: 'zara', name: 'Zara', role: 'Client ops & CRM', owns: 'Tasks, projects, agreements, strategy and keeping the CRM current' },
+  { id: 'fatima', name: 'Fatima', role: 'Executive Assistant', owns: 'Google Calendar, meetings, bookings, and logging client meeting time' },
+  { id: 'amara', name: 'Amara', role: 'Director of Finance', owns: 'Invoices, hosting billing, payments and revenue' },
+  { id: 'carlos', name: 'Carlos', role: 'Creative Director', owns: 'Design, ad creative, video, social content and copy' },
+  { id: 'leo', name: 'Leo', role: 'Director of Business Development', owns: 'Finding leads, outreach emails and follow-ups, homepage concepts' },
+  { id: 'nia', name: 'Nia', role: 'Communications Manager', owns: 'Reading the inbox, turning emails into tasks, client and prospect emails' },
+  { id: 'kenji', name: 'Kenji', role: 'Technical Director', owns: 'Website and app development, launches, tracking and hosting setup' },
+  { id: 'zara', name: 'Zara', role: 'Account Director', owns: 'Client accounts: tasks, projects, agreements, strategy and keeping the CRM current' },
 ]
 
 const TZ = 'America/Edmonton'
