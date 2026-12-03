@@ -34,6 +34,7 @@ export async function listEvents(userId: string, startDate: string, endDate: str
     when: e.start?.dateTime ? `${local(e.start.dateTime)} to ${new Date(e.end.dateTime).toLocaleTimeString('en-CA', { timeZone: TZ, hour: 'numeric', minute: '2-digit' })}` : `${e.start?.date} (all day)`,
     date: e.start?.dateTime ? new Date(e.start.dateTime).toLocaleDateString('en-CA', { timeZone: TZ }) : e.start?.date,
     location: e.location || undefined,
+    start: e.start?.dateTime || undefined,
   }))
 }
 

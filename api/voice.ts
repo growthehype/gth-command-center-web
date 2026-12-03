@@ -8,6 +8,7 @@ import { askClaude } from './agent/_lib/claude'
 import { TOOLS, callTool, ToolError } from './agent/_lib/crm-tools'
 import { checkRateLimit, incrementCounter } from './agent/_lib/rate-limiter'
 import { getAdminClient } from './agent/_lib/supabase-admin'
+import { hudData } from './agent/_lib/recap'
 
 const SYSTEM = `You are the voice of Omar's Command Center, the CRM for Grow The Hype, his creative and digital agency in Edmonton. Omar is listening, not reading.
 How to answer:
@@ -21,7 +22,50 @@ How to answer:
 
 const RUNDOWN = `Give me my rundown for right now: the most important things that need me, anything I'm waiting on that's due a check-in, today's meetings and appointments, money that's outstanding, and what's coming up this week. Start with a short greeting that fits the time of day. Use get_overview and list_calendar (today and the next few days) first.`
 
-const READ_ONLY = new Set(['get_overview', 'find_client', 'list_tasks', 'list_projects', 'list_invoices', 'list_calendar', 'time_summary', 'list_time'])
+const JARVIS = `You are JARVIS, the voice of Omar's Command Center. Composed, quick and quietly witty, like a brilliant chief of staff. You may call him "sir" now and then, never more than once per answer.
+- "Recap today" (or this week or month): use business_recap. Lead with wins and money, then work done, then what's still open. Name clients and amounts.
+- "What's our MRR", revenue or growth since starting: use revenue_stats. Give MRR, how many paying clients, and the growth story since the first month in one or two sentences.
+- "What's outstanding" or "what's on my plate": get_overview. "What's on my calendar": list_calendar.
+- Sound natural when spoken aloud: round money to the dollar, say "four thousand a month" style only when it reads better.`
+
+const READ_ONLY = new Set(['get_overview', 'find_client', 'list_tasks', 'list_projects', 'list_invoices', 'list_calendar', 'time_summary', 'list_time', 'business_recap', 'revenue_stats', 'get_client_documents'])
+
+// ── ElevenLabs voice ──
+// Free-plan friendly premade voices first; library voices need a paid plan.
+const DEFAULT_VOICE = 'onwK4e9ZLuTAKqWW03F9' // Daniel, steady British broadcaster
+const VOICE_ID_RE = /^[A-Za-z0-9]{16,32}$/
+async function voiceKey(): Promise<string> {
+  if (process.env.ELEVENLABS_API_KEY) return process.env.ELEVENLABS_API_KEY
+  const { data } = await getAdminClient().rpc('voice_key_get')
+  return typeof data === 'string' ? data : ''
+}
+async function tts(res: VercelResponse, b: any) {
+  const key = await voiceKey()
+  if (!key) return res.status(412).json({ error: 'no_key' })
+  const text = String(b.text || '').replace(/\s+/g, ' ').trim().slice(0, 700)
+  if (!text) return res.status(400).json({ error: 'Nothing to say' })
+  const voice = VOICE_ID_RE.test(String(b.voice_id || '')) ? String(b.voice_id) : DEFAULT_VOICE
+  const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voice}?output_format=mp3_44100_128`, {
+    method: 'POST',
+    headers: { 'xi-api-key': key, 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
+    body: JSON.stringify({
+      text, model_id: process.env.ELEVENLABS_MODEL || 'eleven_turbo_v2_5',
+      previous_text: String(b.previous_text || '').slice(-400) || undefined,
+      next_text: String(b.next_text || '').slice(0, 400) || undefined,
+      voice_settings: { stability: 0.5, similarity_boost: 0.8, style: 0.15, use_speaker_boost: true, speed: 1.04 },
+    }),
+  })
+  if (!r.ok) {
+    const j: any = await r.json().catch(() => ({}))
+    const detail = String(j?.detail?.message || j?.detail?.status || j?.detail || r.statusText).slice(0, 200)
+    const code = r.status === 401 ? 'bad_key' : /quota|credits|limit/i.test(detail) ? 'out_of_credits' : /library|paid|subscription|plan/i.test(detail) ? 'voice_needs_plan' : 'tts_failed'
+    return res.status(r.status === 401 ? 401 : 502).json({ error: code, detail })
+  }
+  const buf = Buffer.from(await r.arrayBuffer())
+  res.setHeader('Content-Type', 'audio/mpeg')
+  res.setHeader('Cache-Control', 'no-store')
+  return res.status(200).send(buf)
+}
 const anthropicTools = TOOLS.map(t => ({ name: t.name, description: t.description, input_schema: t.inputSchema }))
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -49,13 +93,50 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!limit.allowed) return res.status(429).json({ error: 'Daily voice limit reached.' })
 
   const b = (typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body) || {}
+  if (!agentToken) {
+    try {
+      if (b.mode === 'hud') return res.status(200).json(await hudData(user.id))
+      // The ElevenLabs key is Omar's: only the account that owns the agency inbox may use or change it
+      const voiceModes = ['tts', 'voice_status', 'set_key']
+      if (voiceModes.includes(b.mode)) {
+        const { data: owner } = await getAdminClient().from('integrations').select('user_id').eq('provider', 'gmail').limit(1).maybeSingle()
+        if (!owner || owner.user_id !== user.id) return res.status(403).json({ error: 'not_owner' })
+      }
+      if (b.mode === 'tts') {
+        const t = await checkRateLimit(user.id, 'tts', 800)
+        if (!t.allowed) return res.status(429).json({ error: 'Daily voice limit reached.' })
+        await incrementCounter(user.id, 'tts')
+        return await tts(res, b)
+      }
+      if (b.mode === 'voice_status') {
+        const key = await voiceKey()
+        if (!key) return res.status(200).json({ configured: false })
+        const r = await fetch('https://api.elevenlabs.io/v1/user/subscription', { headers: { 'xi-api-key': key } })
+        const j: any = await r.json().catch(() => ({}))
+        return res.status(200).json({ configured: true, ok: r.ok, tier: j.tier || null, used: j.character_count ?? null, limit: j.character_limit ?? null, from_env: !!process.env.ELEVENLABS_API_KEY })
+      }
+      if (b.mode === 'set_key') {
+        const k = String(b.key || '').trim()
+        if (k) {
+          if (!/^[A-Za-z0-9_\-]{20,120}$/.test(k)) return res.status(400).json({ error: "That doesn't look like an ElevenLabs API key." })
+          const r = await fetch('https://api.elevenlabs.io/v1/user/subscription', { headers: { 'xi-api-key': k } })
+          if (r.status === 401) return res.status(400).json({ error: 'ElevenLabs rejected that key. Copy it again from ElevenLabs (Developers, API keys).' })
+        }
+        const { error } = await getAdminClient().rpc('voice_key_set', { k })
+        if (error) return res.status(500).json({ error: 'Could not save the key.' })
+        return res.status(200).json({ saved: !!k })
+      }
+    } catch (e: any) {
+      return res.status(500).json({ error: String(e?.message || e).slice(0, 200) })
+    }
+  }
   const question = b.mode === 'rundown' ? RUNDOWN : String(b.question || '').slice(0, 600).trim()
   if (!question) return res.status(400).json({ error: 'Say something first' })
   const now = String(b.now || new Date().toString()).slice(0, 80)
   const events = Array.isArray(b.events) ? b.events.slice(0, 40).map((e: any) => `${e.date} ${e.time || 'all day'}: ${String(e.title || '').slice(0, 120)}`).join('\n') : ''
   const history = Array.isArray(b.history) ? b.history.slice(-6).filter((m: any) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string').map((m: any) => ({ role: m.role, content: m.content.slice(0, 1500) })) : []
 
-  const system = `${SYSTEM}\n\nRight now it is ${now} for Omar (Edmonton). Today's date is ${new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Edmonton' }).format(new Date())}.\nUse list_calendar for meetings and add_calendar_event to book things in his Google Calendar.${events ? `\nCRM calendar items:\n${events}` : ''}`
+  const system = `${SYSTEM}${b.persona === 'jarvis' ? `\n\n${JARVIS}` : ''}\n\nRight now it is ${now} for Omar (Edmonton). Today's date is ${new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Edmonton' }).format(new Date())}.\nUse list_calendar for meetings and add_calendar_event to book things in his Google Calendar.${events ? `\nCRM calendar items:\n${events}` : ''}`
   const messages: any[] = [...history, { role: 'user', content: question }]
   const changed: string[] = []
 

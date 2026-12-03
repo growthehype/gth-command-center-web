@@ -172,6 +172,7 @@ export default function CommandPalette() {
       ['hosting', 'Hosting', DollarSign],
       ['financials', 'Financials', DollarSign],
       ['profitability', 'Time & profit', TrendingUp],
+      ['jarvis', 'Jarvis (voice)', Zap],
       ['credentials', 'Credentials', Shield],
       ['drive', 'Files', FileBox],
       ['documents', 'Documents', FileBox],

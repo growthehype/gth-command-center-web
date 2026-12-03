@@ -31,6 +31,7 @@ import Hosting from '@/pages/Hosting'
 import HomePage from '@/pages/Home'
 import Financials from '@/pages/Financials'
 import Profitability from '@/pages/Profitability'
+import Jarvis from '@/pages/Jarvis'
 import Outreach from '@/pages/Outreach'
 import Services from '@/pages/Services'
 import Templates from '@/pages/Templates'
@@ -60,6 +61,7 @@ interface ShellProps {
 
 const pageMap: Record<string, React.ComponentType> = {
   home: HomePage,
+  jarvis: Jarvis,
   briefing: DailyBriefing,
   dashboard: Dashboard,
   calendar: tabbed([

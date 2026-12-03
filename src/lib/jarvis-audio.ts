@@ -1,0 +1,237 @@
+// Jarvis voice: ElevenLabs audio played through one shared <audio> element,
+// measured by a WebAudio analyser so the reactor moves with the voice.
+// Answers are spoken in short chunks; the first chunk starts as soon as it is
+// ready and the next ones are fetched while it plays. If ElevenLabs is not set
+// up (or fails), the device voice reads the answer instead.
+import { supabase } from '@/lib/supabase'
+import { speak as deviceSpeak, stopSpeaking as stopDevice } from '@/lib/voice'
+
+export type JarvisVoice = { id: string; name: string; note: string; paid?: boolean }
+export const JARVIS_VOICES: JarvisVoice[] = [
+  { id: 'onwK4e9ZLuTAKqWW03F9', name: 'Daniel', note: 'Steady British broadcaster' },
+  { id: 'JBFqnCBsd6RMkjVDRZzb', name: 'George', note: 'Warm British storyteller' },
+  { id: 'wiF43F1vngB3iRFsbWhJ', name: 'Nathaniel', note: 'Crisp RP assistant, dry wit', paid: true },
+  { id: 'Kvz8PYxEASZVHoP2dkYm', name: 'Sam', note: 'Calm, reassuring British', paid: true },
+]
+const VOICE_KEY = 'gth_jarvis_voice'
+export const savedJarvisVoice = () => { try { return localStorage.getItem(VOICE_KEY) || JARVIS_VOICES[0].id } catch { return JARVIS_VOICES[0].id } }
+export const saveJarvisVoice = (id: string) => { try { localStorage.setItem(VOICE_KEY, id) } catch { /* private mode */ } }
+
+let ctx: AudioContext | null = null
+let analyser: AnalyserNode | null = null
+let el: HTMLAudioElement | null = null
+let session = 0
+let urls: string[] = []
+let elevenOff = '' // reason ElevenLabs is skipped for this page visit (no key, out of credits)
+
+function graph() {
+  if (!el) {
+    el = new Audio()
+    el.preload = 'auto'
+    el.setAttribute('playsinline', '')
+  }
+  if (!ctx) {
+    const AC = window.AudioContext || (window as any).webkitAudioContext
+    if (AC) {
+      ctx = new AC()
+      const src = ctx.createMediaElementSource(el)
+      analyser = ctx.createAnalyser()
+      analyser.fftSize = 512
+      analyser.smoothingTimeConstant = 0.72
+      src.connect(analyser)
+      analyser.connect(ctx.destination)
+    }
+  }
+  return el
+}
+
+/** A tenth of a second of silence, used to unlock audio on the first tap. */
+function silentWav() {
+  const n = 800, b = new ArrayBuffer(44 + n * 2), v = new DataView(b)
+  const w = (o: number, t: string) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)) }
+  w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true)
+  v.setUint32(24, 8000, true); v.setUint32(28, 16000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 2, true)
+  let bin = ''; new Uint8Array(b).forEach(x => { bin += String.fromCharCode(x) })
+  return 'data:audio/wav;base64,' + btoa(bin)
+}
+
+/** Call from a tap: browsers only allow audio that starts from a user gesture. */
+export function primeAudio() {
+  const a = graph()
+  ctx?.resume?.()
+  try { a.muted = true; a.src = silentWav(); a.play().catch(() => {}).finally(() => { a.muted = false }) } catch { /* ignore */ }
+}
+
+/** 0..1 loudness of whatever Jarvis is saying right now. */
+const buf = new Uint8Array(256)
+export function voiceLevel(): number {
+  if (!analyser || !el || el.paused) return 0
+  analyser.getByteTimeDomainData(buf)
+  let sum = 0
+  for (let i = 0; i < buf.length; i++) { const v = (buf[i] - 128) / 128; sum += v * v }
+  return Math.min(1, Math.sqrt(sum / buf.length) * 3.2)
+}
+
+export function stopJarvis() {
+  session++
+  if (el) { try { el.pause(); el.removeAttribute('src'); el.load() } catch { /* ignore */ } }
+  urls.forEach(u => URL.revokeObjectURL(u)); urls = []
+  stopDevice()
+}
+
+/** Split into speakable chunks: the first sentence alone (fast start), then about two sentences each. */
+export function chunks(text: string): string[] {
+  const clean = text.replace(/[*_#`>]/g, '').replace(/\s+/g, ' ').trim()
+  const s = (clean.match(/[^.!?]+[.!?]+["')\]]*|[^.!?]+$/g) || [clean]).map(p => p.trim()).filter(Boolean)
+  const out: string[] = []
+  let cur = ''
+  s.forEach((x, i) => {
+    if (i === 0) { out.push(x); return }
+    if (cur && (cur + ' ' + x).length > 230) { out.push(cur); cur = x } else cur = cur ? `${cur} ${x}` : x
+  })
+  if (cur) out.push(cur)
+  return out
+}
+
+export type SpeakResult = 'done' | 'stopped' | 'device'
+export type VoiceProblem = 'no_key' | 'bad_key' | 'out_of_credits' | 'voice_needs_plan' | 'not_owner' | 'tts_failed' | ''
+
+async function fetchChunk(text: string, prev: string, next: string, voiceId: string): Promise<{ url?: string; problem?: VoiceProblem }> {
+  const { data: { session: s } } = await supabase.auth.getSession()
+  const r = await fetch('/api/voice', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${s?.access_token || ''}` },
+    body: JSON.stringify({ mode: 'tts', text, previous_text: prev, next_text: next, voice_id: voiceId }),
+  })
+  if (!r.ok) { const j = await r.json().catch(() => ({})); return { problem: (j.error || 'tts_failed') as VoiceProblem } }
+  const blob = await r.blob()
+  const url = URL.createObjectURL(blob)
+  urls.push(url)
+  return { url }
+}
+
+/**
+ * Speak with the Jarvis voice. onChunk reports which chunk is playing so the
+ * answer text can follow along. onProblem says why the device voice was used.
+ */
+export async function speakJarvis(text: string, opts: { voiceId?: string; onStart?: () => void; onChunk?: (i: number, parts: string[]) => void; onProblem?: (p: VoiceProblem) => void } = {}): Promise<SpeakResult> {
+  stopJarvis()
+  const my = session
+  const parts = chunks(text)
+  if (!parts.length) return 'done'
+  const useDevice = async (problem: VoiceProblem) => {
+    if (problem) opts.onProblem?.(problem)
+    if (my !== session) return 'stopped' as const
+    const r = await deviceSpeak(text, { onStart: opts.onStart, onSentence: i => opts.onChunk?.(i, parts) })
+    return r === 'done' ? 'device' as const : 'stopped' as const
+  }
+  if (elevenOff) return useDevice(elevenOff as VoiceProblem)
+  const voiceId = opts.voiceId || savedJarvisVoice()
+  const a = graph()
+  ctx?.resume?.()
+  // Fetch chunk i, keeping up to two requests ahead of playback
+  const pending: Promise<{ url?: string; problem?: VoiceProblem }>[] = []
+  const want = (i: number) => {
+    if (i < parts.length && !pending[i]) pending[i] = fetchChunk(parts[i], parts.slice(Math.max(0, i - 1), i).join(' '), parts[i + 1] || '', voiceId)
+    return pending[i]
+  }
+  want(0); want(1)
+  for (let i = 0; i < parts.length; i++) {
+    const got = await want(i)
+    if (my !== session) return 'stopped'
+    if (!got.url) {
+      if (got.problem === 'no_key' || got.problem === 'bad_key' || got.problem === 'out_of_credits' || got.problem === 'not_owner') elevenOff = got.problem
+      if (i === 0) return useDevice(got.problem || 'tts_failed')
+      opts.onProblem?.(got.problem || 'tts_failed')
+      // Finish the rest with the device voice
+      const rest = parts.slice(i).join(' ')
+      const r = await deviceSpeak(rest, { onSentence: () => opts.onChunk?.(i, parts) })
+      return r === 'done' ? 'device' : 'stopped'
+    }
+    want(i + 1); want(i + 2)
+    if (i === 0) opts.onStart?.()
+    opts.onChunk?.(i, parts)
+    const ok = await new Promise<boolean>(resolve => {
+      a.onended = () => resolve(true)
+      a.onerror = () => resolve(false)
+      a.src = got.url!
+      a.play().catch(() => resolve(false))
+    })
+    if (my !== session) return 'stopped'
+    if (!ok) return useDevice('tts_failed')
+  }
+  return 'done'
+}
+
+/** Let ElevenLabs be tried again (after saving a new key). */
+export function resetVoiceProblems() { elevenOff = '' }
+
+// ── "Hey Jarvis" wake word ──
+export type WakeHandle = { stop: () => void; pause: () => void; resume: () => void }
+
+/**
+ * Listens in the background for "Jarvis". Whatever is said after it, until a
+ * short pause, is the command. "Hey Jarvis" on its own opens the mic for up
+ * to eight seconds. Paused while Jarvis is talking so it never hears itself.
+ */
+export function startWake(opts: { onArmed: (on: boolean) => void; onHeard: (text: string) => void; onCommand: (text: string) => void; onError: (msg: string) => void }): WakeHandle {
+  const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
+  if (!SR) { opts.onError('"Hey Jarvis" needs Chrome or Edge on a computer. Tap the mic instead.'); return { stop() {}, pause() {}, resume() {} } }
+  const WAKE = /\b(?:(?:hey|hi|okay|ok|yo)[\s,]+)?(?:jarvis|jervis|jarvas|charvis)\b[\s,.!?]*/i
+  let rec: any = null
+  let stopped = false
+  let paused = false
+  let full = ''        // everything heard in the current recognition session
+  let consumed = 0     // part of `full` already used by an earlier command
+  let wakeIdx = -1     // where the command starts in `full`, -1 when not armed
+  let carry = ''       // command words heard before the browser restarted the session
+  let command = ''
+  let armedAt = 0
+  let lastWord = 0
+  let restartTimer: number | undefined
+
+  const disarm = () => { armedAt = 0; wakeIdx = -1; carry = ''; command = ''; consumed = full.length; opts.onArmed(false) }
+  const tick = window.setInterval(() => {
+    if (!armedAt) return
+    const now = Date.now()
+    if (command && now - lastWord > 1400) { const t = command; disarm(); opts.onCommand(t) }
+    else if (!command && now - armedAt > 8000) disarm()
+  }, 150)
+
+  const start = () => {
+    if (stopped || paused) return
+    full = ''; consumed = 0
+    if (armedAt) { carry = command; wakeIdx = 0 }
+    rec = new SR()
+    rec.lang = 'en-CA'
+    rec.continuous = true
+    rec.interimResults = true
+    rec.onresult = (e: any) => {
+      let out = ''
+      for (let i = 0; i < e.results.length; i++) out += String(e.results[i][0].transcript || '')
+      full = out
+      lastWord = Date.now()
+      if (!armedAt) {
+        const rest = full.slice(consumed)
+        const m = rest.match(WAKE)
+        if (!m) return
+        armedAt = Date.now()
+        wakeIdx = consumed + (m.index || 0) + m[0].length
+        opts.onArmed(true)
+      }
+      command = `${carry} ${full.slice(Math.max(0, wakeIdx))}`.replace(/\s+/g, ' ').replace(/^[\s,.!?]+/, '').trim()
+      opts.onHeard(command)
+    }
+    rec.onerror = (e: any) => {
+      if (e?.error === 'not-allowed' || e?.error === 'service-not-allowed') { stopped = true; opts.onError('Allow microphone access for this site to use "Hey Jarvis".') }
+    }
+    rec.onend = () => { rec = null; if (!stopped && !paused) restartTimer = window.setTimeout(start, 200) }
+    try { rec.start() } catch { restartTimer = window.setTimeout(start, 800) }
+  }
+  start()
+  return {
+    stop() { stopped = true; clearInterval(tick); clearTimeout(restartTimer); try { rec?.abort() } catch { /* */ } },
+    pause() { paused = true; if (armedAt) { armedAt = 0; wakeIdx = -1; carry = ''; command = ''; opts.onArmed(false) } clearTimeout(restartTimer); try { rec?.abort() } catch { /* */ } },
+    resume() { if (stopped || !paused) return; paused = false; if (!rec) start() },
+  }
+}

@@ -20,7 +20,8 @@ const date = (v: any, field: string) => {
 }
 
 // ── shared lookups ──
-async function resolveClient(userId: string, ref: any, required = true) {
+const STOP_WORDS = new Set(['the', 'and', 'inc', 'ltd', 'llp', 'corp', 'company', 'group', 'centre', 'center', 'clinic', 'services', 'professional', 'corporation'])
+async function resolveClient(userId: string, ref: any, required = true, strict = false) {
   const sb = getAdminClient()
   const q = str(ref, 200)
   if (!q) { if (required) throw new ToolError('Say which client (name or id).'); return null }
@@ -34,18 +35,25 @@ async function resolveClient(userId: string, ref: any, required = true) {
   const exact = rows.find(r => r.name.toLowerCase() === q.toLowerCase())
   if (exact) return exact
   if (!rows.length) {
-    // Try each word (e.g. "Jeff's carpet" -> "Jeff's Reliable Carpet Care")
-    const words = q.split(/\s+/).filter(w => w.length > 2)
+    // Try each whole word (e.g. "Jeff's carpet" -> "Jeff's Reliable Carpet Care").
+    // Words must match a whole word in the name ("the" never matches "Weatherproof"),
+    // and every matching word has to point at the same client.
+    const words = q.toLowerCase().split(/\s+/).map(w => w.replace(/[^a-z0-9'&-]/g, '')).filter(w => w.length > 2 && !STOP_WORDS.has(w))
+    const hits = new Map<string, any>()
     for (const w of words) {
-      const { data: d2 } = await sb.from('clients').select('*').eq('user_id', userId).ilike('name', `%${w.replace(/[%_]/g, '')}%`).limit(6)
-      if (d2?.length === 1) return d2[0]
+      const { data: d2 } = await sb.from('clients').select('*').eq('user_id', userId).ilike('name', `%${w.replace(/[%_]/g, '')}%`).limit(10)
+      const whole = (d2 || []).filter(r => new RegExp(`(^|[^a-z0-9])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^a-z0-9])`, 'i').test(r.name))
+      for (const r of whole) hits.set(r.id, r)
     }
-    throw new ToolError(`No client matches "${q}". Use add_client to create one, or find_client to search.`)
+    if (hits.size === 1 && !strict) return [...hits.values()][0]
+    if (hits.size) throw new ToolError(`No client is named "${q}". Did you mean ${[...hits.values()].map(r => r.name).join(' or ')}? Use the exact name or id${strict ? ', and only if the work was really for that client' : ''}.`)
+    throw new ToolError(`No client matches "${q}". ${strict ? 'Time is only filed under a real client or lead: ask Omar which one, or skip time for internal Grow The Hype work.' : 'Use add_client to create one, or find_client to search.'}`)
   }
   throw new ToolError(`"${q}" matches several clients: ${rows.map(r => `${r.name} (${r.id})`).join('; ')}. Use the exact name or id.`)
 }
 
 import { priceEstimate, RATE_CARD_TEXT } from './rate-card'
+import { businessRecap, recurringRevenue, growth, type Period } from './recap'
 
 async function logActivity(userId: string, type: string, description: string, entity?: string, entityId?: string | null) {
   await getAdminClient().from('activity_log').insert({ user_id: userId, type, entity: entity || null, entity_id: entityId || null, description: description.slice(0, 500), timestamp: new Date().toISOString() }).then(() => {}, () => {})
@@ -240,6 +248,18 @@ export const TOOLS = [
     name: 'time_summary',
     description: 'Hours and money per client for a date range: revenue paid, Omar\'s hours, Claude hours, human-equivalent hours and effective hourly rate.',
     inputSchema: { type: 'object', properties: { start_date: { type: 'string' }, end_date: { type: 'string' }, client: { type: 'string' } } },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'business_recap',
+    description: 'What happened in a period: wins (signed agreements, clients that went active), money collected, invoices created, tasks completed (by client), Claude and by-hand hours, and meetings. Use for "recap today", "how was my week", "what did we get done this month".',
+    inputSchema: { type: 'object', properties: { period: { type: 'string', enum: ['today', 'yesterday', 'week', 'last_week', 'month', 'last_month', 'year', 'all'] } } },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'revenue_stats',
+    description: 'Recurring revenue right now (MRR and ARR: each active client\'s retainer, or its hosting when it has no retainer, by client) and growth since the start: money collected each month since the first invoice, total collected and the best month. Use for "what\'s our MRR", "how much have we made since starting", "how are we growing".',
+    inputSchema: { type: 'object', properties: {} },
     annotations: { readOnlyHint: true },
   },
   {
@@ -530,7 +550,7 @@ async function startWork(userId: string, a: Args) {
     await sb.from('time_entries').update({ open_since: now.toISOString() }).eq('id', e.id)
     return { work_id: a.work_id, resumed: true, rounds_so_far: (e.segments || []).length, started_at: now.toISOString() }
   }
-  const c = await resolveClient(userId, a.client)
+  const c = await resolveClient(userId, a.client, true, true)
   const desc = str(a.description, 300) || 'Claude work'
   const workId = `w${now.getTime().toString(36)}${Math.random().toString(36).slice(2, 6)}`
   const { error } = await sb.from('time_entries').insert({
@@ -580,7 +600,7 @@ async function logWork(userId: string, a: Args) {
   if (a.work_id && a.kind !== 'omar') return logMeasured(userId, a)
   const sb = getAdminClient()
   if (!a.client) throw new ToolError('client is required.')
-  const c = await resolveClient(userId, a.client)
+  const c = await resolveClient(userId, a.client, true, true)
   const desc = str(a.description, 300)
   if (!desc) throw new ToolError('Say what the work was.')
   let projectId: string | null = null
@@ -670,7 +690,7 @@ async function updateTime(userId: string, a: Args) {
   }
   if (a.description) { patch.description = str(a.description, 300); patch.notes = patch.description }
   if (a.billable != null) patch.billable = a.billable !== false
-  if (a.client) { const c = await resolveClient(userId, a.client); patch.client_id = c.id; patch.project_id = null }
+  if (a.client) { const c = await resolveClient(userId, a.client, true, true); patch.client_id = c.id; patch.project_id = null }
   let start = new Date(cur.started_at)
   if (a.date) { const d = date(a.date, 'date')!; start = cur.source === 'calendar' ? new Date(`${d}${cur.started_at.slice(10)}`) : new Date(`${d}T12:00:00Z`); patch.started_at = start.toISOString() }
   if (patch.duration_minutes || patch.started_at) patch.ended_at = new Date(start.getTime() + (patch.duration_minutes ?? cur.duration_minutes) * 60000).toISOString()
@@ -808,6 +828,8 @@ export async function callTool(userId: string, name: string, args: Args) {
     case 'update_client': return updateClient(userId, args)
     case 'add_client': return addClient(userId, args)
     case 'list_invoices': return listInvoices(userId, args)
+    case 'business_recap': return businessRecap(userId, (['today', 'yesterday', 'week', 'last_week', 'month', 'last_month', 'year', 'all'].includes(String(args.period)) ? args.period : 'today') as Period)
+    case 'revenue_stats': { const [now, since] = await Promise.all([recurringRevenue(userId), growth(userId)]); return { right_now: now, since_start: since } }
     case 'start_work': return startWork(userId, args)
     case 'log_work': return logWork(userId, args)
     case 'time_summary': return timeSummary(userId, args)

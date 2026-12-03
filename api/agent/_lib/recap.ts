@@ -1,0 +1,161 @@
+// Business recaps for the voice assistant (Jarvis) and the Claude connector:
+// what happened in a period (wins, money in, work done, time), recurring revenue
+// right now, and how monthly revenue has grown since the first invoice.
+import { getAdminClient } from './supabase-admin'
+import { listEvents } from './calendar-server'
+
+const TZ = 'America/Edmonton'
+const dayOf = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d)
+const addDays = (d: string, n: number) => { const t = new Date(d + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10) }
+const money = (n: number) => '$' + Number(n || 0).toLocaleString('en-CA', { minimumFractionDigits: 0, maximumFractionDigits: 2 })
+function offsetFor(date: string) {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: TZ, timeZoneName: 'longOffset' }).formatToParts(new Date(`${date}T12:00:00Z`))
+  return (parts.find(p => p.type === 'timeZoneName')?.value || 'GMT-07:00').replace('GMT', '') || '-07:00'
+}
+const startIso = (d: string) => new Date(`${d}T00:00:00${offsetFor(d)}`).toISOString()
+
+export type Period = 'today' | 'yesterday' | 'week' | 'last_week' | 'month' | 'last_month' | 'year' | 'all'
+export function periodRange(p: Period, now = new Date()): { from: string; to: string; label: string } {
+  const t = dayOf(now)
+  const dow = (new Date(t + 'T12:00:00Z').getUTCDay() + 6) % 7 // Monday = 0
+  const monthStart = t.slice(0, 8) + '01'
+  switch (p) {
+    case 'yesterday': return { from: addDays(t, -1), to: addDays(t, -1), label: 'yesterday' }
+    case 'week': return { from: addDays(t, -dow), to: t, label: 'this week' }
+    case 'last_week': return { from: addDays(t, -dow - 7), to: addDays(t, -dow - 1), label: 'last week' }
+    case 'month': return { from: monthStart, to: t, label: 'this month' }
+    case 'last_month': { const end = addDays(monthStart, -1); return { from: end.slice(0, 8) + '01', to: end, label: 'last month' } }
+    case 'year': return { from: t.slice(0, 4) + '-01-01', to: t, label: 'this year' }
+    case 'all': return { from: '2017-01-01', to: t, label: 'since the start' }
+    default: return { from: t, to: t, label: 'today' }
+  }
+}
+
+/** Recurring revenue now: each active client's retainer, or its hosting plan when it has no retainer (never both). */
+export async function recurringRevenue(userId: string) {
+  const sb = getAdminClient()
+  const [{ data: clients }, { data: plans }] = await Promise.all([
+    sb.from('clients').select('id, name, mrr, status').eq('user_id', userId).eq('status', 'active'),
+    sb.from('hosting_plans').select('client_id, cadence, amount, status').eq('user_id', userId).eq('status', 'active'),
+  ])
+  const hosting = new Map<string, number>()
+  for (const p of plans || []) hosting.set(p.client_id, (hosting.get(p.client_id) || 0) + Number(p.amount || 0) / (p.cadence === 'yearly' ? 12 : 1))
+  const rows = (clients || []).map(c => {
+    const retainer = Number(c.mrr || 0)
+    const host = hosting.get(c.id) || 0
+    return { client: c.name, monthly: Math.round((retainer > 0 ? retainer : host) * 100) / 100, kind: retainer > 0 ? 'retainer' : 'hosting' }
+  }).filter(r => r.monthly > 0).sort((a, b) => b.monthly - a.monthly)
+  const total = rows.reduce((s, r) => s + r.monthly, 0)
+  return { mrr: Math.round(total * 100) / 100, arr: Math.round(total * 12 * 100) / 100, paying_clients: rows.length, by_client: rows }
+}
+
+/** Money collected per month since the first invoice (before GST is not split out: invoice totals). */
+export async function growth(userId: string) {
+  const sb = getAdminClient()
+  const { data } = await sb.from('invoices').select('amount, status, sent_date, paid_at').eq('user_id', userId).eq('status', 'paid')
+  const byMonth = new Map<string, number>()
+  for (const i of data || []) {
+    const d = i.paid_at ? dayOf(new Date(i.paid_at)) : String(i.sent_date || '').slice(0, 10)
+    if (!/^\d{4}-\d{2}/.test(d)) continue
+    const m = d.slice(0, 7)
+    byMonth.set(m, (byMonth.get(m) || 0) + Number(i.amount || 0))
+  }
+  const months = [...byMonth.keys()].sort()
+  const series: { month: string; collected: number }[] = []
+  if (months.length) {
+    let [y, m] = months[0].split('-').map(Number)
+    const last = dayOf(new Date()).slice(0, 7)
+    for (;;) {
+      const key = `${y}-${String(m).padStart(2, '0')}`
+      series.push({ month: key, collected: Math.round((byMonth.get(key) || 0) * 100) / 100 })
+      if (key >= last) break
+      m++; if (m > 12) { m = 1; y++ }
+    }
+  }
+  const total = series.reduce((s, x) => s + x.collected, 0)
+  const best = series.reduce((b, x) => (x.collected > (b?.collected || 0) ? x : b), null as any)
+  return { first_month: series[0]?.month || null, collected_since_start: Math.round(total * 100) / 100, best_month: best, monthly: series }
+}
+
+const WIN_RE = /\b(signed|won|closed|now active|agreed to proceed|accepted|deposit (paid|received))\b/i
+
+/** What happened in a period: wins, money in, invoices out, work done, time, meetings. */
+export async function businessRecap(userId: string, period: Period = 'today') {
+  const sb = getAdminClient()
+  const r = periodRange(period)
+  const fromIso = startIso(r.from), toIso = startIso(addDays(r.to, 1))
+  const [{ data: clients }, { data: paid }, { data: issued }, { data: done }, { data: time }, { data: acts }, { data: newClients }] = await Promise.all([
+    sb.from('clients').select('id, name').eq('user_id', userId),
+    sb.from('invoices').select('num, amount, client_id, paid_at').eq('user_id', userId).eq('status', 'paid').gte('paid_at', fromIso).lt('paid_at', toIso),
+    sb.from('invoices').select('num, amount, client_id, status').eq('user_id', userId).gte('created_at', fromIso).lt('created_at', toIso),
+    sb.from('tasks').select('text, client_id, completed_at').eq('user_id', userId).eq('done', true).gte('completed_at', fromIso).lt('completed_at', toIso).order('completed_at', { ascending: false }).limit(40),
+    sb.from('time_entries').select('client_id, source, duration_minutes, human_minutes').eq('user_id', userId).gte('started_at', fromIso).lt('started_at', toIso).limit(500),
+    sb.from('activity_log').select('description, entity_id, timestamp').eq('user_id', userId).gte('timestamp', fromIso).lt('timestamp', toIso).order('timestamp', { ascending: false }).limit(200),
+    sb.from('clients').select('name, status, mrr, service').eq('user_id', userId).gte('created_at', fromIso).lt('created_at', toIso),
+  ])
+  const names = new Map((clients || []).map(c => [c.id, c.name]))
+  const sum = (xs: any[]) => Math.round(xs.reduce((s, x) => s + Number(x.amount || 0), 0) * 100) / 100
+  // Wins: signed agreements and clients that went active, one line per client
+  const winSeen = new Set<string>()
+  const wins: string[] = []
+  for (const a of acts || []) {
+    if (!WIN_RE.test(a.description)) continue
+    const key = a.entity_id || a.description.split(':')[0]
+    if (winSeen.has(key)) continue
+    winSeen.add(key)
+    wins.push(a.description.slice(0, 260))
+  }
+  const claudeMin = (time || []).filter(t => t.source === 'claude').reduce((s, t) => s + Number(t.duration_minutes || 0), 0)
+  const omarMin = (time || []).filter(t => t.source !== 'claude').reduce((s, t) => s + Number(t.duration_minutes || 0), 0)
+  const handMin = (time || []).filter(t => t.source === 'claude').reduce((s, t) => s + Number(t.human_minutes || 0), 0)
+  const byClient = new Map<string, number>()
+  for (const t of done || []) { const n = names.get(t.client_id) || 'General'; byClient.set(n, (byClient.get(n) || 0) + 1) }
+  let meetings: any[] = []
+  try { if (r.to >= r.from && period !== 'all' && period !== 'year') meetings = (await listEvents(userId, r.from, r.to)).map((e: any) => ({ title: e.title, when: e.when })) } catch { /* calendar not connected */ }
+  return {
+    period: r.label, from: r.from, to: r.to,
+    wins,
+    new_clients_added: (newClients || []).map(c => ({ name: c.name, status: c.status, monthly: c.mrr ? money(c.mrr) : null, service: c.service })),
+    money_in: { total: money(sum(paid || [])), invoices: (paid || []).map(i => ({ num: i.num, client: names.get(i.client_id) || null, amount: money(i.amount) })) },
+    invoices_created: { total: money(sum(issued || [])), count: (issued || []).length, invoices: (issued || []).map(i => ({ num: i.num, client: names.get(i.client_id) || null, amount: money(i.amount), status: i.status })) },
+    tasks_completed: { count: (done || []).length, by_client: Object.fromEntries(byClient), latest: (done || []).slice(0, 12).map(t => `${names.get(t.client_id) || 'General'}: ${t.text}`) },
+    time: { claude_hours: +(claudeMin / 60).toFixed(1), by_hand_equivalent_hours: +(handMin / 60).toFixed(1), omar_hours: +(omarMin / 60).toFixed(1) },
+    meetings,
+    activity_count: (acts || []).length,
+  }
+}
+
+/** Everything the Jarvis screen shows, in one call. */
+export async function hudData(userId: string) {
+  const sb = getAdminClient()
+  const t = dayOf(new Date())
+  const [rr, g, month, { data: tasks }, { data: unpaid }, { data: acts }, { data: names }] = await Promise.all([
+    recurringRevenue(userId),
+    growth(userId),
+    businessRecap(userId, 'month'),
+    sb.from('tasks').select('text, due_date, priority, client_id, tags').eq('user_id', userId).eq('done', false).not('due_date', 'is', null).lte('due_date', t).order('due_date').limit(40),
+    sb.from('invoices').select('num, amount, status, due_date, client_id').eq('user_id', userId).in('status', ['sent', 'overdue']),
+    sb.from('activity_log').select('description, timestamp').eq('user_id', userId).order('timestamp', { ascending: false }).limit(6),
+    sb.from('clients').select('id, name, status').eq('user_id', userId),
+  ])
+  const nm = new Map((names || []).map(c => [c.id, c.name]))
+  let events: any[] = []
+  try { events = await listEvents(userId, t, t) } catch { /* not connected */ }
+  const open = (tasks || []).filter(x => !(x.tags || '').includes('waiting'))
+  return {
+    today: t,
+    mrr: rr.mrr, arr: rr.arr, paying_clients: rr.paying_clients, mrr_by_client: rr.by_client.slice(0, 6),
+    collected_this_month: month.money_in.total,
+    collected_since_start: g.collected_since_start, first_month: g.first_month, monthly: g.monthly,
+    wins_this_month: month.wins.slice(0, 4),
+    tasks_done_this_month: month.tasks_completed.count,
+    needs_you: open.slice(0, 7).map(x => ({ text: x.text, client: nm.get(x.client_id) || null, overdue: x.due_date < t, priority: x.priority })),
+    needs_you_count: open.length,
+    waiting_count: (tasks || []).length - open.length,
+    unpaid: { count: (unpaid || []).length, total: Math.round((unpaid || []).reduce((s, i) => s + Number(i.amount || 0), 0) * 100) / 100 },
+    active_clients: (names || []).filter(c => c.status === 'active').length,
+    prospects: (names || []).filter(c => c.status === 'prospect').length,
+    events: events.map(e => ({ title: e.title, when: e.when, start: e.start || null })),
+    activity: (acts || []).map(a => ({ text: a.description.slice(0, 140), at: a.timestamp })),
+  }
+}
