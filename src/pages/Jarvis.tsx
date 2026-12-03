@@ -33,8 +33,13 @@ type Game = { id?: number; date: string; when: string; start: string; state: str
 type Turn = { role: 'user' | 'assistant'; content: string }
 type VoiceStatus = { configured: boolean; ok?: boolean; tier?: string | null; used?: number | null; limit?: number | null; from_env?: boolean } | null
 
-const PREF = 'gth_jarvis_prefs_v2'
-const loadPrefs = () => { try { return { wake: true, followUp: true, economy: false, ...JSON.parse(localStorage.getItem(PREF) || '{}') } } catch { return { wake: true, followUp: true, economy: false } } }
+// Each device keeps its own Jarvis settings, with defaults that suit it: the computer
+// listens for "Hey Jarvis"; the phone uses the mic button (Android beeps on every
+// always-listening restart and only hears while the screen is on).
+const IS_PHONE = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
+const PREF = IS_PHONE ? 'gth_jarvis_prefs_phone_v1' : 'gth_jarvis_prefs_v2'
+const DEFAULT_PREFS = { wake: !IS_PHONE, followUp: true, economy: false }
+const loadPrefs = () => { try { return { ...DEFAULT_PREFS, ...JSON.parse(localStorage.getItem(PREF) || '{}') } } catch { return { ...DEFAULT_PREFS } } }
 const savePrefs = (p: any) => { try { localStorage.setItem(PREF, JSON.stringify(p)) } catch { /* private mode */ } }
 
 const SECTIONS: [string, string, any][] = [
@@ -314,7 +319,11 @@ export default function Jarvis() {
       runActions(j.actions || [])
       await say(j.answer)
       // Conversation mode: keep listening a few seconds so Omar can just reply
-      if (my === reqRef.current && prefsRef.current.followUp) window.setTimeout(() => { if (stateRef.current === 'idle' && my === reqRef.current) wakeRef.current?.arm(8000) }, 350)
+      if (my === reqRef.current && prefsRef.current.followUp) window.setTimeout(() => {
+        if (stateRef.current !== 'idle' || my !== reqRef.current) return
+        // With "Hey Jarvis" on, reopen that listener for a reply; without it, open the mic directly
+        if (wakeRef.current) wakeRef.current.arm(8000); else if (canListen() && audioOk.current) pushToTalkRef.current?.(true)
+      }, 350)
     } catch (e: any) {
       if (my !== reqRef.current) return
       setError(e.message); backToIdle()
@@ -418,6 +427,7 @@ export default function Jarvis() {
     } catch (e: any) { setYtMsg(e.message) }
   }
 
+  const pushToTalkRef = useRef<((f?: boolean) => void) | null>(null)
   const askRef = useRef(ask)
   askRef.current = ask
   const startWakeWord = useCallback(() => {
@@ -445,8 +455,8 @@ export default function Jarvis() {
   }, [])
   const stopWakeWord = () => { wakeRef.current?.stop(); wakeRef.current = null; setWakeOn(false) }
 
-  const pushToTalk = () => {
-    if (state === 'listening') { listenRef.current?.stop(true); return }
+  const pushToTalk = (followUp = false) => {
+    if (!followUp && state === 'listening') { listenRef.current?.stop(true); return }
     if (!canListen()) { setNote('Voice input needs Chrome, Edge or Safari. Type below instead.'); return }
     stopJarvis(); reqRef.current++
     wakeRef.current?.pause()
@@ -461,6 +471,7 @@ export default function Jarvis() {
     }) }
     if (MOBILE && wakeRef.current) window.setTimeout(begin, 350); else begin()
   }
+  pushToTalkRef.current = pushToTalk
 
   /** Turn on the mic meter and "Hey Jarvis". Runs on its own once the mic was allowed before. */
   const activateVoice = useCallback(() => {
@@ -733,7 +744,7 @@ export default function Jarvis() {
         <div className="jv-suggest">{SUGGESTIONS.map(s => <button key={s} disabled={state === 'boot'} onClick={() => ask(s)}>{s}</button>)}</div>
         <div className="jv-controls">
           {(state === 'speaking' || state === 'thinking') && <button className="jv-stop" onClick={halt}><Square size={12} /> Stop</button>}
-          <button className={`jv-mic ${state === 'listening' || state === 'armed' ? 'is-on' : ''}`} onClick={pushToTalk} disabled={state === 'boot'} aria-label={state === 'listening' ? 'Done talking' : 'Talk to Jarvis'}><Mic size={20} /></button>
+          <button className={`jv-mic ${state === 'listening' || state === 'armed' ? 'is-on' : ''}`} onClick={() => pushToTalk()} disabled={state === 'boot'} aria-label={state === 'listening' ? 'Done talking' : 'Talk to Jarvis'}><Mic size={20} /></button>
           <form className="jv-type" onSubmit={e => { e.preventDefault(); const q = typed; setTyped(''); primeAudio(); ask(q) }}>
             <input value={typed} onChange={e => setTyped(e.target.value)} placeholder="Or type to Jarvis" aria-label="Type to Jarvis" disabled={state === 'boot'} />
             <button type="submit" disabled={!typed.trim()} aria-label="Send"><ArrowUp size={15} /></button>
@@ -848,7 +859,7 @@ export default function Jarvis() {
           <label className="jv-toggle"><input type="checkbox" checked={prefs.wake} onChange={e => setPref('wake', e.target.checked)} /><span>Listen for "Hey Jarvis"</span></label>
           <label className="jv-toggle"><input type="checkbox" checked={prefs.followUp} onChange={e => setPref('followUp', e.target.checked)} /><span>Keep listening after Jarvis answers, so you can just reply</span></label>
           <label className="jv-toggle"><input type="checkbox" checked={!!prefs.economy} onChange={e => setPref('economy', e.target.checked)} /><span>Save voice credits (half the cost, slightly flatter voice)</span></label>
-          <p className="jv-hint">Space bar to talk. Escape to stop.</p>
+          <p className="jv-hint">{IS_PHONE ? 'Tap the mic to talk. These settings are for this phone only.' : 'Space bar to talk. Escape to stop. These settings are for this computer only; your phone keeps its own.'}</p>
         </div>
       )}
     </div>
