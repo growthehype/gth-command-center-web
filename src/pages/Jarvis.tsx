@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Mic, X, Settings2, Square, ArrowUp, Check, KeyRound, Radio, LayoutGrid, ArrowUpRight, Building2, Kanban, CheckSquare, Calendar, Inbox, Send, Bot, Receipt, Server, TrendingUp, Clock, HardDrive, Settings as Cog, Home, Music2, Play, Pause, SkipForward, SkipBack } from 'lucide-react'
+import { Mic, X, Settings2, Square, ArrowUp, Check, KeyRound, Radio, LayoutGrid, ArrowUpRight, Building2, Kanban, CheckSquare, Calendar, Inbox, Send, Bot, Receipt, Server, TrendingUp, Clock, HardDrive, Settings as Cog, Home, Music2, Play, Pause, SkipForward, SkipBack, Heart, ListMusic, Trash2 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { useAppStore } from '@/lib/store'
 import { primeSpeech, listen, canListen, type ListenHandle } from '@/lib/voice'
@@ -8,7 +8,7 @@ import { speakJarvis, stopJarvis, primeAudio, voiceLevel, startWake, resetVoiceP
 import Reactor, { type ReactorState } from '@/components/jarvis/Reactor'
 import AgentAvatar, { LOOKS, type AgentKey } from '@/components/jarvis/AgentAvatar'
 import CountUp from '@/components/ui/CountUp'
-import { JarvisMusic, musicCommand, quickMusic, spokenTitle, type MusicState, type MusicCommand } from '@/lib/jarvis-music'
+import { JarvisMusic, musicCommand, quickMusic, spokenTitle, type MusicState, type MusicCommand, type Track } from '@/lib/jarvis-music'
 
 type Hud = {
   today: string
@@ -126,6 +126,9 @@ export default function Jarvis() {
   const musicRef = useRef<JarvisMusic | null>(null)
   const musicHost = useRef<HTMLDivElement | null>(null)
   const hintTimer = useRef<number | undefined>(undefined)
+  type Saved = Track & { playlist: string }
+  const [saved, setSaved] = useState<Saved[]>([])
+  const [lists, setLists] = useState(false)
   const tick = Math.floor(clock.getTime() / 7000)
   const wakeRef = useRef<WakeHandle | null>(null)
   const listenRef = useRef<ListenHandle | null>(null)
@@ -149,6 +152,32 @@ export default function Jarvis() {
     if (musicHost.current) m.mount(musicHost.current)
     return () => { m.destroy(); musicRef.current = null }
   }, [])
+  const loadSaved = useCallback(async () => {
+    const { data } = await supabase.from('music_tracks').select('playlist, video_id, title, channel, thumb').order('added_at', { ascending: true }).limit(2000)
+    setSaved((data || []).map((r: any) => ({ playlist: r.playlist, id: r.video_id, title: r.title, channel: r.channel, thumb: r.thumb })))
+  }, [])
+  useEffect(() => { loadSaved() }, [loadSaved])
+  const playlists = useMemo(() => {
+    const m = new Map<string, Saved[]>()
+    for (const t of saved) m.set(t.playlist, [...(m.get(t.playlist) || []), t])
+    return [...m.entries()].sort((a, b) => (a[0] === 'Saved' ? -1 : b[0] === 'Saved' ? 1 : a[0].localeCompare(b[0])))
+  }, [saved])
+  const saveTrack = async (t: Track, playlist: string) => {
+    const { error } = await supabase.from('music_tracks').upsert({ playlist, video_id: t.id, title: t.title, channel: t.channel, thumb: t.thumb }, { onConflict: 'user_id,playlist,video_id', ignoreDuplicates: true })
+    if (error) throw new Error('Could not save that song.')
+    await loadSaved()
+  }
+  const unsaveTrack = async (id: string, playlist: string) => {
+    await supabase.from('music_tracks').delete().eq('video_id', id).eq('playlist', playlist)
+    await loadSaved()
+  }
+  const playList = async (name: string) => {
+    const tracks = saved.filter(t => t.playlist.toLowerCase() === name.toLowerCase())
+    if (!tracks.length) return false
+    setLists(false)
+    await musicRef.current?.play(tracks, name, true)
+    return true
+  }
   // Music dips while Jarvis listens or talks
   useEffect(() => { musicRef.current?.duck(state === 'armed' || state === 'listening' || state === 'speaking') }, [state])
 
@@ -231,11 +260,28 @@ export default function Jarvis() {
   }, [history, say, store, loadHud, backToIdle, go, voiceId])
 
   /** "Play some Drake", "pause", "next song", "turn it up": handled here, fast, without the server. */
-  const runMusic = async (c: MusicCommand, q: string) => {
+  const runMusic = async (cmd: MusicCommand, q: string) => {
+    let c = cmd
     const m = musicRef.current
     if (!m) return
     wakeRef.current?.pause()
     setError(''); setHeard(q); setChunk({ i: -1, parts: [] })
+    if (c.kind === 'save' || c.kind === 'unsave') {
+      const t = m.current()
+      if (!t) { backToIdle(); return }
+      try {
+        if (c.kind === 'save') await saveTrack(t, c.playlist); else await unsaveTrack(t.id, c.playlist)
+        const where = c.playlist === 'Saved' ? 'your saved songs' : `your ${c.playlist} playlist`
+        const line = c.kind === 'save' ? `Saved to ${where}.` : `Taken off ${where}.`
+        setAnswer(line); await say(line)
+      } catch (e: any) { setError(e.message); backToIdle() }
+      return
+    }
+    if (c.kind === 'playlist') {
+      if (await playList(c.playlist)) { const line = c.playlist === 'Saved' ? 'Playing your saved songs.' : `Playing your ${c.playlist} playlist.`; setAnswer(line); await say(line); return }
+      // No saved list by that name: treat it as a search ("play my drake playlist")
+      c = { kind: 'play', query: c.playlist === 'Saved' ? 'feel good hits' : `${c.playlist} playlist` }
+    }
     if (c.kind !== 'play') {
       if (c.kind === 'pause') m.pause(); else if (c.kind === 'resume') m.resume(); else if (c.kind === 'next') m.next(); else if (c.kind === 'prev') m.prev(); else if (c.kind === 'stop') m.stop(); else if (c.kind === 'louder') m.louder(); else if (c.kind === 'quieter') m.quieter()
       setAnswer(''); backToIdle(); return
@@ -466,6 +512,25 @@ export default function Jarvis() {
             {error && <p className="jv-err">{error}</p>}
             {note && !error && <p className="jv-note">{note}</p>}
           </div>
+          {!music?.tracks.length && playlists.length > 0 && <button className="jv-music-open" onClick={() => setLists(l => !l)}><ListMusic size={13} /> Your playlists</button>}
+          {lists && (
+            <div className="jv-lists" role="dialog" aria-label="Your playlists">
+              <div className="jv-set-head"><span>Playlists</span><button className="jv-icon" onClick={() => setLists(false)} aria-label="Close playlists"><X size={15} /></button></div>
+              {music?.tracks.length ? (() => { const t = music.tracks[music.index]; const names = Array.from(new Set(['Saved', ...playlists.map(p => p[0])])); return (
+                <div className="jv-lists-add"><em>Add "{t.title.slice(0, 40)}" to</em>
+                  <div>{names.map(n => { const has = saved.some(x => x.id === t.id && x.playlist === n); return <button key={n} className={has ? 'is-on' : ''} onClick={() => (has ? unsaveTrack(t.id, n) : saveTrack(t, n)).catch(e => setError(e.message))}>{has ? <Check size={11} /> : null}{n}</button> })}
+                    <form onSubmit={e => { e.preventDefault(); const f = e.currentTarget; const v = (f.elements.namedItem('pl') as HTMLInputElement).value.trim(); if (v) { saveTrack(t, v.slice(0, 40)).catch(er => setError(er.message)); f.reset() } }}><input name="pl" placeholder="New playlist" aria-label="New playlist name" /></form>
+                  </div>
+                </div>) })() : null}
+              {playlists.length ? playlists.map(([name, tracks]) => (
+                <details key={name} className="jv-list-pl">
+                  <summary><span><b>{name}</b><em>{tracks.length} {tracks.length === 1 ? 'song' : 'songs'}</em></span><button onClick={e => { e.preventDefault(); playList(name) }} aria-label={`Play ${name}`}><Play size={13} /></button></summary>
+                  <ul>{tracks.map(tr => <li key={tr.id}><button className="jv-pl-song" onClick={() => musicRef.current?.play([tr, ...tracks.filter(x => x.id !== tr.id)], name)}>{tr.title}</button><button onClick={() => unsaveTrack(tr.id, name)} aria-label="Remove from playlist"><Trash2 size={12} /></button></li>)}</ul>
+                </details>
+              )) : <p className="jv-hint">Nothing saved yet. Tap the heart while a song plays, or say "Jarvis, add this to my gym playlist".</p>}
+              <p className="jv-hint">Say "play my saved songs" or "play my gym playlist".</p>
+            </div>
+          )}
           <div className={`jv-music ${music?.tracks.length ? 'is-on' : ''}`} aria-hidden={!music?.tracks.length}>
             <div className="jv-music-vid" ref={el => { musicHost.current = el; if (el && musicRef.current) musicRef.current.mount(el) }} />
             {music && music.tracks.length > 0 && (() => {
@@ -473,11 +538,13 @@ export default function Jarvis() {
               return <>
                 <span className="jv-music-t"><em><Music2 size={11} /> {music.playing ? 'Now playing' : 'Paused'}</em><b>{t.title}</b><i>{t.channel.replace(/VEVO$|\s*-\s*Topic$/i, '')}</i></span>
                 <span className="jv-music-c">
+                  {(() => { const on = saved.some(x => x.id === t.id && x.playlist === 'Saved'); return <button className={on ? 'is-fav' : ''} onClick={() => (on ? unsaveTrack(t.id, 'Saved') : saveTrack(t, 'Saved')).catch(e => setError(e.message))} aria-label={on ? 'Remove from saved songs' : 'Save this song'} title={on ? 'Saved' : 'Save this song'}><Heart size={14} fill={on ? 'currentColor' : 'none'} /></button> })()}
                   <button onClick={() => musicRef.current?.prev()} aria-label="Previous song"><SkipBack size={14} /></button>
                   <button className="is-main" onClick={() => musicRef.current?.toggle()} aria-label={music.playing ? 'Pause' : 'Play'}>{music.playing ? <Pause size={15} /> : <Play size={15} />}</button>
                   <button onClick={() => musicRef.current?.next()} aria-label="Next song"><SkipForward size={14} /></button>
                   <button onClick={() => musicRef.current?.stop()} aria-label="Stop music"><X size={14} /></button>
                 </span>
+                <button className={`jv-music-lists ${lists ? 'is-on' : ''}`} onClick={() => setLists(l => !l)} aria-label="Playlists" aria-expanded={lists}><ListMusic size={15} /></button>
                 <input className="jv-music-vol" type="range" min={5} max={100} value={music.volume} onChange={e => musicRef.current?.setVolume(Number(e.target.value))} aria-label="Music volume" />
               </>
             })()}

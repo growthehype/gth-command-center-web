@@ -8,6 +8,14 @@ export type MusicCommand =
   | { kind: 'play'; query: string }
   | { kind: 'pause' } | { kind: 'resume' } | { kind: 'next' } | { kind: 'prev' } | { kind: 'stop' }
   | { kind: 'louder' } | { kind: 'quieter' }
+  | { kind: 'save'; playlist: string } | { kind: 'unsave'; playlist: string } | { kind: 'playlist'; playlist: string }
+
+/** "gym", "my gym playlist", "saved songs" → "Gym", "Saved" */
+export function playlistName(raw: string): string {
+  const t = raw.toLowerCase().replace(/\b(my|the|our|a)\b/g, ' ').replace(/\b(playlist|play list|list|songs?|tracks?|music)\b/g, ' ').replace(/\s+/g, ' ').trim()
+  if (!t || /^(saved|liked|favou?rites?|faves?|likes)$/.test(t)) return 'Saved'
+  return t.replace(/\b\w/g, c => c.toUpperCase()).slice(0, 40)
+}
 
 const strip = (q: string) => q.toLowerCase().trim().replace(/^(hey |ok |okay |yo |yoo )?(jarvis|claudia)[,\s]*/, '').replace(/^(can you |could you |please |yo |go ahead and )+/, '').replace(/[.!?]+$/, '').trim()
 
@@ -22,6 +30,15 @@ export function musicCommand(raw: string, active: boolean): MusicCommand | null 
   if (/^(previous|go back|last song|play the last (song|one)|back)( (song|track|one))?$/.test(q)) return active ? { kind: 'prev' } : null
   if (/^(turn (it|the music) up|louder|volume up|pump it up|crank it( up)?)( a bit| please)?$/.test(q)) return active ? { kind: 'louder' } : null
   if (/^(turn (it|the music) down|quieter|softer|volume down|lower( the)? (music|volume))( a bit| please)?$/.test(q)) return active ? { kind: 'quieter' } : null
+  // Saving: "save this song", "like this", "add this to my gym playlist"
+  const sv = q.match(/^(?:save|like|heart|keep|add)\s+(?:this|that|it|this song|that song|this track|the song)(?:\s+(?:to|in|into|on)\s+(.{2,50}))?$/)
+  if (sv) return active ? { kind: 'save', playlist: playlistName(sv[1] || '') } : null
+  const rm = q.match(/^(?:remove|take|delete|unsave|unlike)\s+(?:this|that|it|this song|that song)(?:\s+(?:off|out|from|out of)(?:\s+of)?\s+(.{2,50}))?$/)
+  if (rm) return active ? { kind: 'unsave', playlist: playlistName(rm[1] || '') } : null
+  // Playing a saved list: "play my saved songs", "play my gym playlist", "play playlist gym"
+  const pl = q.match(/^(?:play|put on|throw on|shuffle)\s+(?:my\s+|the\s+)?(?:playlist\s+(.{2,40})|(.{1,40}?)\s+(?:playlist|play list)|(saved|liked|favou?rite)\s+(?:songs?|tracks?|music))$/)
+  if (pl) return { kind: 'playlist', playlist: playlistName(pl[1] || pl[2] || pl[3] || '') }
+  if (/^(?:play|put on|shuffle)\s+my\s+(?:saved|liked|favou?rites?|songs|music|faves)$/.test(q)) return { kind: 'playlist', playlist: 'Saved' }
   const m = q.match(/^(?:play|put on|throw on|bump|queue up|spin|run)\s+(?:me\s+)?(?:some\s+|a little\s+|a bit of\s+|something by\s+|songs by\s+|music by\s+|the song\s+)?(.{2,80}?)(?:\s+(?:on|from)\s+(?:youtube|yt)(?:\s+music)?)?(?:\s+(?:for me|please|real quick))?$/)
   if (m) {
     const what = m[1].trim()
@@ -39,7 +56,7 @@ export function quickMusic(text: string): string | null {
   for (let n = 1; n <= Math.min(5, words.length); n++) {
     const pre = words.slice(0, n).join(' ')
     const c = musicCommand(pre, true)
-    if (c && c.kind !== 'play') return pre
+    if (c && !['play', 'save', 'unsave', 'playlist'].includes(c.kind)) return pre
   }
   return null
 }
@@ -109,10 +126,11 @@ export class JarvisMusic {
   }
 
   /** Start a fresh set of songs. The first result plays first; the rest are mixed up. */
-  async play(tracks: Track[], query: string) {
+  async play(tracks: Track[], query: string, keepOrder = false) {
     if (!tracks.length) return
+    if (keepOrder) tracks = shuffle(tracks)
     const p = await this.ensure()
-    this.state = { ...this.state, tracks: [tracks[0], ...shuffle(tracks.slice(1))], index: 0, query, playing: true }
+    this.state = { ...this.state, tracks: keepOrder ? tracks : [tracks[0], ...shuffle(tracks.slice(1))], index: 0, query, playing: true }
     p.setVolume(this.ducked ? Math.round(this.state.volume * 0.12) : this.state.volume)
     p.loadVideoById(this.state.tracks[0].id)
     this.emit()
