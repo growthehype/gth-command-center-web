@@ -8,13 +8,13 @@ import { speak as deviceSpeak, stopSpeaking as stopDevice } from '@/lib/voice'
 
 export type JarvisVoice = { id: string; name: string; note: string; paid?: boolean; style?: 'yard' }
 export const JARVIS_VOICES: JarvisVoice[] = [
-  { id: 'wiF43F1vngB3iRFsbWhJ', name: 'Nathaniel', note: 'Crisp, precise British. The closest to JARVIS' },
-  { id: 'onwK4e9ZLuTAKqWW03F9', name: 'Daniel', note: 'Steady British broadcaster' },
+  { id: 'onwK4e9ZLuTAKqWW03F9', name: 'Daniel', note: 'Steady, composed British. Your pick' },
+  { id: 'wiF43F1vngB3iRFsbWhJ', name: 'Nathaniel', note: 'Crisp, precise British' },
   { id: 'JBFqnCBsd6RMkjVDRZzb', name: 'George', note: 'Warmer, older British' },
   { id: 'Kvz8PYxEASZVHoP2dkYm', name: 'Sam', note: 'Calm, reassuring British' },
 ]
 const FALLBACK_VOICE = 'onwK4e9ZLuTAKqWW03F9' // Daniel: free on every plan
-const VOICE_KEY = 'gth_jarvis_voice_v5'
+const VOICE_KEY = 'gth_jarvis_voice_v6'
 export const savedJarvisVoice = () => { try { return localStorage.getItem(VOICE_KEY) || JARVIS_VOICES[0].id } catch { return JARVIS_VOICES[0].id } }
 export const saveJarvisVoice = (id: string) => { try { localStorage.setItem(VOICE_KEY, id) } catch { /* private mode */ } }
 

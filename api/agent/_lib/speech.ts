@@ -39,6 +39,10 @@ const PER: Record<string, string> = { mo: 'a month', month: 'a month', yr: 'a ye
 
 export function speakable(text: string): string {
   let t = String(text || '')
+  // Temperatures and other negatives: "-2", "−6°C" → "minus two", "minus six degrees". Ranges like 5-10 stay as they are.
+  t = t.replace(/(^|[\s(,:;])([-−–+])(\d+(?:\.\d+)?)(\s?(?:°\s?[CF]?|degrees))?/g, (_, pre, sign, n, deg) => `${pre}${sign === '+' ? 'plus' : 'minus'} ${n.includes('.') ? n : numberWords(Number(n))}${deg ? (Number(n) === 1 ? ' degree' : ' degrees') : ''}`)
+  t = t.replace(/\b(\d+)\s?[-–]\s?(\d+)\s?(cm|mm|km|kilometres|minutes|min|hours|days|weeks|percent|%)\b/g, (_, a, b, u) => `${a} to ${b} ${({ cm: 'centimetres', mm: 'millimetres', km: 'kilometres', min: 'minutes', '%': 'percent' } as Record<string, string>)[u] || u}`)
+  t = t.replace(/(\d+)\s?°\s?[CF]?/g, (_, n) => `${numberWords(Number(n))} ${Number(n) === 1 ? 'degree' : 'degrees'}`)
   // "$350/mo", "$1,200 per year"
   t = t.replace(/(?:CA)?\$\s?(\d[\d,]*(?:\.\d+)?)([kKmM])?\b\s*\/\s*(mo|month|yr|year|wk|week|hr|h)\b/g, (_, n, s, p) => `${moneyWords(n, s)} ${PER[p.toLowerCase()]}`)
   t = t.replace(/(?:CA)?\$\s?(\d[\d,]*(?:\.\d+)?)([kKmM])?\b/g, (_, n, s) => moneyWords(n, s))
