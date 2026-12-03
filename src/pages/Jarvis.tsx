@@ -4,7 +4,7 @@ import { Mic, X, Settings2, Square, ArrowUp, Check, KeyRound, Radio, LayoutGrid,
 import { supabase } from '@/lib/supabase'
 import { useAppStore } from '@/lib/store'
 import { primeSpeech, listen, canListen, type ListenHandle } from '@/lib/voice'
-import { speakJarvis, stopJarvis, primeAudio, voiceLevel, startWake, resetVoiceProblems, JARVIS_VOICES, savedJarvisVoice, saveJarvisVoice, type WakeHandle, type VoiceProblem } from '@/lib/jarvis-audio'
+import { speakJarvis, stopJarvis, primeAudio, voiceLevel, startWake, resetVoiceProblems, setVoiceEconomy, JARVIS_VOICES, savedJarvisVoice, saveJarvisVoice, type WakeHandle, type VoiceProblem } from '@/lib/jarvis-audio'
 import Reactor, { type ReactorState } from '@/components/jarvis/Reactor'
 import AgentAvatar, { LOOKS, type AgentKey } from '@/components/jarvis/AgentAvatar'
 import CountUp from '@/components/ui/CountUp'
@@ -25,13 +25,16 @@ type Hud = {
   revenue_months?: { month: string; label: string; total: number; paid: number; owing: number; recurring: number; projects: number; invoices: number; by_client: { client: string; total: number; paid: number; kind: string; invoices: string[] }[]; drafts_not_sent: { num: string; client: string | null; amount: number }[] }[]
   contracts?: { projects: { client: string; project: string; status: string; contract_total: number; paid: number; owing: number; drafted: number; still_to_bill: number; balance_due_when: string | null; pct_paid: number }[]; totals: { contract_value: number; paid: number; owing: number; drafted_not_sent: number; still_to_bill: number } } | null
   finance_alerts?: { text: string; client: string | null; kind: string }[]
+  oilers?: { team: string; today: Game | null; next: Game | null; recent: Game[]; standing: { record: string; points: number; division_place: number; division: string; streak: string | null } | null } | null
+  weather?: { place: string; now: { temp: number; feels_like: number; sky: string }; days: { date: string; high: number; low: number; sky: string }[] } | null
   team?: { id: AgentKey; name: string; role: string; count: number; headline: string; done: string[]; stats: Record<string, string | number> }[]
 }
+type Game = { date: string; when: string; start: string; state: string; home: boolean; opponent: string; opponent_abbrev: string; us: number | null; them: number | null; result: string | null; tv: string[]; live?: { period: string; clock: string } | null }
 type Turn = { role: 'user' | 'assistant'; content: string }
 type VoiceStatus = { configured: boolean; ok?: boolean; tier?: string | null; used?: number | null; limit?: number | null; from_env?: boolean } | null
 
 const PREF = 'gth_jarvis_prefs_v2'
-const loadPrefs = () => { try { return { wake: true, followUp: true, ...JSON.parse(localStorage.getItem(PREF) || '{}') } } catch { return { wake: true, followUp: true } } }
+const loadPrefs = () => { try { return { wake: true, followUp: true, economy: false, ...JSON.parse(localStorage.getItem(PREF) || '{}') } } catch { return { wake: true, followUp: true, economy: false } } }
 const savePrefs = (p: any) => { try { localStorage.setItem(PREF, JSON.stringify(p)) } catch { /* private mode */ } }
 
 const SECTIONS: [string, string, any][] = [
@@ -63,7 +66,7 @@ export function isCloser(q: string) {
 const CLOSER_REPLIES = ['Anytime, sir.', "You're welcome. I'll be here.", 'Very good, sir.', 'Of course. Standing by.', 'Glad to help.']
 
 const SHORT_ROLE: Record<string, string> = { fatima: 'Executive Assistant', amara: 'Finance Director', carlos: 'Creative Director', leo: 'Business Development', nia: 'Communications', kenji: 'Technical Director', zara: 'Account Director' }
-const SUGGESTIONS = ['Recap today', 'Play some Drake', "What's on my calendar today?", "What's outstanding today?", 'Break down revenue for the last 60 days', "What's our MRR?", 'What did the team do this week?']
+const SUGGESTIONS = ['Recap today', 'Are the Oilers playing tonight?', 'Play some Drake', "What's on my calendar today?", "What's outstanding today?", 'Break down revenue for the last 60 days', "What's our MRR?", 'What did the team do this week?']
 const PROBLEM: Record<string, string> = {
   no_key: "Using the device voice. Add your ElevenLabs key in settings for Jarvis's voice.",
   bad_key: 'ElevenLabs rejected the saved key. Paste a new one in settings.',
@@ -115,6 +118,7 @@ export default function Jarvis() {
   const [typed, setTyped] = useState('')
   const [prefs, setPrefs] = useState(loadPrefs)
   const prefsRef = useRef(prefs)
+  setVoiceEconomy(!!prefs.economy)
   prefsRef.current = prefs
   const [voiceId, setVoiceId] = useState(savedJarvisVoice)
   const [settings, setSettings] = useState(false)
@@ -435,7 +439,7 @@ export default function Jarvis() {
       api({ mode: 'voice_status' }).then(setVstatus).catch(() => {})
     } catch (e: any) { setKeyMsg(e.message) }
   }
-  const setPref = (k: 'wake' | 'followUp', v: boolean) => {
+  const setPref = (k: 'wake' | 'followUp' | 'economy', v: boolean) => {
     const p = { ...prefs, [k]: v }; setPrefs(p); savePrefs(p)
     if (k === 'wake') { if (v && voiceOn.current) startWakeWord(); if (!v) stopWakeWord() }
   }
@@ -462,6 +466,17 @@ export default function Jarvis() {
         </div>
         <div className="jv-clock"><span>{time}</span><em>{date}</em></div>
         <div className="jv-topr">
+          {hud?.weather && <button className="jv-chip jv-chip-btn" onClick={() => { primeAudio(); ask("What's the weather looking like?") }} title={hud.weather.days.slice(0, 3).map(d => `${shortDate(d.date)}: ${d.high}° / ${d.low}°, ${d.sky}`).join('\n')}>{hud.weather.now.temp}° · {hud.weather.now.sky}</button>}
+          {hud?.oilers && (() => {
+            const o = hud.oilers, g = o.today
+            const vs = (x: Game) => `${x.home ? 'vs' : '@'} ${x.opponent_abbrev}`
+            const hm = (x: Game) => new Date(x.start).toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Edmonton' }).replace(/\s?[ap]\.m\./, m => m.includes('p') ? 'pm' : 'am').replace(':00', '')
+            const label = g && g.live ? `Oilers ${g.us}–${g.them} ${vs(g)} · ${g.live.clock === 'intermission' ? 'INT' : g.live.period.replace('period ', 'P')}`
+              : g && g.result ? `Oilers ${g.result.toLowerCase()} ${vs(g)}`
+              : g ? `Oilers tonight ${hm(g)} ${vs(g)}`
+              : o.next ? `Oilers ${new Date(o.next.start).toLocaleDateString('en-CA', { weekday: 'short', timeZone: 'America/Edmonton' })} ${hm(o.next)} ${vs(o.next)}` : 'Oilers'
+            return <button className={`jv-chip jv-chip-btn jv-chip-oil ${g?.live ? 'is-live' : g ? 'is-today' : ''}`} onClick={() => { primeAudio(); ask(g ? "How are the Oilers doing tonight?" : "When do the Oilers play next?") }} title={o.standing ? `${o.standing.record}, ${o.standing.points} pts, ${o.standing.division_place} in the ${o.standing.division}${o.standing.streak ? `, streak ${o.standing.streak}` : ''}` : ''}><i />{label}</button>
+          })()}
           <span className={`jv-chip ${vstatus?.configured && vstatus.ok !== false ? 'is-ok' : ''}`}><i />Voice · {vstatus?.configured && vstatus.ok !== false ? voiceName : 'Device'}</span>
           <span className={`jv-chip ${wakeOn ? 'is-ok' : ''}`}><i />Wake word · {wakeOn ? 'On' : 'Off'}</span>
           <button className="jv-icon" onClick={() => { setMenu(m => !m); setSettings(false) }} aria-label="Open a section" aria-expanded={menu}><LayoutGrid size={16} /></button>
@@ -494,6 +509,7 @@ export default function Jarvis() {
       <main className="jv-main">
         <aside className="jv-col">
           <Panel label="Today" to={() => go('calendar')} meta={hud ? `${hud.events.length} on calendar` : ''}>
+            {hud?.oilers?.today && !hud.oilers.today.result && <p className="jv-oil-today"><b>{new Date(hud.oilers.today.start).toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Edmonton' }).replace('a.m.', 'am').replace('p.m.', 'pm')}</b><span>Oilers {hud.oilers.today.home ? 'vs' : 'at'} {hud.oilers.today.opponent}{hud.oilers.today.tv.length ? <em>{hud.oilers.today.tv.join(', ')}</em> : null}</span></p>}
             {!hud ? <Skel /> : hud.events.length ? (
               <ul className="jv-list">{hud.events.slice(0, 5).map((e, i) => {
                 const nextIdx = hud.events.findIndex(x => x.start && new Date(x.start).getTime() > clock.getTime() - 30 * 60000)
@@ -721,6 +737,7 @@ export default function Jarvis() {
           <h4>Behaviour</h4>
           <label className="jv-toggle"><input type="checkbox" checked={prefs.wake} onChange={e => setPref('wake', e.target.checked)} /><span>Listen for "Hey Jarvis"</span></label>
           <label className="jv-toggle"><input type="checkbox" checked={prefs.followUp} onChange={e => setPref('followUp', e.target.checked)} /><span>Keep listening after Jarvis answers, so you can just reply</span></label>
+          <label className="jv-toggle"><input type="checkbox" checked={!!prefs.economy} onChange={e => setPref('economy', e.target.checked)} /><span>Save voice credits (half the cost, slightly flatter voice)</span></label>
           <p className="jv-hint">Space bar to talk. Escape to stop.</p>
         </div>
       )}

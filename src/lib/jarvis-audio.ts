@@ -98,12 +98,15 @@ export function chunks(text: string): string[] {
 export type SpeakResult = 'done' | 'stopped' | 'device' | 'blocked'
 export type VoiceProblem = 'no_key' | 'bad_key' | 'out_of_credits' | 'voice_needs_plan' | 'not_owner' | 'tts_failed' | ''
 
+let economy = false
+/** Cheaper, faster ElevenLabs model (half the credits). */
+export const setVoiceEconomy = (on: boolean) => { economy = on }
 async function fetchChunk(text: string, prev: string, next: string, voiceId: string): Promise<{ url?: string; problem?: VoiceProblem }> {
   const { data: { session: s } } = await supabase.auth.getSession()
   const r = await fetch('/api/voice', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${s?.access_token || ''}` },
-    body: JSON.stringify({ mode: 'tts', text, previous_text: prev, next_text: next, voice_id: voiceId }),
+    body: JSON.stringify({ mode: 'tts', text, previous_text: prev, next_text: next, voice_id: voiceId, economy }),
   })
   if (!r.ok) { const j = await r.json().catch(() => ({})); return { problem: (j.error || 'tts_failed') as VoiceProblem } }
   const blob = await r.blob()

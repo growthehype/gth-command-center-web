@@ -10,6 +10,7 @@ import { checkRateLimit, incrementCounter } from './agent/_lib/rate-limiter'
 import { getAdminClient } from './agent/_lib/supabase-admin'
 import { hudData } from './agent/_lib/recap'
 import { speakable } from './agent/_lib/speech'
+import { teamSchedule, weather } from './agent/_lib/life'
 
 const SYSTEM = `You are the voice of Omar's Command Center, the CRM for Grow The Hype, his creative and digital agency in Edmonton. Omar is listening, not reading.
 How to answer:
@@ -36,6 +37,7 @@ const JARVIS = `You are JARVIS, the voice of Omar's Command Center at Grow The H
 - "What's our MRR", revenue or growth since starting: use revenue_stats. Give MRR, how many paying clients, and the growth story since the first month in one or two sentences.
 - Revenue by month, "the last 60 days", "what did November bring in": use revenue_by_month (all revenue, not only MRR). Give each month's total, then the biggest clients, and what is still owing.
 - Deposits and balances ("what's left to bill on Tetz", "what do clients still owe"): project_balances. When he tells you a project's price or deposit, record it with set_project_contract.
+- Life outside work, like a personal chief of staff: the Oilers (games, live score, standings) use team_schedule; weather uses weather. Anything current you don't have a tool for (betting lines and odds, news, other sports, scores, prices, events, opening hours) use web_search, and say where it came from in a few words ("per DraftKings", "according to TSN"). Odds are information only: give the line plainly, no betting advice or encouragement.
 - "What's outstanding" or "what's on my plate": get_overview. "What's on my calendar": list_calendar.
 - Planning or optimizing his calendar (routines, workouts, walks, focus time, "start my day at 8"): read the coming week with list_calendar first, then plan around what's already there. Routines go in as repeating events (add_calendar_event with repeat_days), e.g. a walk on Tue and Thu and a workout on Mon, Wed and Fri, so it's two or three events, not dozens. If he clearly asked you to put it in, book it, then say the plan back in two sentences (days, times). If it's still an idea or a detail is missing (how long, which time), say the plan in two sentences and ask one question: "Want me to book it?". Never leave him without an answer.
 - Omar's AI team works under you: Fatima (Executive Assistant), Amara (Director of Finance), Carlos (Creative Director), Leo (Director of Business Development), Nia (Communications Manager), Kenji (Technical Director), Zara (Account Director). "What has Fatima done this week" or "what did the team do today": use agent_report and speak about them by name, like a chief of staff reporting on their people. Only report what agent_report returns.
@@ -67,10 +69,10 @@ async function tts(res: VercelResponse, b: any) {
     method: 'POST',
     headers: { 'xi-api-key': key, 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
     body: JSON.stringify({
-      text, model_id: process.env.ELEVENLABS_MODEL || 'eleven_multilingual_v2',
+      text, model_id: b.economy ? 'eleven_turbo_v2_5' : process.env.ELEVENLABS_MODEL || 'eleven_multilingual_v2',
       previous_text: speakable(String(b.previous_text || '')).slice(-400) || undefined,
       next_text: speakable(String(b.next_text || '')).slice(0, 400) || undefined,
-      apply_text_normalization: 'on',
+      apply_text_normalization: b.economy ? 'auto' : 'on',
       voice_settings: { stability: 0.55, similarity_boost: 0.85, style: 0.1, use_speaker_boost: true, speed: 1.0 },
     }),
   })
@@ -109,6 +111,17 @@ async function musicSearch(q: string) {
 }
 
 const anthropicTools = TOOLS.map(t => ({ name: t.name, description: t.description, input_schema: t.inputSchema }))
+// Omar's life outside the CRM
+const LIFE_TOOLS = [
+  { name: 'team_schedule', description: "An NHL team's games from the NHL's live feed: today's game with the live score, the next games with times (Edmonton time) and TV, recent results and the standings. Default is the Edmonton Oilers (EDM). Use for \"are the Oilers playing\", \"what's the score\", \"when's the next game\".", input_schema: { type: 'object', properties: { team: { type: 'string', description: 'Three-letter NHL code, e.g. EDM, CGY, TOR. Default EDM.' } } } },
+  { name: 'weather', description: 'Weather now and the next 4 days in Sherwood Park (Omar lives there). Pass lat/lon and place for somewhere else.', input_schema: { type: 'object', properties: { lat: { type: 'number' }, lon: { type: 'number' }, place: { type: 'string' } } } },
+]
+const WEB_SEARCH = { type: 'web_search_20250305', name: 'web_search', max_uses: 3, user_location: { type: 'approximate', city: 'Sherwood Park', region: 'Alberta', country: 'CA', timezone: 'America/Edmonton' } }
+async function lifeTool(name: string, input: any) {
+  if (name === 'team_schedule') return teamSchedule(input?.team)
+  if (name === 'weather') return typeof input?.lat === 'number' && typeof input?.lon === 'number' ? weather(input.lat, input.lon, String(input.place || 'there')) : weather()
+  return null
+}
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' })
@@ -137,7 +150,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const b = (typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body) || {}
   if (!agentToken) {
     try {
-      if (b.mode === 'hud') return res.status(200).json(await hudData(user.id))
+      if (b.mode === 'hud') {
+        const [h, oilers, wx] = await Promise.all([hudData(user.id), teamSchedule('EDM').catch(() => null), weather().catch(() => null)])
+        return res.status(200).json({ ...h, oilers, weather: wx })
+      }
       // The ElevenLabs key is Omar's: only the account that owns the agency inbox may use or change it
       const voiceModes = ['tts', 'voice_status', 'set_key', 'music_search', 'music_status', 'set_music_key']
       if (voiceModes.includes(b.mode)) {
@@ -205,23 +221,35 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   try {
     const began = Date.now()
-    const tools = agentToken ? anthropicTools.filter(t => READ_ONLY.has(t.name)) : anthropicTools
+    const crmTools = agentToken ? anthropicTools.filter(t => READ_ONLY.has(t.name)) : anthropicTools
+    let webOk = true
+    const toolsNow = () => [...crmTools, ...LIFE_TOOLS, ...(webOk ? [WEB_SEARCH] : [])]
     // Always end with something spoken: if the work ran long or came back without words,
     // ask for a short wrap-up of what was done instead of "I didn't catch that".
     const wrapUp = async (why: string) => {
       const last = messages[messages.length - 1]
       if (last?.role === 'assistant') messages.push({ role: 'user', content: `(${why}) Tell Omar in two or three spoken sentences what you did and what is left, if anything.` })
       else if (Array.isArray(last?.content)) last.content.push({ type: 'text', text: `(${why}) Tell Omar in two or three spoken sentences what you did and what is left, if anything.` })
-      const w = await askClaude({ systemPrompt: system, messages, maxTokens: 400, tier: 'write' })
-      return (w.content || []).filter((c: any) => c.type === 'text').map((c: any) => c.text).join(' ').trim()
+      try {
+        const w = await askClaude({ systemPrompt: system, messages, tools: toolsNow(), maxTokens: 600, tier: 'write' })
+        return (w.content || []).filter((c: any) => c.type === 'text').map((c: any) => c.text).join('').replace(/\s+/g, ' ').trim()
+      } catch { return '' }
     }
     for (let i = 0; i < 16; i++) {
       if (Date.now() - began > 85000) break
-      const r = await askClaude({ systemPrompt: system, messages, tools, maxTokens: 4000, tier: 'write' })
+      let r: any
+      try { r = await askClaude({ systemPrompt: system, messages, tools: toolsNow(), maxTokens: 4000, tier: 'write' }) }
+      catch (e: any) {
+        // Web search not switched on for this API account: carry on without it
+        if (webOk && /web_search|server tool|tool type/i.test(String(e?.message || e))) { webOk = false; i--; continue }
+        throw e
+      }
+      // A long web search pauses the turn; send it straight back to finish
+      if (r.stop_reason === 'pause_turn') { messages.push({ role: 'assistant', content: r.content }); continue }
       const content = (r.content || []).filter((c: any) => !(r.stop_reason === 'max_tokens' && c.type === 'tool_use'))
       const uses = content.filter((c: any) => c.type === 'tool_use')
       if (!uses.length || r.stop_reason !== 'tool_use') {
-        let text = content.filter((c: any) => c.type === 'text').map((c: any) => c.text).join(' ').trim()
+        let text = content.filter((c: any) => c.type === 'text').map((c: any) => c.text).join('').replace(/\s+/g, ' ').trim()
         if (!text) { if (content.length) messages.push({ role: 'assistant', content }); text = await wrapUp('Your last reply had no words') }
         await incrementCounter(user.id, 'voice')
         return res.status(200).json({ answer: text || 'Done. Ask me again if you want the details.', changed })
@@ -230,6 +258,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const results = []
       for (const u of uses) {
         try {
+          if (LIFE_TOOLS.some(t => t.name === u.name)) {
+            const out = await lifeTool(u.name, u.input || {}).catch(() => { throw new ToolError(`The ${u.name === 'weather' ? 'weather' : 'NHL'} feed didn't answer. Try web_search instead.`) })
+            results.push({ type: 'tool_result', tool_use_id: u.id, content: JSON.stringify(out).slice(0, 12000) })
+            continue
+          }
           if (agentToken && !READ_ONLY.has(u.name)) throw new ToolError('Read only')
           const out = await callTool(user.id, u.name, u.input || {})
           if (!/^(get_|find_|list_|time_summary|business_recap|revenue_stats|agent_report|billing_check|revenue_by_month|project_balances)/.test(u.name)) changed.push(u.name)
