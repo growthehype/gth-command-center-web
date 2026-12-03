@@ -14,7 +14,7 @@ export const JARVIS_VOICES: JarvisVoice[] = [
   { id: 'Kvz8PYxEASZVHoP2dkYm', name: 'Sam', note: 'Calm British. Needs a paid ElevenLabs plan' },
 ]
 const FALLBACK_VOICE = 'onwK4e9ZLuTAKqWW03F9' // Daniel: free on every plan
-const VOICE_KEY = 'gth_jarvis_voice_v3'
+const VOICE_KEY = 'gth_jarvis_voice_v4'
 export const savedJarvisVoice = () => { try { return localStorage.getItem(VOICE_KEY) || JARVIS_VOICES[0].id } catch { return JARVIS_VOICES[0].id } }
 export const saveJarvisVoice = (id: string) => { try { localStorage.setItem(VOICE_KEY, id) } catch { /* private mode */ } }
 

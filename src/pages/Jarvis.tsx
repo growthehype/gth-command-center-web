@@ -347,7 +347,7 @@ export default function Jarvis() {
   })
 
   const pickVoice = (id: string) => { setVoiceId(id); saveJarvisVoice(id); resetVoiceProblems(); setNote('') }
-  const sample = (id: string) => { pickVoice(id); speakJarvis('Good afternoon, Omar. Your rundown is ready whenever you are.', { voiceId: id, onProblem: p => setNote(PROBLEM[p as Exclude<VoiceProblem, ''>] || '') }) }
+  const sample = (id: string) => { pickVoice(id); speakJarvis('Good afternoon, sir. Healthy Bedroom signed for $24,150, and Jasper still owes $2,598.75 at launch. Monthly recurring sits at $1,247.50.', { voiceId: id, onProblem: p => setNote(PROBLEM[p as Exclude<VoiceProblem, ''>] || '') }) }
   const saveKey = async (clear = false) => {
     setKeyMsg('')
     try {
