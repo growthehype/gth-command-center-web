@@ -10,12 +10,14 @@ import CountUp from '@/components/ui/CountUp'
 
 type Hud = {
   today: string
-  mrr: number; arr: number; paying_clients: number; mrr_by_client: { client: string; monthly: number; kind: string }[]
-  collected_this_month: string; collected_since_start: number; first_month: string | null; monthly: { month: string; collected: number }[]
+  mrr: number; annual_recurring: number; paying_monthly: number; mrr_by_client: { client: string; monthly: number; what: string }[]
+  yearly_hosting_total: number; yearly_hosting_count: number; next_renewal: { client: string; yearly: number; renews: string | null } | null
+  collected_this_month: string; collected_this_year: number; collected_since_start: number; first_month: string | null; monthly: { month: string; collected: number }[]
   wins_this_month: string[]; tasks_done_this_month: number
-  needs_you: { text: string; client: string | null; overdue: boolean; priority: string | null }[]; needs_you_count: number; waiting_count: number
-  unpaid: { count: number; total: number }
-  active_clients: number; prospects: number
+  needs_you: { text: string; client: string | null; overdue: boolean; priority: string | null }[]; needs_you_count: number
+  waiting: { text: string; client: string | null; due: string | null }[]; waiting_count: number
+  unpaid: { count: number; total: number; overdue: number }; drafts: { count: number; total: number }
+  active_clients: number; prospects: number; leads_contacted: number; emails_to_approve: number
   events: { title: string; when: string; start: string | null }[]
   activity: { text: string; at: string }[]
 }
@@ -39,6 +41,22 @@ const PROBLEM: Record<string, string> = {
 const money = (n: number) => '$' + Math.round(n).toLocaleString('en-CA')
 const timeOf = (iso: string | null, when: string) => iso ? new Date(iso).toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Edmonton' }).replace('a.m.', 'am').replace('p.m.', 'pm') : /all day/.test(when) ? 'All day' : when
 const greetingWord = () => { const h = Number(new Intl.DateTimeFormat('en-CA', { hour: 'numeric', hour12: false, timeZone: 'America/Edmonton' }).format(new Date())); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening' }
+
+const ago = (iso: string, now: Date) => { const m = Math.max(0, Math.round((now.getTime() - new Date(iso).getTime()) / 60000)); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago` }
+const shortDate = (d: string) => new Date(d + 'T12:00:00').toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })
+function countdown(start: string, now: Date) {
+  const m = Math.round((new Date(start).getTime() - now.getTime()) / 60000)
+  if (m <= 0) return 'Now'
+  if (m < 60) return `In ${m} min`
+  const h = Math.floor(m / 60), r = m % 60
+  return `In ${h} h${r ? ` ${r} min` : ''}`
+}
+/** "Healthy Bedroom: Service agreement signed Dec 3, 2026 by …" -> "Healthy Bedroom · Service agreement signed" */
+const winLine = (w: string) => {
+  const [who, ...rest] = w.split(':')
+  const what = rest.join(':').trim().split(/[.;]/)[0].replace(/\s+(on|by)\s+.*$/i, '').trim()
+  return rest.length ? `${who.trim()} · ${what}` : w.slice(0, 90)
+}
 
 async function api(body: any) {
   const { data: { session } } = await supabase.auth.getSession()
@@ -68,6 +86,7 @@ export default function Jarvis() {
   const [keyMsg, setKeyMsg] = useState('')
   const [wakeOn, setWakeOn] = useState(false)
   const [clock, setClock] = useState(new Date())
+  const tick = Math.floor(clock.getTime() / 7000)
   const wakeRef = useRef<WakeHandle | null>(null)
   const listenRef = useRef<ListenHandle | null>(null)
   const reqRef = useRef(0)
@@ -239,7 +258,7 @@ export default function Jarvis() {
   const time = clock.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', second: '2-digit', timeZone: 'America/Edmonton' }).replace('a.m.', 'AM').replace('p.m.', 'PM')
 
   const screen = (
-    <div className={`jv is-${state}`} role="dialog" aria-modal="true" aria-label="Jarvis">
+    <div className={`jv is-${state}${(answer || heard) && state !== 'boot' ? ' has-dialog' : ''}`} role="dialog" aria-modal="true" aria-label="Jarvis">
       <div className="jv-grid" aria-hidden="true" />
       <header className="jv-top">
         <div className="jv-brand">
@@ -255,17 +274,36 @@ export default function Jarvis() {
         </div>
       </header>
 
+      <section className="jv-kpis" aria-label="Key numbers">
+        <Kpi label="Monthly recurring" value={hud?.mrr} money />
+        <Kpi label="Annual recurring" value={hud?.annual_recurring} money />
+        <Kpi label="Collected this year" value={hud?.collected_this_year} money />
+        <Kpi label={hud?.unpaid.overdue ? `Awaiting payment · ${hud.unpaid.overdue} late` : 'Awaiting payment'} value={hud?.unpaid.total} money tone={hud?.unpaid.overdue ? 'warn' : ''} />
+        <Kpi label={hud?.drafts.count ? `Invoice drafts · ${money(hud.drafts.total)}` : 'Invoice drafts'} value={hud?.drafts.count} tone={hud?.drafts.count ? 'hot' : ''} />
+        <Kpi label="Emails to approve" value={hud?.emails_to_approve} tone={hud?.emails_to_approve ? 'hot' : ''} />
+        <Kpi label={hud ? `Active clients · ${hud.prospects} prospects` : 'Active clients'} value={hud?.active_clients} />
+      </section>
+
       <main className="jv-main">
         <aside className="jv-col">
           <Panel label="Today" meta={hud ? `${hud.events.length} on calendar` : ''}>
             {!hud ? <Skel /> : hud.events.length ? (
-              <ul className="jv-list">{hud.events.slice(0, 6).map((e, i) => <li key={i}><b>{timeOf(e.start, e.when)}</b><span>{e.title}</span></li>)}</ul>
+              <ul className="jv-list">{hud.events.slice(0, 5).map((e, i) => {
+                const nextIdx = hud.events.findIndex(x => x.start && new Date(x.start).getTime() > clock.getTime() - 30 * 60000)
+                return <li key={i} className={i === nextIdx ? 'is-next' : e.start && new Date(e.start).getTime() < clock.getTime() - 30 * 60000 ? 'is-past' : ''}><b>{timeOf(e.start, e.when)}</b><span>{e.title}{i === nextIdx && e.start && <em className="jv-count">{countdown(e.start, clock)}</em>}</span></li>
+              })}</ul>
             ) : <p className="jv-quiet">Nothing on the calendar today.</p>}
           </Panel>
-          <Panel label="Needs you" meta={hud ? `${hud.needs_you_count} due · ${hud.waiting_count} waiting` : ''}>
-            {!hud ? <Skel /> : hud.needs_you.length ? (
-              <ul className="jv-list is-tasks">{hud.needs_you.map((t, i) => <li key={i} className={t.overdue ? 'is-late' : ''}><b>{t.overdue ? 'Late' : 'Today'}</b><span>{t.text}{t.client && <em>{t.client}</em>}</span></li>)}</ul>
-            ) : <p className="jv-quiet">You're clear for today.</p>}
+          <Panel label="Needs you" meta={hud ? `${hud.needs_you_count} due today` : ''}>
+            {!hud ? <Skel /> : hud.needs_you.length ? <>
+              <ul className="jv-list is-tasks">{hud.needs_you.slice(0, 3).map((t, i) => <li key={i} className={t.overdue ? 'is-late' : ''}><b>{t.overdue ? 'Late' : 'Today'}</b><span>{t.text}{t.client && <em>{t.client}</em>}</span></li>)}</ul>
+              {hud.needs_you_count > 3 && <p className="jv-more">+{hud.needs_you_count - 3} more</p>}
+            </> : <p className="jv-quiet">You're clear for today.</p>}
+          </Panel>
+          <Panel label="Waiting on" meta={hud ? `${hud.waiting_count} open` : ''}>
+            {!hud ? <Skel /> : hud.waiting.length ? (
+              <ul className="jv-list is-tasks">{hud.waiting.slice(0, 3).map((t, i) => <li key={i}><b>{t.due ? shortDate(t.due) : 'Open'}</b><span>{t.text.replace(/^Waiting on /i, '')}{t.client && <em>{t.client}</em>}</span></li>)}</ul>
+            ) : <p className="jv-quiet">Nobody owes you anything.</p>}
           </Panel>
         </aside>
 
@@ -292,26 +330,26 @@ export default function Jarvis() {
         </section>
 
         <aside className="jv-col">
-          <Panel label="Recurring revenue" meta={hud ? `${hud.paying_clients} paying clients` : ''}>
+          <Panel label="Recurring" meta={hud ? `${hud.paying_monthly} monthly · ${hud.yearly_hosting_count} yearly` : ''}>
             {!hud ? <Skel /> : <>
-              <div className="jv-big"><CountUp value={hud.mrr} format={money} /><em>/ month</em></div>
-              <div className="jv-row"><span>Annual run rate</span><b>{money(hud.arr)}</b></div>
-              <div className="jv-row"><span>Collected since {hud.first_month ? new Date(hud.first_month + '-15').toLocaleDateString('en-CA', { month: 'short', year: 'numeric' }) : 'the start'}</span><b>{money(hud.collected_since_start)}</b></div>
+              <ul className="jv-mrr">{hud.mrr_by_client.slice(0, 4).map(r => (
+                <li key={r.client + r.what}><span>{r.client}<em>{r.what}</em></span><b>{money(r.monthly)}</b><i style={{ width: `${Math.max(4, (r.monthly / Math.max(1, hud.mrr)) * 100)}%` }} /></li>
+              ))}</ul>
+              <div className="jv-row"><span>Yearly hosting · {hud.yearly_hosting_count} {hud.yearly_hosting_count === 1 ? 'client' : 'clients'}</span><b>{money(hud.yearly_hosting_total)} / yr</b></div>
+              {hud.next_renewal?.renews && <div className="jv-row"><span>Next renewal · {hud.next_renewal.client}</span><b>{shortDate(hud.next_renewal.renews)}</b></div>}
+            </>}
+          </Panel>
+          <Panel label="Growth" meta={hud?.first_month ? `Since ${new Date(hud.first_month + '-15').toLocaleDateString('en-CA', { month: 'short', year: 'numeric' })}` : ''}>
+            {!hud ? <Skel /> : <>
+              <div className="jv-row is-top"><span>Collected since the start</span><b>{money(hud.collected_since_start)}</b></div>
               {hud.monthly.length > 1 && (
                 <div className="jv-bars" role="img" aria-label="Money collected each month">
                   {hud.monthly.map(m => <span key={m.month} title={`${m.month}: ${money(m.collected)}`}><i style={{ height: `${Math.max(3, (m.collected / maxMonth) * 100)}%` }} /><em>{new Date(m.month + '-15').toLocaleDateString('en-CA', { month: 'narrow' })}</em></span>)}
                 </div>
               )}
-            </>}
-          </Panel>
-          <Panel label="This month" meta={hud ? `${hud.collected_this_month} collected` : ''}>
-            {!hud ? <Skel /> : <>
-              <div className="jv-stats">
-                <div><b>{hud.tasks_done_this_month}</b><span>Tasks done</span></div>
-                <div><b>{hud.active_clients}</b><span>Active clients</span></div>
-                <div><b>{hud.unpaid.count ? money(hud.unpaid.total) : '$0'}</b><span>Awaiting payment</span></div>
-              </div>
-              {hud.wins_this_month.length > 0 && <ul className="jv-wins">{hud.wins_this_month.slice(0, 3).map((w, i) => <li key={i}>{w.replace(/^([^:]+):\s*/, '$1 · ').slice(0, 120)}</li>)}</ul>}
+              {hud.wins_this_month.length > 0 && <ul className="jv-wins">{hud.wins_this_month.slice(0, 2).map((w, i) => <li key={i}>{winLine(w)}</li>)}</ul>}
+              <div className="jv-row"><span>Tasks done this month</span><b>{hud.tasks_done_this_month}</b></div>
+              <div className="jv-row"><span>Leads contacted</span><b>{hud.leads_contacted}</b></div>
             </>}
           </Panel>
         </aside>
@@ -327,6 +365,9 @@ export default function Jarvis() {
             <button type="submit" disabled={!typed.trim()} aria-label="Send"><ArrowUp size={15} /></button>
           </form>
         </div>
+        {hud && hud.activity.length > 0 && (
+          <p className="jv-ticker" aria-live="off"><b>Live</b><span key={tick}>{hud.activity[tick % hud.activity.length].text}</span><em>{ago(hud.activity[tick % hud.activity.length].at, clock)}</em></p>
+        )}
         {hudErr && <p className="jv-err jv-hud-err">{hudErr}</p>}
       </footer>
 
@@ -366,6 +407,15 @@ export default function Jarvis() {
     </div>
   )
   return createPortal(screen, document.body)
+}
+
+function Kpi({ label, value, money: isMoney, tone }: { label: string; value: number | undefined; money?: boolean; tone?: string }) {
+  return (
+    <div className={`jv-kpi ${tone ? `is-${tone}` : ''}`}>
+      <b>{value == null ? '—' : <CountUp value={value} format={isMoney ? money : (n: number) => String(Math.round(n))} />}</b>
+      <em>{label}</em>
+    </div>
+  )
 }
 
 function Panel({ label, meta, children }: { label: string; meta?: string; children: React.ReactNode }) {

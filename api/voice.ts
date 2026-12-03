@@ -136,7 +136,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const events = Array.isArray(b.events) ? b.events.slice(0, 40).map((e: any) => `${e.date} ${e.time || 'all day'}: ${String(e.title || '').slice(0, 120)}`).join('\n') : ''
   const history = Array.isArray(b.history) ? b.history.slice(-6).filter((m: any) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string').map((m: any) => ({ role: m.role, content: m.content.slice(0, 1500) })) : []
 
-  const system = `${SYSTEM}${b.persona === 'jarvis' ? `\n\n${JARVIS}` : ''}\n\nRight now it is ${now} for Omar (Edmonton). Today's date is ${new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Edmonton' }).format(new Date())}.\nUse list_calendar for meetings and add_calendar_event to book things in his Google Calendar.${events ? `\nCRM calendar items:\n${events}` : ''}`
+  // Spoken names arrive spelled by sound ("Tets Powell"); give Claude the real names to map them to
+  const { data: cl } = await getAdminClient().from('clients').select('name, status').eq('user_id', user.id).in('status', ['active', 'prospect']).order('name').limit(120)
+  const roster = (cl || []).map(c => `${c.name}${c.status === 'prospect' ? ' (prospect)' : ''}`).join('; ')
+  const names = roster ? `\n\nOmar's clients: ${roster}.\nHe is speaking, so names arrive spelled by sound ("Tets Powell" is Tetz Powell, "TNC" is T&C LLP, "Jasper Cairo" is Jasper Chiropractic). Always use the closest real name from this list without asking or pointing out the spelling. Ask only if two names are equally close.` : ''
+  const system = `${SYSTEM}${names}${b.persona === 'jarvis' ? `\n\n${JARVIS}` : ''}\n\nRight now it is ${now} for Omar (Edmonton). Today's date is ${new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Edmonton' }).format(new Date())}.\nUse list_calendar for meetings and add_calendar_event to book things in his Google Calendar.${events ? `\nCRM calendar items:\n${events}` : ''}`
   const messages: any[] = [...history, { role: 'user', content: question }]
   const changed: string[] = []
 

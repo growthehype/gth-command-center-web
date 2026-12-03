@@ -31,22 +31,45 @@ export function periodRange(p: Period, now = new Date()): { from: string; to: st
   }
 }
 
-/** Recurring revenue now: each active client's retainer, or its hosting plan when it has no retainer (never both). */
+/**
+ * Recurring revenue right now.
+ * MRR is money that comes in every month: monthly retainers and monthly hosting plans.
+ * Hosting paid once a year is not MRR; it is listed separately with its renewal date.
+ * A client's mrr field that only restates its yearly hosting (e.g. $420 a year shown as $35) is not counted as a retainer.
+ */
 export async function recurringRevenue(userId: string) {
   const sb = getAdminClient()
   const [{ data: clients }, { data: plans }] = await Promise.all([
-    sb.from('clients').select('id, name, mrr, status').eq('user_id', userId).eq('status', 'active'),
-    sb.from('hosting_plans').select('client_id, cadence, amount, status').eq('user_id', userId).eq('status', 'active'),
+    sb.from('clients').select('id, name, mrr, status, service').eq('user_id', userId).eq('status', 'active'),
+    sb.from('hosting_plans').select('client_id, cadence, amount, status, next_date, description').eq('user_id', userId).eq('status', 'active'),
   ])
-  const hosting = new Map<string, number>()
-  for (const p of plans || []) hosting.set(p.client_id, (hosting.get(p.client_id) || 0) + Number(p.amount || 0) / (p.cadence === 'yearly' ? 12 : 1))
-  const rows = (clients || []).map(c => {
-    const retainer = Number(c.mrr || 0)
-    const host = hosting.get(c.id) || 0
-    return { client: c.name, monthly: Math.round((retainer > 0 ? retainer : host) * 100) / 100, kind: retainer > 0 ? 'retainer' : 'hosting' }
-  }).filter(r => r.monthly > 0).sort((a, b) => b.monthly - a.monthly)
-  const total = rows.reduce((s, r) => s + r.monthly, 0)
-  return { mrr: Math.round(total * 100) / 100, arr: Math.round(total * 12 * 100) / 100, paying_clients: rows.length, by_client: rows }
+  const byClient = new Map<string, any[]>()
+  for (const p of plans || []) byClient.set(p.client_id, [...(byClient.get(p.client_id) || []), p])
+  const monthly: { client: string; monthly: number; what: string }[] = []
+  const yearly: { client: string; yearly: number; renews: string | null; what: string }[] = []
+  for (const c of clients || []) {
+    const ps = byClient.get(c.id) || []
+    const mPlans = ps.filter(p => p.cadence !== 'yearly')
+    const yPlans = ps.filter(p => p.cadence === 'yearly')
+    let retainer = Number(c.mrr || 0)
+    // mrr that is really the yearly hosting spread over 12 months, or the same monthly hosting plan, is not a separate retainer
+    if (retainer > 0 && yPlans.some(p => Math.abs(Number(p.amount) / 12 - retainer) < 1)) retainer = 0
+    const mHost = mPlans.reduce((s, p) => s + Number(p.amount || 0), 0)
+    if (retainer > 0 && mHost > 0 && Math.abs(retainer - mHost) < 1) retainer = 0
+    if (retainer > 0) monthly.push({ client: c.name, monthly: retainer, what: c.service || 'Monthly retainer' })
+    for (const p of mPlans) monthly.push({ client: c.name, monthly: Number(p.amount), what: p.description || 'Website hosting' })
+    for (const p of yPlans) yearly.push({ client: c.name, yearly: Number(p.amount), renews: p.next_date || null, what: p.description || 'Website hosting' })
+  }
+  monthly.sort((a, b) => b.monthly - a.monthly)
+  yearly.sort((a, b) => String(a.renews).localeCompare(String(b.renews)))
+  const mrr = Math.round(monthly.reduce((s, r) => s + r.monthly, 0) * 100) / 100
+  const annualHosting = Math.round(yearly.reduce((s, r) => s + r.yearly, 0) * 100) / 100
+  return {
+    mrr, paying_monthly: new Set(monthly.map(r => r.client)).size, monthly_by_client: monthly,
+    yearly_hosting_total: annualHosting, yearly_hosting: yearly,
+    annual_recurring: Math.round((mrr * 12 + annualHosting) * 100) / 100,
+    note: 'Amounts before GST. MRR counts only money billed every month. Yearly hosting is listed separately and is not MRR.',
+  }
 }
 
 /** Paid invoices per month (by invoice date, totals include GST) since the first invoice. */
@@ -130,14 +153,18 @@ export async function businessRecap(userId: string, period: Period = 'today') {
 export async function hudData(userId: string) {
   const sb = getAdminClient()
   const t = dayOf(new Date())
-  const [rr, g, month, { data: tasks }, { data: unpaid }, { data: acts }, { data: names }] = await Promise.all([
+  const [rr, g, month, { data: tasks }, { data: unpaid }, { data: acts }, { data: names }, { data: waiting }, { data: paidYear }, { data: steps }, { count: contacted }] = await Promise.all([
     recurringRevenue(userId),
     growth(userId),
     businessRecap(userId, 'month'),
     sb.from('tasks').select('text, due_date, priority, client_id, tags').eq('user_id', userId).eq('done', false).not('due_date', 'is', null).lte('due_date', t).order('due_date').limit(40),
-    sb.from('invoices').select('num, amount, status, due_date, client_id').eq('user_id', userId).in('status', ['sent', 'overdue']),
-    sb.from('activity_log').select('description, timestamp').eq('user_id', userId).order('timestamp', { ascending: false }).limit(6),
+    sb.from('invoices').select('num, amount, status, due_date, client_id').eq('user_id', userId).in('status', ['sent', 'overdue', 'draft']),
+    sb.from('activity_log').select('description, timestamp').eq('user_id', userId).order('timestamp', { ascending: false }).limit(8),
     sb.from('clients').select('id, name, status').eq('user_id', userId),
+    sb.from('tasks').select('text, due_date, client_id, tags').eq('user_id', userId).eq('done', false).ilike('tags', '%waiting%').order('due_date', { ascending: true, nullsFirst: false }).limit(20),
+    sb.from('invoices').select('amount, sent_date').eq('user_id', userId).eq('status', 'paid').gte('sent_date', t.slice(0, 4) + '-01-01'),
+    sb.from('outreach_steps').select('id').eq('user_id', userId).eq('status', 'pending').eq('approval_status', 'pending'),
+    sb.from('outreach_leads').select('id', { count: 'exact', head: true }).eq('user_id', userId).ilike('stage', 'contacted'),
   ])
   const nm = new Map((names || []).map(c => [c.id, c.name]))
   let events: any[] = []
@@ -145,15 +172,22 @@ export async function hudData(userId: string) {
   const open = (tasks || []).filter(x => !(x.tags || '').includes('waiting'))
   return {
     today: t,
-    mrr: rr.mrr, arr: rr.arr, paying_clients: rr.paying_clients, mrr_by_client: rr.by_client.slice(0, 6),
+    mrr: rr.mrr, annual_recurring: rr.annual_recurring, paying_monthly: rr.paying_monthly, mrr_by_client: rr.monthly_by_client.slice(0, 6),
+    yearly_hosting_total: rr.yearly_hosting_total, yearly_hosting_count: rr.yearly_hosting.length,
+    next_renewal: rr.yearly_hosting.find(y => y.renews && y.renews >= t) || null,
+    collected_this_year: Math.round((paidYear || []).reduce((s2, i) => s2 + Number(i.amount || 0), 0) * 100) / 100,
+    waiting: (waiting || []).slice(0, 4).map(x => ({ text: x.text, client: nm.get(x.client_id) || null, due: x.due_date || null })),
+    emails_to_approve: (steps || []).length,
+    leads_contacted: contacted || 0,
     collected_this_month: month.money_in.total,
     collected_since_start: g.collected_since_start, first_month: g.first_month, monthly: g.monthly,
     wins_this_month: month.wins.slice(0, 4),
     tasks_done_this_month: month.tasks_completed.count,
     needs_you: open.slice(0, 7).map(x => ({ text: x.text, client: nm.get(x.client_id) || null, overdue: x.due_date < t, priority: x.priority })),
     needs_you_count: open.length,
-    waiting_count: (tasks || []).length - open.length,
-    unpaid: { count: (unpaid || []).length, total: Math.round((unpaid || []).reduce((s, i) => s + Number(i.amount || 0), 0) * 100) / 100 },
+    waiting_count: (waiting || []).length,
+    unpaid: { count: (unpaid || []).filter(i => i.status !== 'draft').length, total: Math.round((unpaid || []).filter(i => i.status !== 'draft').reduce((s, i) => s + Number(i.amount || 0), 0) * 100) / 100, overdue: (unpaid || []).filter(i => i.status !== 'draft' && i.due_date && i.due_date < t).length },
+    drafts: { count: (unpaid || []).filter(i => i.status === 'draft').length, total: Math.round((unpaid || []).filter(i => i.status === 'draft').reduce((s, i) => s + Number(i.amount || 0), 0) * 100) / 100 },
     active_clients: (names || []).filter(c => c.status === 'active').length,
     prospects: (names || []).filter(c => c.status === 'prospect').length,
     events: events.map(e => ({ title: e.title, when: e.when, start: e.start || null })),

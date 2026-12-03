@@ -20,6 +20,57 @@ const date = (v: any, field: string) => {
 }
 
 // ── shared lookups ──
+// ── names heard by voice ──
+// Speech-to-text spells names by sound ("Tets Powell", "Jasper Cairo", "Lamarchand").
+// Names are compared by how they sound: lower case, no punctuation, similar letters merged.
+export function soundKey(v: string) {
+  return v.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .replace(/['’]/g, '').replace(/&/g, ' and ').replace(/[^a-z0-9 ]/g, ' ')
+    .replace(/ph/g, 'f').replace(/ck/g, 'k').replace(/q/g, 'k').replace(/z/g, 's').replace(/x/g, 'ks').replace(/c(?=[eiy])/g, 's').replace(/c/g, 'k')
+    .replace(/([a-z])\1+/g, '$1').replace(/\s+/g, ' ').trim()
+}
+function editDistance(a: string, b: string) {
+  const m = a.length, n = b.length
+  if (!m) return n
+  if (!n) return m
+  let prev = Array.from({ length: n + 1 }, (_, j) => j)
+  for (let i = 1; i <= m; i++) {
+    const cur = [i]
+    for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
+    prev = cur
+  }
+  return prev[n]
+}
+const sim = (a: string, b: string) => (a || b ? 1 - editDistance(a, b) / Math.max(a.length, b.length) : 0)
+const NAME_FILLER = new Set(['the', 'and', 'inc', 'ltd', 'llp', 'corp', 'co', 'professional', 'corporation', 'group', 'centre', 'center', 'clinic'].map(soundKey))
+/** 0..1: how closely a spoken name matches a client name. */
+export function nameScore(heard: string, name: string) {
+  const h = soundKey(heard), n = soundKey(name)
+  if (!h || !n) return 0
+  if (h === n) return 1
+  const hc = h.replace(/ /g, ''), nc = n.replace(/ /g, '')
+  const whole = Math.max(sim(h, n), sim(hc, nc))
+  const hw = h.split(' ').filter(w => !NAME_FILLER.has(w)), nw = n.split(' ').filter(w => !NAME_FILLER.has(w))
+  let words = 0
+  if (hw.length && nw.length) {
+    const hwc = hw.join(''), nwc = nw.join('')
+    const prefix = nwc.length > hwc.length + 2 ? sim(hwc, nwc.slice(0, hwc.length + 1)) : sim(hwc, nwc)
+    const first = hw.length === 1 ? sim(hw[0], nw[0]) : 0
+    words = Math.max(prefix, first) * (hw.length >= 2 || nw.length === 1 ? 1 : 0.94)
+    // Initials said aloud: "T and C", "TNC", "TC" for T&C
+    if (nw.length >= 2 && nw.every(w => w.length === 1) && [nw.join('n'), nw.join('and'), nw.join('')].includes(hc)) words = Math.max(words, 0.95)
+  }
+  return Math.max(whole, words)
+}
+/** Best client for a spoken or misspelled name, only when it is clearly the one. */
+function closestByName<T extends { name: string }>(heard: string, rows: T[]): { best: T | null; near: T[] } {
+  const scored = rows.map(r => ({ r, s: nameScore(heard, r.name) })).sort((a, b) => b.s - a.s)
+  const top = scored[0], second = scored[1]
+  const near = scored.filter(x => x.s >= 0.6).slice(0, 3).map(x => x.r)
+  if (top && top.s >= 0.8 && (!second || top.s - second.s >= 0.12)) return { best: top.r, near }
+  return { best: null, near }
+}
+
 const STOP_WORDS = new Set(['the', 'and', 'inc', 'ltd', 'llp', 'corp', 'company', 'group', 'centre', 'center', 'clinic', 'services', 'professional', 'corporation'])
 async function resolveClient(userId: string, ref: any, required = true, strict = false) {
   const sb = getAdminClient()
@@ -46,6 +97,14 @@ async function resolveClient(userId: string, ref: any, required = true, strict =
       for (const r of whole) hits.set(r.id, r)
     }
     if (hits.size === 1 && !strict) return [...hits.values()][0]
+    if (!hits.size) {
+      // Sounds-like match for names heard by voice or misspelled ("Tets Powell" -> "Tetz Powell")
+      const { data: all } = await sb.from('clients').select('*').eq('user_id', userId).limit(500)
+      const { best, near } = closestByName(q, all || [])
+      if (best && !strict) return best
+      if (best && strict) throw new ToolError(`No client is named "${q}". Did you mean ${best.name}? Use the exact name, and only if the work was really for that client.`)
+      if (near.length) throw new ToolError(`No client is named "${q}". Closest: ${near.map(r => r.name).join(', ')}. Use the exact name or id.`)
+    }
     if (hits.size) throw new ToolError(`No client is named "${q}". Did you mean ${[...hits.values()].map(r => r.name).join(' or ')}? Use the exact name or id${strict ? ', and only if the work was really for that client' : ''}.`)
     throw new ToolError(`No client matches "${q}". ${strict ? 'Time is only filed under a real client or lead: ask Omar which one, or skip time for internal Grow The Hype work.' : 'Use add_client to create one, or find_client to search.'}`)
   }
@@ -258,7 +317,7 @@ export const TOOLS = [
   },
   {
     name: 'revenue_stats',
-    description: 'Recurring revenue right now (MRR and ARR: each active client\'s retainer, or its hosting when it has no retainer, by client) and growth since the start: money collected each month since the first invoice, total collected and the best month. Use for "what\'s our MRR", "how much have we made since starting", "how are we growing".',
+    description: 'Recurring revenue and growth. right_now.mrr is ONLY money billed every month (monthly retainers and monthly hosting), with monthly_by_client. Hosting paid once a year is NOT MRR: it is in yearly_hosting with renewal dates. annual_recurring = MRR x 12 plus yearly hosting. since_start: paid invoices each month since the first invoice, total and best month. Use for "what\'s our MRR", "recurring revenue by client", "how much have we made since starting". When asked about MRR, never call yearly hosting monthly revenue.',
     inputSchema: { type: 'object', properties: {} },
     annotations: { readOnlyHint: true },
   },
