@@ -4755,3 +4755,24 @@ button.brf-goal:hover { border-color: var(--color-border-hard); }
 .jv-panel header > span, .jv-panel-link { white-space: nowrap; }
 .jv-panel header { align-items: center; }
 .jv-panel-link { justify-content: flex-start; text-align: left; }
+
+/* Jarvis music player */
+.jv-music { display: none; align-items: center; gap: 12px; width: min(460px, 100%); margin: 14px auto 0; padding: 8px 12px 8px 8px; border: 1px solid var(--jv-line); border-radius: 14px; background: rgba(255,255,255,.025); }
+.jv-music.is-on { display: flex; animation: jvMusicIn .35s cubic-bezier(.2,.8,.2,1); }
+@keyframes jvMusicIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.jv-music-vid { flex: none; width: 72px; height: 40px; border-radius: 8px; overflow: hidden; background: #000; }
+.jv-music:not(.is-on) .jv-music-vid { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.jv-music-vid iframe { width: 100%; height: 100%; display: block; pointer-events: none; }
+.jv-music-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; text-align: left; }
+.jv-music-t em { display: flex; align-items: center; gap: 5px; font-style: normal; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--jv-cyan); }
+.jv-music-t b { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jv-music-t i { font-style: normal; font-size: 11px; opacity: .55; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jv-music-c { display: flex; align-items: center; gap: 2px; flex: none; }
+.jv-music-c button { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 999px; color: inherit; opacity: .7; transition: opacity .15s, background .15s; }
+.jv-music-c button:hover { opacity: 1; background: rgba(255,255,255,.06); }
+.jv-music-c button.is-main { width: 32px; height: 32px; opacity: 1; background: var(--jv-cyan); color: #050607; }
+.jv-music-vol { flex: none; width: 64px; accent-color: var(--jv-cyan); }
+.jv-steps { margin: 4px 0 10px 18px; padding: 0; font-size: 12px; line-height: 1.5; opacity: .8; }
+.jv-steps li { margin-bottom: 4px; }
+.jv-steps a { color: var(--jv-cyan); }
+@media (max-width: 720px) { .jv-music-vol { display: none; } }

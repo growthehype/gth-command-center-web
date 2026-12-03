@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Mic, X, Settings2, Square, ArrowUp, Check, KeyRound, Radio, LayoutGrid, ArrowUpRight, Building2, Kanban, CheckSquare, Calendar, Inbox, Send, Bot, Receipt, Server, TrendingUp, Clock, HardDrive, Settings as Cog, Home } from 'lucide-react'
+import { Mic, X, Settings2, Square, ArrowUp, Check, KeyRound, Radio, LayoutGrid, ArrowUpRight, Building2, Kanban, CheckSquare, Calendar, Inbox, Send, Bot, Receipt, Server, TrendingUp, Clock, HardDrive, Settings as Cog, Home, Music2, Play, Pause, SkipForward, SkipBack } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { useAppStore } from '@/lib/store'
 import { primeSpeech, listen, canListen, type ListenHandle } from '@/lib/voice'
@@ -8,6 +8,7 @@ import { speakJarvis, stopJarvis, primeAudio, voiceLevel, startWake, resetVoiceP
 import Reactor, { type ReactorState } from '@/components/jarvis/Reactor'
 import AgentAvatar, { LOOKS, type AgentKey } from '@/components/jarvis/AgentAvatar'
 import CountUp from '@/components/ui/CountUp'
+import { JarvisMusic, musicCommand, spokenTitle, type MusicState, type MusicCommand } from '@/lib/jarvis-music'
 
 type Hud = {
   today: string
@@ -53,7 +54,7 @@ function navTarget(q: string): string | null {
   return hit ? hit[1] : null
 }
 const SHORT_ROLE: Record<string, string> = { fatima: 'Executive Assistant', amara: 'Finance Director', carlos: 'Creative Director', leo: 'Business Development', nia: 'Communications', kenji: 'Technical Director', zara: 'Account Director' }
-const SUGGESTIONS = ['Recap today', "What's on my calendar today?", "What's outstanding today?", 'Break down revenue for the last 60 days', "What's our MRR?", 'What did the team do this week?']
+const SUGGESTIONS = ['Recap today', 'Play some Drake', "What's on my calendar today?", "What's outstanding today?", 'Break down revenue for the last 60 days', "What's our MRR?", 'What did the team do this week?']
 const PROBLEM: Record<string, string> = {
   no_key: "Using the device voice. Add your ElevenLabs key in settings for Jarvis's voice.",
   bad_key: 'ElevenLabs rejected the saved key. Paste a new one in settings.',
@@ -118,6 +119,12 @@ export default function Jarvis() {
   const audioOk = useRef(false)
   const pendingSay = useRef('')
   const [revMonth, setRevMonth] = useState('')
+  const [music, setMusic] = useState<MusicState | null>(null)
+  const [mstatus, setMstatus] = useState<{ configured: boolean } | null>(null)
+  const [ytInput, setYtInput] = useState('')
+  const [ytMsg, setYtMsg] = useState('')
+  const musicRef = useRef<JarvisMusic | null>(null)
+  const musicHost = useRef<HTMLDivElement | null>(null)
   const tick = Math.floor(clock.getTime() / 7000)
   const wakeRef = useRef<WakeHandle | null>(null)
   const listenRef = useRef<ListenHandle | null>(null)
@@ -134,10 +141,18 @@ export default function Jarvis() {
   const loadHud = useCallback(() => api({ mode: 'hud' }).then(setHud).then(() => setHudErr('')).catch(e => setHudErr(e.message)), [])
   useEffect(() => { loadHud(); const t = setInterval(loadHud, 120000); return () => clearInterval(t) }, [loadHud])
   useEffect(() => { const t = setInterval(() => setClock(new Date()), 1000); return () => clearInterval(t) }, [])
-  useEffect(() => { api({ mode: 'voice_status' }).then(setVstatus).catch(() => setVstatus(null)) }, [])
+  useEffect(() => { api({ mode: 'voice_status' }).then(setVstatus).catch(() => setVstatus(null)); api({ mode: 'music_status' }).then(setMstatus).catch(() => setMstatus(null)) }, [])
+  useEffect(() => {
+    const m = new JarvisMusic(setMusic)
+    musicRef.current = m
+    if (musicHost.current) m.mount(musicHost.current)
+    return () => { m.destroy(); musicRef.current = null }
+  }, [])
+  // Music dips while Jarvis listens or talks
+  useEffect(() => { musicRef.current?.duck(state === 'armed' || state === 'listening' || state === 'speaking') }, [state])
 
   // Teardown
-  useEffect(() => () => { reqRef.current++; stopJarvis(); wakeRef.current?.stop(); listenRef.current?.stop(false); micStop.current() }, [])
+  useEffect(() => () => { reqRef.current++; stopJarvis(); musicRef.current?.stop(); wakeRef.current?.stop(); listenRef.current?.stop(false); micStop.current() }, [])
 
   const level = useCallback(() => (stateRef.current === 'speaking' ? voiceLevel() : micLevel.current), [])
 
@@ -195,12 +210,14 @@ export default function Jarvis() {
     if (!q) return
     const nav = navTarget(q)
     if (nav) { go(nav); return }
+    const mc = musicCommand(q, !!musicRef.current?.active())
+    if (mc) { runMusic(mc, q); return }
     stopJarvis(); listenRef.current?.stop(false); listenRef.current = null
     wakeRef.current?.pause()
     const my = ++reqRef.current
     setError(''); setNote(n => (n.startsWith('Using the device') || n.startsWith('That voice') ? n : '')); setHeard(q); setAnswer(''); setChunk({ i: -1, parts: [] }); setState('thinking')
     try {
-      const j = await api({ question: q, persona: 'jarvis', history, now: new Date().toLocaleString('en-CA', { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Edmonton' }) })
+      const j = await api({ question: q, persona: 'jarvis', style: JARVIS_VOICES.find(v => v.id === voiceId)?.style, history, now: new Date().toLocaleString('en-CA', { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Edmonton' }) })
       if (my !== reqRef.current) return
       setAnswer(j.answer)
       setHistory(h => [...h, { role: 'user' as const, content: q }, { role: 'assistant' as const, content: j.answer }].slice(-8))
@@ -210,7 +227,47 @@ export default function Jarvis() {
       if (my !== reqRef.current) return
       setError(e.message); backToIdle()
     }
-  }, [history, say, store, loadHud, backToIdle, go])
+  }, [history, say, store, loadHud, backToIdle, go, voiceId])
+
+  /** "Play some Drake", "pause", "next song", "turn it up": handled here, fast, without the server. */
+  const runMusic = async (c: MusicCommand, q: string) => {
+    const m = musicRef.current
+    if (!m) return
+    wakeRef.current?.pause()
+    setError(''); setHeard(q); setChunk({ i: -1, parts: [] })
+    if (c.kind !== 'play') {
+      if (c.kind === 'pause') m.pause(); else if (c.kind === 'resume') m.resume(); else if (c.kind === 'next') m.next(); else if (c.kind === 'prev') m.prev(); else if (c.kind === 'stop') m.stop(); else if (c.kind === 'louder') m.louder(); else if (c.kind === 'quieter') m.quieter()
+      setAnswer(''); backToIdle(); return
+    }
+    const my = ++reqRef.current
+    setAnswer(''); setState('thinking')
+    try {
+      const j = await api({ mode: 'music_search', q: c.query })
+      if (my !== reqRef.current) return
+      if (j.error === 'no_music_key' || j.error === 'bad_music_key') {
+        const msg = j.error === 'no_music_key' ? 'I need a YouTube key before I can play music in here. It takes two minutes, the steps are in settings.' : 'Google turned down the YouTube key. Check it in settings.'
+        setAnswer(msg); setSettings(true); await say(msg); return
+      }
+      if (j.error || !j.tracks?.length) { const msg = `I couldn't find anything for ${c.query}. Try another way.`; setAnswer(msg); await say(msg); return }
+      const first = j.tracks[0]
+      const line = `Playing ${spokenTitle(first)}.`
+      setAnswer(line)
+      await m.play(j.tracks, c.query)
+      await say(line)
+    } catch (e: any) {
+      if (my !== reqRef.current) return
+      setError(e.message); backToIdle()
+    }
+  }
+
+  const saveYtKey = async (clear = false) => {
+    setYtMsg('')
+    try {
+      const j = await api({ mode: 'set_music_key', key: clear ? '' : ytInput.trim() })
+      setYtInput(''); setYtMsg(j.saved ? 'Saved. Try "Hey Jarvis, play some Drake".' : 'Key removed.')
+      api({ mode: 'music_status' }).then(setMstatus).catch(() => {})
+    } catch (e: any) { setYtMsg(e.message) }
+  }
 
   const askRef = useRef(ask)
   askRef.current = ask
@@ -400,6 +457,22 @@ export default function Jarvis() {
             {error && <p className="jv-err">{error}</p>}
             {note && !error && <p className="jv-note">{note}</p>}
           </div>
+          <div className={`jv-music ${music?.tracks.length ? 'is-on' : ''}`} aria-hidden={!music?.tracks.length}>
+            <div className="jv-music-vid" ref={el => { musicHost.current = el; if (el && musicRef.current) musicRef.current.mount(el) }} />
+            {music && music.tracks.length > 0 && (() => {
+              const t = music.tracks[music.index]
+              return <>
+                <span className="jv-music-t"><em><Music2 size={11} /> {music.playing ? 'Now playing' : 'Paused'}</em><b>{t.title}</b><i>{t.channel.replace(/VEVO$|\s*-\s*Topic$/i, '')}</i></span>
+                <span className="jv-music-c">
+                  <button onClick={() => musicRef.current?.prev()} aria-label="Previous song"><SkipBack size={14} /></button>
+                  <button className="is-main" onClick={() => musicRef.current?.toggle()} aria-label={music.playing ? 'Pause' : 'Play'}>{music.playing ? <Pause size={15} /> : <Play size={15} />}</button>
+                  <button onClick={() => musicRef.current?.next()} aria-label="Next song"><SkipForward size={14} /></button>
+                  <button onClick={() => musicRef.current?.stop()} aria-label="Stop music"><X size={14} /></button>
+                </span>
+                <input className="jv-music-vol" type="range" min={5} max={100} value={music.volume} onChange={e => musicRef.current?.setVolume(Number(e.target.value))} aria-label="Music volume" />
+              </>
+            })()}
+          </div>
         </section>
 
         <aside className="jv-col">
@@ -531,6 +604,20 @@ export default function Jarvis() {
           )}
           {vstatus?.configured && !vstatus.from_env && <button className="jv-link" onClick={() => saveKey(true)}>Remove key</button>}
           {keyMsg && <p className="jv-hint">{keyMsg}</p>}
+          <h4><Music2 size={12} /> Music</h4>
+          {mstatus?.configured ? <p className="jv-hint">YouTube connected. Say "Hey Jarvis, play some Drake", then "pause", "next song" or "turn it up".</p> : (
+            <ol className="jv-steps">
+              <li>Open <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noreferrer">YouTube Data API v3</a> in Google Cloud (any project) and press Enable.</li>
+              <li>Go to <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noreferrer">Credentials</a>, Create credentials, API key.</li>
+              <li>Edit the key, restrict it to YouTube Data API v3, save, and paste it here.</li>
+            </ol>
+          )}
+          <form className="jv-key" onSubmit={e => { e.preventDefault(); if (ytInput.trim()) saveYtKey() }}>
+            <input type="password" autoComplete="off" value={ytInput} onChange={e => setYtInput(e.target.value)} placeholder={mstatus?.configured ? 'Replace YouTube key' : 'AIza…'} aria-label="YouTube API key" />
+            <button type="submit" disabled={!ytInput.trim()}>Save</button>
+          </form>
+          {mstatus?.configured && <button className="jv-link" onClick={() => saveYtKey(true)}>Remove key</button>}
+          {ytMsg && <p className="jv-hint">{ytMsg}</p>}
           <h4>Behaviour</h4>
           <label className="jv-toggle"><input type="checkbox" checked={prefs.wake} onChange={e => setPref('wake', e.target.checked)} /><span>Listen for "Hey Jarvis"</span></label>
           <p className="jv-hint">Space bar to talk. Escape to stop.</p>

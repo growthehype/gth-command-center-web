@@ -37,6 +37,8 @@ const JARVIS = `You are JARVIS, the voice of Omar's Command Center at Grow The H
 - Omar's AI team works under you: Fatima (Executive Assistant), Amara (Director of Finance), Carlos (Creative Director), Leo (Director of Business Development), Nia (Communications Manager), Kenji (Technical Director), Zara (Account Director). "What has Fatima done this week" or "what did the team do today": use agent_report and speak about them by name, like a chief of staff reporting on their people. Only report what agent_report returns.
 - Sound natural when spoken aloud: rounded amounts, the way a chief of staff would say them across a desk.`
 
+const YARD = `Voice style: you speak with a warm Jamaican flavour, fun and full of energy, never stiff or robotic. Open most answers with a short greeting like "Wah gwan, boss!", "Yes boss!" or "Bless up, boss." Sprinkle light patois where it fits naturally ("mi deh yah", "nuh worry", "everyting criss", "big tings", "respect"), at most two touches per answer. Keep client names, numbers, dates and amounts in plain, clear English so they are easy to follow. Facts and accuracy never change.`
+
 const READ_ONLY = new Set(['get_overview', 'find_client', 'list_tasks', 'list_projects', 'list_invoices', 'list_calendar', 'time_summary', 'list_time', 'business_recap', 'revenue_stats', 'get_client_documents', 'agent_report', 'billing_check', 'revenue_by_month', 'project_balances'])
 
 // ── ElevenLabs voice ──
@@ -82,6 +84,26 @@ async function tts(res: VercelResponse, b: any) {
   res.setHeader('Cache-Control', 'no-store')
   return res.status(200).send(buf)
 }
+// ── Music: YouTube search for the Jarvis player ──
+async function youtubeKey(): Promise<string> {
+  if (process.env.YOUTUBE_API_KEY) return process.env.YOUTUBE_API_KEY
+  const { data } = await getAdminClient().rpc('youtube_key_get')
+  return typeof data === 'string' ? data : ''
+}
+const decodeHtml = (t: string) => t.replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+async function musicSearch(q: string) {
+  const key = await youtubeKey()
+  if (!key) return { error: 'no_music_key' as const }
+  const u = new URL('https://www.googleapis.com/youtube/v3/search')
+  u.search = new URLSearchParams({ part: 'snippet', type: 'video', videoCategoryId: '10', videoEmbeddable: 'true', maxResults: '15', safeSearch: 'none', q, key }).toString()
+  const r = await fetch(u)
+  const j: any = await r.json().catch(() => ({}))
+  if (!r.ok) return { error: (r.status === 400 || r.status === 403) && /key|API/i.test(JSON.stringify(j)) ? 'bad_music_key' as const : 'music_failed' as const, detail: String(j?.error?.message || '').slice(0, 160) }
+  const tracks = (j.items || []).map((it: any) => ({ id: String(it.id?.videoId || ''), title: decodeHtml(String(it.snippet?.title || '')), channel: decodeHtml(String(it.snippet?.channelTitle || '')), thumb: String(it.snippet?.thumbnails?.medium?.url || '') }))
+    .filter((t: any) => /^[\w-]{11}$/.test(t.id))
+  return { tracks }
+}
+
 const anthropicTools = TOOLS.map(t => ({ name: t.name, description: t.description, input_schema: t.inputSchema }))
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -113,7 +135,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     try {
       if (b.mode === 'hud') return res.status(200).json(await hudData(user.id))
       // The ElevenLabs key is Omar's: only the account that owns the agency inbox may use or change it
-      const voiceModes = ['tts', 'voice_status', 'set_key']
+      const voiceModes = ['tts', 'voice_status', 'set_key', 'music_search', 'music_status', 'set_music_key']
       if (voiceModes.includes(b.mode)) {
         const { data: owner } = await getAdminClient().from('integrations').select('user_id').eq('provider', 'gmail').limit(1).maybeSingle()
         if (!owner || owner.user_id !== user.id) return res.status(403).json({ error: 'not_owner' })
@@ -123,6 +145,23 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         if (!t.allowed) return res.status(429).json({ error: 'Daily voice limit reached.' })
         await incrementCounter(user.id, 'tts')
         return await tts(res, b)
+      }
+      if (b.mode === 'music_search') {
+        const q = String(b.q || '').replace(/\s+/g, ' ').trim().slice(0, 120)
+        if (!q) return res.status(400).json({ error: 'Nothing to search' })
+        return res.status(200).json(await musicSearch(q))
+      }
+      if (b.mode === 'music_status') return res.status(200).json({ configured: !!(await youtubeKey()) })
+      if (b.mode === 'set_music_key') {
+        const k = String(b.key || '').trim()
+        if (k) {
+          if (!/^[A-Za-z0-9_\-]{30,60}$/.test(k)) return res.status(400).json({ error: "That doesn't look like a YouTube API key." })
+          const t = await fetch(`https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=1&q=test&key=${encodeURIComponent(k)}`)
+          if (!t.ok) return res.status(400).json({ error: 'Google rejected that key. Make sure YouTube Data API v3 is turned on for it.' })
+        }
+        const { error } = await getAdminClient().rpc('youtube_key_set', { k })
+        if (error) return res.status(500).json({ error: 'Could not save the key.' })
+        return res.status(200).json({ saved: !!k })
       }
       if (b.mode === 'voice_status') {
         const key = await voiceKey()
@@ -156,7 +195,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const { data: cl } = await getAdminClient().from('clients').select('name, status').eq('user_id', user.id).in('status', ['active', 'prospect']).order('name').limit(120)
   const roster = (cl || []).map(c => `${c.name}${c.status === 'prospect' ? ' (prospect)' : ''}`).join('; ')
   const names = roster ? `\n\nOmar's clients: ${roster}.\nHe is speaking, so names arrive spelled by sound ("Tets Powell" is Tetz Powell, "TNC" is T&C LLP, "Jasper Cairo" is Jasper Chiropractic). Always use the closest real name from this list without asking or pointing out the spelling. Ask only if two names are equally close.` : ''
-  const system = `${SYSTEM}${names}${(b.persona === 'claudia' || b.persona === 'jarvis') ? `\n\n${JARVIS}` : ''}\n\nRight now it is ${now} for Omar (Edmonton). Today's date is ${new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Edmonton' }).format(new Date())}.\nUse list_calendar for meetings and add_calendar_event to book things in his Google Calendar.${events ? `\nCRM calendar items:\n${events}` : ''}`
+  const system = `${SYSTEM}${names}${(b.persona === 'claudia' || b.persona === 'jarvis') ? `\n\n${JARVIS}` : ''}${b.style === 'yard' ? `\n\n${YARD}` : ''}\n\nRight now it is ${now} for Omar (Edmonton). Today's date is ${new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Edmonton' }).format(new Date())}.\nUse list_calendar for meetings and add_calendar_event to book things in his Google Calendar.${events ? `\nCRM calendar items:\n${events}` : ''}`
   const messages: any[] = [...history, { role: 'user', content: question }]
   const changed: string[] = []
 

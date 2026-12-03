@@ -1,0 +1,150 @@
+// Music for the Jarvis screen: "Jarvis, play some Drake" searches YouTube on the
+// server and plays the songs in a small YouTube player on the dashboard. The
+// music dips while Jarvis listens or talks, then comes back up.
+
+export type Track = { id: string; title: string; channel: string; thumb: string }
+export type MusicState = { tracks: Track[]; index: number; playing: boolean; query: string; volume: number }
+export type MusicCommand =
+  | { kind: 'play'; query: string }
+  | { kind: 'pause' } | { kind: 'resume' } | { kind: 'next' } | { kind: 'prev' } | { kind: 'stop' }
+  | { kind: 'louder' } | { kind: 'quieter' }
+
+const strip = (q: string) => q.toLowerCase().trim().replace(/^(hey |ok |okay |yo |yoo )?(jarvis|claudia)[,\s]*/, '').replace(/^(can you |could you |please |yo |go ahead and )+/, '').replace(/[.!?]+$/, '').trim()
+
+/** Music requests are handled right here, without waiting on the server. */
+export function musicCommand(raw: string, active: boolean): MusicCommand | null {
+  const q = strip(raw)
+  if (/^(pause|hold)( the)?( music| song| it| that)?( for a (sec|second|minute))?( please)?$/.test(q)) return active ? { kind: 'pause' } : null
+  if (/^(stop|kill|turn off|shut off)( the)? (music|song|songs|track)( please)?$/.test(q)) return { kind: 'stop' }
+  if (active && /^(stop|stop it|turn it off)$/.test(q)) return { kind: 'stop' }
+  if (/^(resume|unpause|keep playing|play it again|continue)( the)?( music| song| it)?( please)?$/.test(q) || /^play( the)? (music|it)$/.test(q)) return { kind: 'resume' }
+  if (/^(next|skip)( (song|track|one|this|it|this one|this song))?( please)?$/.test(q) || /^play the next (song|one|track)$/.test(q)) return active ? { kind: 'next' } : null
+  if (/^(previous|go back|last song|play the last (song|one)|back)( (song|track|one))?$/.test(q)) return active ? { kind: 'prev' } : null
+  if (/^(turn (it|the music) up|louder|volume up|pump it up|crank it( up)?)( a bit| please)?$/.test(q)) return active ? { kind: 'louder' } : null
+  if (/^(turn (it|the music) down|quieter|softer|volume down|lower( the)? (music|volume))( a bit| please)?$/.test(q)) return active ? { kind: 'quieter' } : null
+  const m = q.match(/^(?:play|put on|throw on|bump|queue up|spin|run)\s+(?:me\s+)?(?:some\s+|a little\s+|a bit of\s+|something by\s+|songs by\s+|music by\s+|the song\s+)?(.{2,80}?)(?:\s+(?:on|from)\s+(?:youtube|yt)(?:\s+music)?)?(?:\s+(?:for me|please|real quick))?$/)
+  if (m) {
+    const what = m[1].trim()
+    // "play my rundown" and similar belong to Jarvis, not the music player
+    if (/^(the |my )?(rundown|recap|update|briefing|summary|invoices?|calendar|video)\b/.test(what)) return null
+    if (/^(the )?(music|it|something)$/.test(what)) return active ? { kind: 'resume' } : { kind: 'play', query: 'feel good hits' }
+    return { kind: 'play', query: what }
+  }
+  return null
+}
+
+/** "Drake - God's Plan (Official Video)" → "God's Plan by Drake" when it reads better. */
+export function spokenTitle(t: Track): string {
+  const clean = t.title.replace(/\s*[([][^)\]]*[)\]]\s*/g, ' ').replace(/\s*(ft\.?|feat\.?)\s.*$/i, '').replace(/\s+/g, ' ').trim()
+  const parts = clean.split(/\s+[-–|]\s+/)
+  if (parts.length >= 2) return `${parts.slice(1).join(' ')} by ${parts[0]}`
+  return clean
+}
+
+let apiReady: Promise<void> | null = null
+function loadApi(): Promise<void> {
+  if ((window as any).YT?.Player) return Promise.resolve()
+  if (apiReady) return apiReady
+  apiReady = new Promise(resolve => {
+    const prev = (window as any).onYouTubeIframeAPIReady
+    ;(window as any).onYouTubeIframeAPIReady = () => { prev?.(); resolve() }
+    const s = document.createElement('script')
+    s.src = 'https://www.youtube.com/iframe_api'
+    s.async = true
+    document.head.appendChild(s)
+  })
+  return apiReady
+}
+
+const shuffle = <T,>(a: T[]) => { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]] } return b }
+
+export class JarvisMusic {
+  private player: any = null
+  private host: HTMLElement | null = null
+  private ducked = false
+  state: MusicState = { tracks: [], index: 0, playing: false, query: '', volume: 70 }
+  constructor(private onChange: (s: MusicState) => void) {}
+
+  private emit() { this.onChange({ ...this.state }) }
+
+  async mount(host: HTMLElement) {
+    this.host = host
+  }
+
+  private async ensure(): Promise<any> {
+    if (this.player) return this.player
+    await loadApi()
+    if (!this.host) throw new Error('No player')
+    const el = document.createElement('div')
+    this.host.appendChild(el)
+    this.player = await new Promise(resolve => {
+      const YT = (window as any).YT
+      const p = new YT.Player(el, {
+        width: '100%', height: '100%',
+        playerVars: { autoplay: 1, controls: 0, disablekb: 1, modestbranding: 1, rel: 0, playsinline: 1, iv_load_policy: 3 },
+        events: {
+          onReady: () => resolve(p),
+          onStateChange: (e: any) => {
+            if (e.data === 0) this.next() // ended
+            else if (e.data === 1) { this.state.playing = true; this.emit() }
+            else if (e.data === 2) { this.state.playing = false; this.emit() }
+          },
+          // Some videos can't be played outside YouTube: skip them quietly
+          onError: () => this.next(),
+        },
+      })
+    })
+    return this.player
+  }
+
+  /** Start a fresh set of songs. The first result plays first; the rest are mixed up. */
+  async play(tracks: Track[], query: string) {
+    if (!tracks.length) return
+    const p = await this.ensure()
+    this.state = { ...this.state, tracks: [tracks[0], ...shuffle(tracks.slice(1))], index: 0, query, playing: true }
+    p.setVolume(this.ducked ? Math.round(this.state.volume * 0.25) : this.state.volume)
+    p.loadVideoById(this.state.tracks[0].id)
+    this.emit()
+  }
+  current(): Track | null { return this.state.tracks[this.state.index] || null }
+  active() { return this.state.tracks.length > 0 }
+  pause() { this.player?.pauseVideo(); this.state.playing = false; this.emit() }
+  resume() { if (!this.player || !this.active()) return; this.player.playVideo(); this.state.playing = true; this.emit() }
+  toggle() { this.state.playing ? this.pause() : this.resume() }
+  next() {
+    if (!this.player || !this.state.tracks.length) return
+    if (this.state.index >= this.state.tracks.length - 1) { this.stop(); return }
+    this.state.index++
+    this.player.loadVideoById(this.state.tracks[this.state.index].id)
+    this.state.playing = true; this.emit()
+  }
+  prev() {
+    if (!this.player || !this.state.tracks.length) return
+    if (this.player.getCurrentTime?.() > 5 || this.state.index === 0) this.player.seekTo(0, true)
+    else { this.state.index--; this.player.loadVideoById(this.state.tracks[this.state.index].id) }
+    this.state.playing = true; this.emit()
+  }
+  stop() { this.player?.stopVideo(); this.state = { ...this.state, tracks: [], index: 0, playing: false, query: '' }; this.emit() }
+  setVolume(v: number) {
+    this.state.volume = Math.max(5, Math.min(100, Math.round(v)))
+    if (!this.ducked) this.player?.setVolume(this.state.volume)
+    this.emit()
+  }
+  louder() { this.setVolume(this.state.volume + 15) }
+  quieter() { this.setVolume(this.state.volume - 15) }
+  /** Dip the music while Jarvis listens or talks. */
+  duck(on: boolean) {
+    if (on === this.ducked) return
+    this.ducked = on
+    if (!this.player) return
+    const from = on ? this.state.volume : Math.round(this.state.volume * 0.25)
+    const to = on ? Math.round(this.state.volume * 0.25) : this.state.volume
+    let step = 0
+    const t = window.setInterval(() => {
+      step++
+      this.player?.setVolume(Math.round(from + ((to - from) * step) / 6))
+      if (step >= 6) clearInterval(t)
+    }, 50)
+  }
+  destroy() { try { this.player?.destroy() } catch { /* already gone */ } this.player = null }
+}

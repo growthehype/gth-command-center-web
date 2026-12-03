@@ -6,7 +6,7 @@
 import { supabase } from '@/lib/supabase'
 import { speak as deviceSpeak, stopSpeaking as stopDevice } from '@/lib/voice'
 
-export type JarvisVoice = { id: string; name: string; note: string; paid?: boolean }
+export type JarvisVoice = { id: string; name: string; note: string; paid?: boolean; style?: 'yard' }
 export const JARVIS_VOICES: JarvisVoice[] = [
   { id: 'onwK4e9ZLuTAKqWW03F9', name: 'Daniel', note: 'Composed British, the closest to JARVIS on your plan' },
   { id: 'JBFqnCBsd6RMkjVDRZzb', name: 'George', note: 'Warmer, older British' },
