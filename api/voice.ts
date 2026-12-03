@@ -11,6 +11,7 @@ import { getAdminClient } from './agent/_lib/supabase-admin'
 import { hudData } from './agent/_lib/recap'
 import { speakable } from './agent/_lib/speech'
 import { teamSchedule, weather } from './agent/_lib/life'
+import { screenAction, SCREEN_TOOL, type ScreenAction } from './agent/_lib/screen'
 
 const SYSTEM = `You are the voice of Omar's Command Center, the CRM for Grow The Hype, his creative and digital agency in Edmonton. Omar is listening, not reading.
 How to answer:
@@ -38,6 +39,7 @@ const JARVIS = `You are JARVIS, the voice of Omar's Command Center at Grow The H
 - Revenue by month, "the last 60 days", "what did November bring in": use revenue_by_month (all revenue, not only MRR). Give each month's total, then the biggest clients, and what is still owing.
 - Deposits and balances ("what's left to bill on Tetz", "what do clients still owe"): project_balances. When he tells you a project's price or deposit, record it with set_project_contract.
 - Snax and Opie (Omar's dogs) have daily calendar reminders: food at 7 and 5:30, outside at 7, noon, 4 and 8. When reading the calendar, don't list them; mention only the next one if it's soon or he asks.
+- Hands on the screen: when Omar says open, pull up, show me, bring up or go to, use screen_action, then confirm in a few words ("Pulling up Tetz Powell.", "Gmail's open."). Don't read out what's on the card unless he asks; he can see it. "Pull up" a client means show_client; "open their site" means open_client_site.
 - Life outside work, like a personal chief of staff: the Oilers (games, live score, standings) use team_schedule; weather uses weather; write below-zero temperatures as "minus 2" so they are heard right. Anything current you don't have a tool for (betting lines and odds, news, other sports, scores, prices, events, opening hours) use web_search, and say where it came from in a few words ("per DraftKings", "according to TSN"). Odds are information only: give the line plainly, no betting advice or encouragement.
 - "What's outstanding" or "what's on my plate": get_overview. "What's on my calendar": list_calendar.
 - Planning or optimizing his calendar (routines, workouts, walks, focus time, "start my day at 8"): read the coming week with list_calendar first, then plan around what's already there. Routines go in as repeating events (add_calendar_event with repeat_days), e.g. a walk on Tue and Thu and a workout on Mon, Wed and Fri, so it's two or three events, not dozens. If he clearly asked you to put it in, book it, then say the plan back in two sentences (days, times). If it's still an idea or a detail is missing (how long, which time), say the plan in two sentences and ask one question: "Want me to book it?". Never leave him without an answer.
@@ -224,7 +226,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const began = Date.now()
     const crmTools = agentToken ? anthropicTools.filter(t => READ_ONLY.has(t.name)) : anthropicTools
     let webOk = true
-    const toolsNow = () => [...crmTools, ...LIFE_TOOLS, ...(webOk ? [WEB_SEARCH] : [])]
+    const toolsNow = () => [...crmTools, ...LIFE_TOOLS, ...(agentToken ? [] : [SCREEN_TOOL]), ...(webOk ? [WEB_SEARCH] : [])]
+    const actions: ScreenAction[] = []
     // Always end with something spoken: if the work ran long or came back without words,
     // ask for a short wrap-up of what was done instead of "I didn't catch that".
     const wrapUp = async (why: string) => {
@@ -253,12 +256,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         let text = content.filter((c: any) => c.type === 'text').map((c: any) => c.text).join('').replace(/\s+/g, ' ').trim()
         if (!text) { if (content.length) messages.push({ role: 'assistant', content }); text = await wrapUp('Your last reply had no words') }
         await incrementCounter(user.id, 'voice')
-        return res.status(200).json({ answer: text || 'Done. Ask me again if you want the details.', changed })
+        return res.status(200).json({ answer: text || 'Done. Ask me again if you want the details.', changed, actions })
       }
       messages.push({ role: 'assistant', content })
       const results = []
       for (const u of uses) {
         try {
+          if (u.name === 'screen_action') {
+            const out = await screenAction(user.id, u.input || {})
+            if (out.action) actions.push(out.action)
+            results.push({ type: 'tool_result', tool_use_id: u.id, content: JSON.stringify(out.result).slice(0, 6000) })
+            continue
+          }
           if (LIFE_TOOLS.some(t => t.name === u.name)) {
             const out = await lifeTool(u.name, u.input || {}).catch(() => { throw new ToolError(`The ${u.name === 'weather' ? 'weather' : 'NHL'} feed didn't answer. Try web_search instead.`) })
             results.push({ type: 'tool_result', tool_use_id: u.id, content: JSON.stringify(out).slice(0, 12000) })
@@ -276,7 +285,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
     const text = await wrapUp('Time is up for this request')
     await incrementCounter(user.id, 'voice')
-    return res.status(200).json({ answer: text || 'That one took a lot of steps. Some of it may be done, so check the calendar before asking again.', changed })
+    return res.status(200).json({ answer: text || 'That one took a lot of steps. Some of it may be done, so check the calendar before asking again.', changed, actions })
   } catch (e: any) {
     return res.status(500).json({ error: String(e?.message || e).slice(0, 200) })
   }

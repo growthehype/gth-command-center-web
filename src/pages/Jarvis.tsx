@@ -45,7 +45,7 @@ const SECTIONS: [string, string, any][] = [
 ]
 const NAV_WORDS: [RegExp, string][] = [
   [/clients?|customers?/, 'clients'], [/projects?/, 'projects'], [/tasks?|to ?dos?/, 'tasks'], [/calendar|schedule|meetings?/, 'calendar'],
-  [/inbox|e-?mails?|gmail/, 'gmail'], [/leads?|outreach|prospects?/, 'outreach'], [/agents?/, 'agents'], [/invoices?|billing/, 'invoices'],
+  [/inbox|e-?mails?/, 'gmail'], [/leads?|outreach|prospects?/, 'outreach'], [/agents?/, 'agents'], [/invoices?|billing/, 'invoices'],
   [/hosting/, 'hosting'], [/financials?|finances?|revenue/, 'financials'], [/time|profit/, 'profitability'], [/files?|documents?|drive/, 'drive'],
   [/settings?/, 'settings'], [/overview|dashboard|home/, 'home'],
 ]
@@ -146,6 +146,8 @@ export default function Jarvis() {
   type Saved = Track & { playlist: string }
   const [saved, setSaved] = useState<Saved[]>([])
   const [lists, setLists] = useState(false)
+  const [card, setCard] = useState<any | null>(null)
+  const [links, setLinks] = useState<{ url: string; label: string }[]>([])
   const tick = Math.floor(clock.getTime() / 7000)
   const wakeRef = useRef<WakeHandle | null>(null)
   const listenRef = useRef<ListenHandle | null>(null)
@@ -259,6 +261,7 @@ export default function Jarvis() {
     if (nav) { go(nav); return }
     const mc = musicCommand(q, !!musicRef.current?.active())
     if (mc) { runMusic(mc, q); return }
+    if (/^(close|hide|dismiss|clear)( that| it| this| the card| the client)?[.!]*$/i.test(q.replace(/^(hey |ok |okay )?jarvis[,\s]*/i, '').trim()) && (card || links.length)) { setCard(null); setLinks([]); setHeard(''); return }
     if (isCloser(q)) {
       // A thank-you gets a short reply, no lookups and no new topics
       const line = CLOSER_REPLIES[Math.floor(Math.random() * CLOSER_REPLIES.length)]
@@ -278,6 +281,7 @@ export default function Jarvis() {
       setAnswer(j.answer)
       setHistory(h => [...h, { role: 'user' as const, content: q }, { role: 'assistant' as const, content: j.answer }].slice(-8))
       if (j.changed?.length) { store.refreshTasks?.(); store.refreshProjects?.(); store.refreshActivity?.(); store.refreshClients?.(); loadHud() }
+      runActions(j.actions || [])
       await say(j.answer)
       // Conversation mode: keep listening a few seconds so Omar can just reply
       if (my === reqRef.current && prefsRef.current.followUp) window.setTimeout(() => { if (stateRef.current === 'idle' && my === reqRef.current) wakeRef.current?.arm(8000) }, 350)
@@ -286,6 +290,22 @@ export default function Jarvis() {
       setError(e.message); backToIdle()
     }
   }, [history, say, store, loadHud, backToIdle, go, voiceId])
+
+  /** Things Jarvis did on screen: open a site, show a client card, jump to a section. */
+  const runActions = (acts: any[]) => {
+    const blocked: { url: string; label: string }[] = []
+    for (const a of acts) {
+      if (a.kind === 'open') {
+        // Works hands-free once pop-ups are allowed for this site; otherwise a one-tap button shows
+        let w: Window | null = null
+        try { w = window.open(a.url, '_blank'); if (w) w.opener = null } catch { w = null }
+        if (!w) blocked.push({ url: a.url, label: a.label })
+      } else if (a.kind === 'client') { setCard(a.data); setLists(false); setMenu(false); setSettings(false) }
+      else if (a.kind === 'close') setCard(null)
+      else if (a.kind === 'section') { if (a.client_id) store.setSelectedClientId?.(a.client_id); go(a.page) }
+    }
+    setLinks(blocked)
+  }
 
   /** "Play some Drake", "pause", "next song", "turn it up": handled here, fast, without the server. */
   const runMusic = async (cmd: MusicCommand, q: string) => {
@@ -423,7 +443,7 @@ export default function Jarvis() {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA') return
-      if (e.key === 'Escape') { if (menu) setMenu(false); else if (agentOpen) setAgentOpen(null); else if (settings) setSettings(false); else if (stateRef.current === 'idle' || stateRef.current === 'boot') close(); else halt() }
+      if (e.key === 'Escape') { if (card) setCard(null); else if (menu) setMenu(false); else if (agentOpen) setAgentOpen(null); else if (settings) setSettings(false); else if (stateRef.current === 'idle' || stateRef.current === 'boot') close(); else halt() }
       if (e.code === 'Space' && stateRef.current !== 'boot') { e.preventDefault(); pushToTalk() }
     }
     window.addEventListener('keydown', onKey)
@@ -554,6 +574,12 @@ export default function Jarvis() {
             )}
             {error && <p className="jv-err">{error}</p>}
             {note && !error && <p className="jv-note">{note}</p>}
+            {links.length > 0 && (
+              <div className="jv-links">
+                {links.map(l => <a key={l.url} href={l.url} target="_blank" rel="noreferrer" onClick={() => setLinks(ls => ls.filter(x => x.url !== l.url))}>Open {l.label} <ArrowUpRight size={13} /></a>)}
+                <em>To open these hands-free next time, allow pop-ups for this site (the icon at the right of the address bar).</em>
+              </div>
+            )}
           </div>
           {!music?.tracks.length && playlists.length > 0 && <button className="jv-music-open" onClick={() => setLists(l => !l)}><ListMusic size={13} /> Your playlists</button>}
           {lists && (
@@ -683,6 +709,33 @@ export default function Jarvis() {
             <h4>This week</h4>
             {a.done.length ? <ul className="jv-agent-log">{a.done.map((d, i) => <li key={i}>{d}</li>)}</ul> : <p className="jv-hint">Nothing logged for {a.name} yet this week.</p>}
             <button className="jv-agent-ask" disabled={state === 'boot'} onClick={() => { primeAudio(); ask(`What has ${a.name} done this week?`) }}><Mic size={14} /> Ask Jarvis about {a.name}</button>
+          </div>
+        )
+      })()}
+
+      {card && (() => {
+        const c = card.client, open = card.open_tasks || [], pr = card.projects || [], inv = card.recent_invoices || [], docs = card.documents || [], people = card.contacts || []
+        const site = c.website ? (/^https?:/.test(c.website) ? c.website : `https://${c.website}`) : ''
+        return (
+          <div className="jv-card" role="dialog" aria-label={c.name}>
+            <button className="jv-icon jv-agent-x" onClick={() => setCard(null)} aria-label="Close"><X size={15} /></button>
+            <div className="jv-card-head">
+              <span className="jv-card-mono">{c.name.split(/\s+/).slice(0, 2).map((w: string) => w[0]).join('').toUpperCase()}</span>
+              <div><h3>{c.name}</h3><p>{[c.status, c.service].filter(Boolean).join(' · ')}</p></div>
+            </div>
+            <div className="jv-card-acts">
+              {site && <a href={site} target="_blank" rel="noreferrer">Website <ArrowUpRight size={12} /></a>}
+              {c.email && <a href={`mailto:${c.email}`}>Email</a>}
+              {c.phone && <a href={`tel:${c.phone}`}>Call</a>}
+              <button onClick={() => { store.setSelectedClientId?.(c.id); go('clients') }}>Open in CRM <ArrowUpRight size={12} /></button>
+            </div>
+            {people.length > 0 && <><h4>People</h4><ul className="jv-card-list">{people.slice(0, 3).map((p: any, i: number) => <li key={i}><b>{p.name}</b><em>{[p.role, p.email || p.phone].filter(Boolean).join(' · ')}</em></li>)}</ul></>}
+            <h4>Open tasks · {open.length}</h4>
+            {open.length ? <ul className="jv-card-list">{open.slice(0, 5).map((t: any) => <li key={t.id}><b>{t.text}</b>{t.due && <em>{shortDate(t.due)}</em>}</li>)}</ul> : <p className="jv-hint">Nothing open.</p>}
+            {pr.length > 0 && <><h4>Projects</h4><ul className="jv-card-list">{pr.slice(0, 3).map((p: any) => <li key={p.id}><b>{p.title}</b><em>{p.status}</em></li>)}</ul></>}
+            {inv.length > 0 && <><h4>Invoices</h4><ul className="jv-card-list">{inv.slice(0, 4).map((x: any) => <li key={x.num}><b>{x.num} · {x.amount}</b><em>{x.status}{x.due_date ? ` · due ${shortDate(x.due_date)}` : ''}</em></li>)}</ul></>}
+            {card.hosting && <p className="jv-hint">Hosting: {card.hosting.amount} {card.hosting.cadence}{card.hosting.next_date ? `, next ${shortDate(card.hosting.next_date)}` : ''}</p>}
+            {docs.length > 0 && <><h4>Files</h4><ul className="jv-card-list">{docs.slice(0, 3).map((d: any, i: number) => <li key={i}><b>{d.name}</b><em>{d.category}</em></li>)}</ul></>}
           </div>
         )
       })()}
