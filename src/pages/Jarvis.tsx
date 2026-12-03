@@ -8,7 +8,7 @@ import { speakJarvis, stopJarvis, primeAudio, voiceLevel, startWake, resetVoiceP
 import Reactor, { type ReactorState } from '@/components/jarvis/Reactor'
 import AgentAvatar, { LOOKS, type AgentKey } from '@/components/jarvis/AgentAvatar'
 import CountUp from '@/components/ui/CountUp'
-import { JarvisMusic, musicCommand, spokenTitle, type MusicState, type MusicCommand } from '@/lib/jarvis-music'
+import { JarvisMusic, musicCommand, quickMusic, spokenTitle, type MusicState, type MusicCommand } from '@/lib/jarvis-music'
 
 type Hud = {
   today: string
@@ -125,6 +125,7 @@ export default function Jarvis() {
   const [ytMsg, setYtMsg] = useState('')
   const musicRef = useRef<JarvisMusic | null>(null)
   const musicHost = useRef<HTMLDivElement | null>(null)
+  const hintTimer = useRef<number | undefined>(undefined)
   const tick = Math.floor(clock.getTime() / 7000)
   const wakeRef = useRef<WakeHandle | null>(null)
   const listenRef = useRef<ListenHandle | null>(null)
@@ -278,6 +279,14 @@ export default function Jarvis() {
       onHeard: t => setHeard(t),
       onCommand: t => askRef.current(t),
       onError: m => { setNote(m); wakeRef.current?.stop(); wakeRef.current = null; setWakeOn(false) },
+      quick: t => (musicRef.current?.active() ? quickMusic(t) : null),
+      onHint: () => {
+        const m = musicRef.current
+        if (!m?.active()) return
+        m.duck(true)
+        clearTimeout(hintTimer.current)
+        hintTimer.current = window.setTimeout(() => { if (stateRef.current === 'idle') m.duck(false) }, 4000)
+      },
     })
     setWakeOn(true)
   }, [])

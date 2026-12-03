@@ -183,7 +183,13 @@ export type WakeHandle = { stop: () => void; pause: () => void; resume: () => vo
  * short pause, is the command. "Hey Jarvis" on its own opens the mic for up
  * to eight seconds. Paused while Jarvis is talking so it never hears itself.
  */
-export function startWake(opts: { onArmed: (on: boolean) => void; onHeard: (text: string) => void; onCommand: (text: string) => void; onError: (msg: string) => void }): WakeHandle {
+export function startWake(opts: {
+  onArmed: (on: boolean) => void; onHeard: (text: string) => void; onCommand: (text: string) => void; onError: (msg: string) => void
+  /** A finished short command ("pause", "next song") to run right away, without waiting for silence. */
+  quick?: (text: string) => string | null
+  /** Something like "Jarvis" was just heard: a chance to turn music down before the command. */
+  onHint?: () => void
+}): WakeHandle {
   const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
   if (!SR) { opts.onError('"Hey Jarvis" needs Chrome or Edge on a computer. Tap the mic instead.'); return { stop() {}, pause() {}, resume() {} } }
   const WAKE = /\b(?:(?:hey|hi|okay|ok|yo)[\s,]+)?(?:jarvis|jervis|jarvas|charvis|javis|jarvise)\b[\s,.!?]*/i
@@ -203,7 +209,8 @@ export function startWake(opts: { onArmed: (on: boolean) => void; onHeard: (text
   const tick = window.setInterval(() => {
     if (!armedAt) return
     const now = Date.now()
-    if (command && now - lastWord > 1400) { const t = command; disarm(); opts.onCommand(t) }
+    // Over music the room is never silent, so a command also ends after a few seconds
+    if (command && (now - lastWord > 1400 || now - armedAt > 6000)) { const t = command; disarm(); opts.onCommand(t) }
     else if (!command && now - armedAt > 8000) disarm()
   }, 150)
 
@@ -222,6 +229,7 @@ export function startWake(opts: { onArmed: (on: boolean) => void; onHeard: (text
       lastWord = Date.now()
       if (!armedAt) {
         const rest = full.slice(consumed)
+        if (opts.onHint && /\b(?:jar|jer|charv|javi)/i.test(rest.slice(-40))) opts.onHint()
         const m = rest.match(WAKE)
         if (!m) return
         armedAt = Date.now()
@@ -230,6 +238,8 @@ export function startWake(opts: { onArmed: (on: boolean) => void; onHeard: (text
       }
       command = `${carry} ${full.slice(Math.max(0, wakeIdx))}`.replace(/\s+/g, ' ').replace(/^[\s,.!?]+/, '').trim()
       opts.onHeard(command)
+      const q = command && opts.quick?.(command)
+      if (q) { disarm(); opts.onCommand(q) }
     }
     rec.onerror = (e: any) => {
       if (e?.error === 'not-allowed' || e?.error === 'service-not-allowed') { stopped = true; opts.onError('Allow microphone access for this site to use "Hey Jarvis".') }

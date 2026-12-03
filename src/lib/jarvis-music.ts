@@ -33,6 +33,17 @@ export function musicCommand(raw: string, active: boolean): MusicCommand | null 
   return null
 }
 
+/** The first few words of a heard command, if they are already a finished music control. */
+export function quickMusic(text: string): string | null {
+  const words = text.replace(/[.!?,]/g, ' ').trim().split(/\s+/).filter(Boolean)
+  for (let n = 1; n <= Math.min(5, words.length); n++) {
+    const pre = words.slice(0, n).join(' ')
+    const c = musicCommand(pre, true)
+    if (c && c.kind !== 'play') return pre
+  }
+  return null
+}
+
 /** "Drake - God's Plan (Official Video)" → "God's Plan by Drake" when it reads better. */
 export function spokenTitle(t: Track): string {
   const clean = t.title.replace(/\s*[([][^)\]]*[)\]]\s*/g, ' ').replace(/\s*(ft\.?|feat\.?)\s.*$/i, '').replace(/\s+/g, ' ').trim()
@@ -62,7 +73,7 @@ export class JarvisMusic {
   private player: any = null
   private host: HTMLElement | null = null
   private ducked = false
-  state: MusicState = { tracks: [], index: 0, playing: false, query: '', volume: 70 }
+  state: MusicState = { tracks: [], index: 0, playing: false, query: '', volume: 45 }
   constructor(private onChange: (s: MusicState) => void) {}
 
   private emit() { this.onChange({ ...this.state }) }
@@ -102,7 +113,7 @@ export class JarvisMusic {
     if (!tracks.length) return
     const p = await this.ensure()
     this.state = { ...this.state, tracks: [tracks[0], ...shuffle(tracks.slice(1))], index: 0, query, playing: true }
-    p.setVolume(this.ducked ? Math.round(this.state.volume * 0.25) : this.state.volume)
+    p.setVolume(this.ducked ? Math.round(this.state.volume * 0.12) : this.state.volume)
     p.loadVideoById(this.state.tracks[0].id)
     this.emit()
   }
@@ -137,8 +148,8 @@ export class JarvisMusic {
     if (on === this.ducked) return
     this.ducked = on
     if (!this.player) return
-    const from = on ? this.state.volume : Math.round(this.state.volume * 0.25)
-    const to = on ? Math.round(this.state.volume * 0.25) : this.state.volume
+    const from = on ? this.state.volume : Math.round(this.state.volume * 0.12)
+    const to = on ? Math.round(this.state.volume * 0.12) : this.state.volume
     let step = 0
     const t = window.setInterval(() => {
       step++
