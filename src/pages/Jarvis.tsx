@@ -6,6 +6,7 @@ import { useAppStore } from '@/lib/store'
 import { primeSpeech, listen, canListen, type ListenHandle } from '@/lib/voice'
 import { speakJarvis, stopJarvis, primeAudio, voiceLevel, startWake, resetVoiceProblems, JARVIS_VOICES, savedJarvisVoice, saveJarvisVoice, type WakeHandle, type VoiceProblem } from '@/lib/jarvis-audio'
 import Reactor, { type ReactorState } from '@/components/jarvis/Reactor'
+import AgentAvatar, { LOOKS, type AgentKey } from '@/components/jarvis/AgentAvatar'
 import CountUp from '@/components/ui/CountUp'
 
 type Hud = {
@@ -20,6 +21,7 @@ type Hud = {
   active_clients: number; prospects: number; leads_contacted: number; emails_to_approve: number
   events: { title: string; when: string; start: string | null }[]
   activity: { text: string; at: string }[]
+  team?: { id: AgentKey; name: string; role: string; count: number; headline: string; done: string[]; stats: Record<string, string | number> }[]
 }
 type Turn = { role: 'user' | 'assistant'; content: string }
 type VoiceStatus = { configured: boolean; ok?: boolean; tier?: string | null; used?: number | null; limit?: number | null; from_env?: boolean } | null
@@ -28,7 +30,8 @@ const PREF = 'gth_jarvis_prefs'
 const loadPrefs = () => { try { return { wake: true, greet: true, ...JSON.parse(localStorage.getItem(PREF) || '{}') } } catch { return { wake: true, greet: true } } }
 const savePrefs = (p: any) => { try { localStorage.setItem(PREF, JSON.stringify(p)) } catch { /* private mode */ } }
 
-const SUGGESTIONS = ['Recap today', "What's on my calendar today?", "What's outstanding today?", "What's our MRR since starting?"]
+const SHORT_ROLE: Record<string, string> = { fatima: 'Calendar', amara: 'Money', carlos: 'Creative', leo: 'Outreach', nia: 'Inbox', kenji: 'Websites', zara: 'Client ops' }
+const SUGGESTIONS = ['Recap today', "What's on my calendar today?", "What's outstanding today?", "What's our MRR since starting?", 'What did the team do this week?']
 const PROBLEM: Record<string, string> = {
   no_key: 'Using the device voice. Add your ElevenLabs key in settings for the Jarvis voice.',
   bad_key: 'ElevenLabs rejected the saved key. Paste a new one in settings.',
@@ -86,6 +89,7 @@ export default function Jarvis() {
   const [keyMsg, setKeyMsg] = useState('')
   const [wakeOn, setWakeOn] = useState(false)
   const [clock, setClock] = useState(new Date())
+  const [agentOpen, setAgentOpen] = useState<AgentKey | null>(null)
   const tick = Math.floor(clock.getTime() / 7000)
   const wakeRef = useRef<WakeHandle | null>(null)
   const listenRef = useRef<ListenHandle | null>(null)
@@ -249,6 +253,10 @@ export default function Jarvis() {
     if (k === 'wake') { if (v && state !== 'boot') startWakeWord(); if (!v) stopWakeWord() }
   }
 
+  const talkingAbout = useMemo(() => {
+    const t = `${heard} ${answer}`.toLowerCase()
+    return (hud?.team || []).filter(a => new RegExp(`\\b${a.name.toLowerCase()}\\b`).test(t)).map(a => a.id)
+  }, [heard, answer, hud])
   const statusLabel = state === 'boot' ? 'Standing by' : state === 'armed' ? 'Listening' : state === 'listening' ? 'Listening' : state === 'thinking' ? 'Checking the Command Center' : state === 'speaking' ? 'Speaking' : wakeOn ? 'Say "Hey Jarvis"' : 'Tap the mic or press space'
   const parts = chunk.parts.length ? chunk.parts : answer ? [answer] : []
   const maxMonth = useMemo(() => Math.max(1, ...(hud?.monthly || []).map(m => m.collected)), [hud])
@@ -283,6 +291,18 @@ export default function Jarvis() {
         <Kpi label="Emails to approve" value={hud?.emails_to_approve} tone={hud?.emails_to_approve ? 'hot' : ''} />
         <Kpi label={hud ? `Active clients · ${hud.prospects} prospects` : 'Active clients'} value={hud?.active_clients} />
       </section>
+
+      <nav className="jv-team" aria-label="Your AI team">
+        <span className="jv-team-l">Team</span>
+        {(hud?.team || []).map(a => (
+          <button key={a.id} className={`jv-agent ${talkingAbout.includes(a.id) ? 'is-on' : ''} ${agentOpen === a.id ? 'is-open' : ''}`} style={{ ['--ag' as any]: LOOKS[a.id].accent }} onClick={() => setAgentOpen(o => (o === a.id ? null : a.id))} title={`${a.name} · ${a.role}`}>
+            <AgentAvatar agent={a.id} size={38} speaking={talkingAbout.includes(a.id) && state === 'speaking'} />
+            <span className="jv-agent-t"><b>{a.name}</b><em>{SHORT_ROLE[a.id] || a.role}</em></span>
+            <i className="jv-agent-n">{a.count}</i>
+          </button>
+        ))}
+        {!hud && <div className="jv-skel is-row"><i /><i /><i /></div>}
+      </nav>
 
       <main className="jv-main">
         <aside className="jv-col">
@@ -370,6 +390,25 @@ export default function Jarvis() {
         )}
         {hudErr && <p className="jv-err jv-hud-err">{hudErr}</p>}
       </footer>
+
+      {agentOpen && hud?.team && (() => {
+        const a = hud.team.find(x => x.id === agentOpen)!
+        const look = LOOKS[a.id]
+        const stats = Object.entries(a.stats).filter(([, v]) => v !== 0 && v !== '$0')
+        return (
+          <div className="jv-agent-sheet" role="dialog" aria-label={`${a.name}, ${a.role}`} style={{ ['--ag' as any]: look.accent }}>
+            <button className="jv-icon jv-agent-x" onClick={() => setAgentOpen(null)} aria-label="Close"><X size={15} /></button>
+            <div className="jv-agent-hero">
+              <AgentAvatar agent={a.id} size={112} ring speaking={talkingAbout.includes(a.id) && state === 'speaking'} />
+              <div><h3>{a.name}</h3><p>{a.role}</p><span>{a.count} {a.count === 1 ? 'action' : 'actions'} this week</span></div>
+            </div>
+            {stats.length > 0 && <div className="jv-agent-stats">{stats.slice(0, 4).map(([k, v]) => <div key={k}><b>{String(v)}</b><em>{k.replace(/_/g, ' ')}</em></div>)}</div>}
+            <h4>This week</h4>
+            {a.done.length ? <ul className="jv-agent-log">{a.done.map((d, i) => <li key={i}>{d}</li>)}</ul> : <p className="jv-hint">Nothing logged for {a.name} yet this week.</p>}
+            <button className="jv-agent-ask" disabled={state === 'boot'} onClick={() => { primeAudio(); ask(`What has ${a.name} done this week?`) }}><Mic size={14} /> Ask Jarvis about {a.name}</button>
+          </div>
+        )
+      })()}
 
       {settings && (
         <div className="jv-settings" role="dialog" aria-label="Jarvis settings">

@@ -113,6 +113,7 @@ async function resolveClient(userId: string, ref: any, required = true, strict =
 
 import { priceEstimate, RATE_CARD_TEXT } from './rate-card'
 import { businessRecap, recurringRevenue, growth, type Period } from './recap'
+import { agentReport } from './team'
 
 async function logActivity(userId: string, type: string, description: string, entity?: string, entityId?: string | null) {
   await getAdminClient().from('activity_log').insert({ user_id: userId, type, entity: entity || null, entity_id: entityId || null, description: description.slice(0, 500), timestamp: new Date().toISOString() }).then(() => {}, () => {})
@@ -319,6 +320,12 @@ export const TOOLS = [
     name: 'revenue_stats',
     description: 'Recurring revenue and growth. right_now.mrr is ONLY money billed every month (monthly retainers and monthly hosting), with monthly_by_client. Hosting paid once a year is NOT MRR: it is in yearly_hosting with renewal dates. annual_recurring = MRR x 12 plus yearly hosting. since_start: paid invoices each month since the first invoice, total and best month. Use for "what\'s our MRR", "recurring revenue by client", "how much have we made since starting". When asked about MRR, never call yearly hosting monthly revenue.',
     inputSchema: { type: 'object', properties: {} },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'agent_report',
+    description: 'Omar\'s AI agent team and what each one did. The team: Fatima (calendar and scheduling), Amara (invoices and money), Carlos (content and creative: design, ad creative, video, copy), Leo (leads and outreach), Nia (inbox and replies), Kenji (websites and builds), Zara (client ops and CRM: tasks, projects, agreements). Give agent (a name) and period to hear what that agent did, from real CRM records. Leave agent empty for the whole team. Use for "what has Fatima done this week", "what did my team do today".',
+    inputSchema: { type: 'object', properties: { agent: { type: 'string' }, period: { type: 'string', enum: ['today', 'yesterday', 'week', 'last_week', 'month', 'last_month'] } } },
     annotations: { readOnlyHint: true },
   },
   {
@@ -887,6 +894,7 @@ export async function callTool(userId: string, name: string, args: Args) {
     case 'update_client': return updateClient(userId, args)
     case 'add_client': return addClient(userId, args)
     case 'list_invoices': return listInvoices(userId, args)
+    case 'agent_report': return agentReport(userId, str(args.agent, 40), (['today', 'yesterday', 'week', 'last_week', 'month', 'last_month'].includes(String(args.period)) ? args.period : 'week') as Period)
     case 'business_recap': return businessRecap(userId, (['today', 'yesterday', 'week', 'last_week', 'month', 'last_month', 'year', 'all'].includes(String(args.period)) ? args.period : 'today') as Period)
     case 'revenue_stats': { const [now, since] = await Promise.all([recurringRevenue(userId), growth(userId)]); return { right_now: now, since_start: since } }
     case 'start_work': return startWork(userId, args)

@@ -3,6 +3,7 @@
 // right now, and how monthly revenue has grown since the first invoice.
 import { getAdminClient } from './supabase-admin'
 import { listEvents } from './calendar-server'
+import { teamReports } from './team'
 
 const TZ = 'America/Edmonton'
 const dayOf = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d)
@@ -169,6 +170,7 @@ export async function hudData(userId: string) {
   const nm = new Map((names || []).map(c => [c.id, c.name]))
   let events: any[] = []
   try { events = await listEvents(userId, t, t) } catch { /* not connected */ }
+  const team = await teamReports(userId, 'week').catch(() => [])
   const open = (tasks || []).filter(x => !(x.tags || '').includes('waiting'))
   return {
     today: t,
@@ -192,5 +194,6 @@ export async function hudData(userId: string) {
     prospects: (names || []).filter(c => c.status === 'prospect').length,
     events: events.map(e => ({ title: e.title, when: e.when, start: e.start || null })),
     activity: (acts || []).map(a => ({ text: a.description.slice(0, 140), at: a.timestamp })),
+    team: team.map(x => ({ id: x.agent, name: x.name, role: x.role, count: x.count, headline: x.headline, done: x.done, stats: x.stats })),
   }
 }
