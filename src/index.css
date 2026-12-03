@@ -4825,3 +4825,7 @@ button.brf-goal:hover { border-color: var(--color-border-hard); }
 .jv-oil-today span { display: flex; flex-direction: column; }
 .jv-oil-today em { font-style: normal; font-size: 11px; opacity: .55; }
 @media (max-width: 900px) { .jv-chip-oil, .jv-chip-btn { display: none; } }
+.jv-pets { display: flex; gap: 12px; align-items: baseline; margin: 0 0 8px; padding: 7px 10px; border-radius: 10px; background: rgba(90,170,255,.06); border: 1px solid var(--jv-line); font-size: 12.5px; }
+.jv-pets b { flex: none; min-width: 52px; font-weight: 600; color: var(--jv-cyan); }
+.jv-pets span { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.jv-pets em { font-style: normal; font-size: 11px; opacity: .55; }

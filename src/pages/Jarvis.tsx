@@ -65,6 +65,8 @@ export function isCloser(q: string) {
 }
 const CLOSER_REPLIES = ['Anytime, sir.', "You're welcome. I'll be here.", 'Very good, sir.', 'Of course. Standing by.', 'Glad to help.']
 
+/** Daily routines (Snax and Opie) show as one line, not five rows. */
+const isRoutine = (t: string) => /^(snax|opie)\b/i.test(t || '')
 const SHORT_ROLE: Record<string, string> = { fatima: 'Executive Assistant', amara: 'Finance Director', carlos: 'Creative Director', leo: 'Business Development', nia: 'Communications', kenji: 'Technical Director', zara: 'Account Director' }
 const SUGGESTIONS = ['Recap today', 'Are the Oilers playing tonight?', 'Play some Drake', "What's on my calendar today?", "What's outstanding today?", 'Break down revenue for the last 60 days', "What's our MRR?", 'What did the team do this week?']
 const PROBLEM: Record<string, string> = {
@@ -508,14 +510,15 @@ export default function Jarvis() {
 
       <main className="jv-main">
         <aside className="jv-col">
-          <Panel label="Today" to={() => go('calendar')} meta={hud ? `${hud.events.length} on calendar` : ''}>
+          <Panel label="Today" to={() => go('calendar')} meta={hud ? `${hud.events.filter(e => !isRoutine(e.title)).length} on calendar` : ''}>
             {hud?.oilers?.today && !hud.oilers.today.result && <p className="jv-oil-today"><b>{new Date(hud.oilers.today.start).toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Edmonton' }).replace('a.m.', 'am').replace('p.m.', 'pm')}</b><span>Oilers {hud.oilers.today.home ? 'vs' : 'at'} {hud.oilers.today.opponent}{hud.oilers.today.tv.length ? <em>{hud.oilers.today.tv.join(', ')}</em> : null}</span></p>}
-            {!hud ? <Skel /> : hud.events.length ? (
-              <ul className="jv-list">{hud.events.slice(0, 5).map((e, i) => {
-                const nextIdx = hud.events.findIndex(x => x.start && new Date(x.start).getTime() > clock.getTime() - 30 * 60000)
+            {(() => { if (!hud) return null; const pets = hud.events.filter(e => isRoutine(e.title)); const nx = pets.find(e => e.start && new Date(e.start).getTime() > clock.getTime() - 10 * 60000); return nx ? <p className="jv-pets"><b>{timeOf(nx.start, nx.when)}</b><span>{nx.title}<em>{countdown(nx.start!, clock)}</em></span></p> : null })()}
+            {!hud ? <Skel /> : hud.events.filter(e => !isRoutine(e.title)).length ? (
+              <ul className="jv-list">{hud.events.filter(e => !isRoutine(e.title)).slice(0, 5).map((e, i, evs) => {
+                const nextIdx = evs.findIndex(x => x.start && new Date(x.start).getTime() > clock.getTime() - 30 * 60000)
                 return <li key={i} className={i === nextIdx ? 'is-next' : e.start && new Date(e.start).getTime() < clock.getTime() - 30 * 60000 ? 'is-past' : ''}><b>{timeOf(e.start, e.when)}</b><span>{e.title}{i === nextIdx && e.start && <em className="jv-count">{countdown(e.start, clock)}</em>}</span></li>
               })}</ul>
-            ) : <p className="jv-quiet">Nothing on the calendar today.</p>}
+            ) : <p className="jv-quiet">No meetings today.</p>}
           </Panel>
           <Panel label="Needs you" to={() => go('tasks')} meta={hud ? `${hud.needs_you_count} due today` : ''}>
             {!hud ? <Skel /> : hud.needs_you.length || hud.finance_alerts?.length ? <>
