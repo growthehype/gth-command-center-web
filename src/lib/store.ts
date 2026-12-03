@@ -192,7 +192,7 @@ interface AppStore {
 /** Merged pages open inside their new home; retired pages fall back to the closest one. */
 export const PAGE_ALIASES: Record<string, [string, string | null]> = {
   contacts: ['clients', 'contacts'],
-  jarvis: ['claudia', null],
+  claudia: ['jarvis', null],
   meetings: ['calendar', 'meetings'],
   profitability: ['financials', 'profitability'],
   'email-templates': ['templates', 'email'],
@@ -221,7 +221,7 @@ export const useAppStore = create<AppStore>((set) => ({
       clients: [], tasks: [], projects: [], invoices: [], leads: [], events: [],
       campaigns: [], contacts: [], meetings: [], services: [], templates: [],
       goals: [], activity: [], credentials: [], sops: [], timeEntries: [],
-      settings: {}, runningTimer: null, currentPage: 'claudia', pageTab: null,
+      settings: {}, runningTimer: null, currentPage: 'jarvis', pageTab: null,
     })
   },
 
@@ -253,7 +253,7 @@ export const useAppStore = create<AppStore>((set) => ({
   settings: {},
   dataLoaded: false,
 
-  currentPage: 'claudia', pageTab: null,
+  currentPage: 'jarvis', pageTab: null,
   selectedClientId: null,
   clientWindowId: null,
   selectedProjectId: null,

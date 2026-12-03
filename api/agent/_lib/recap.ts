@@ -1,4 +1,4 @@
-// Business recaps for the voice assistant (Claudia) and the Claude connector:
+// Business recaps for the voice assistant (Jarvis) and the Claude connector:
 // what happened in a period (wins, money in, work done, time), recurring revenue
 // right now, and how monthly revenue has grown since the first invoice.
 import { getAdminClient } from './supabase-admin'
@@ -150,7 +150,7 @@ export async function businessRecap(userId: string, period: Period = 'today') {
   }
 }
 
-/** Everything the Claudia screen shows, in one call. */
+/** Everything the Jarvis screen shows, in one call. */
 export async function hudData(userId: string) {
   const sb = getAdminClient()
   const t = dayOf(new Date())
@@ -195,6 +195,8 @@ export async function hudData(userId: string) {
     events: events.map(e => ({ title: e.title, when: e.when, start: e.start || null })),
     activity: (acts || []).map(a => ({ text: a.description.slice(0, 140), at: a.timestamp })),
     revenue_months: (await revenueByMonth(userId, 3).catch(() => ({ months: [] }))).months,
+    contracts: await projectBalances(userId).catch(() => null),
+    finance_alerts: await financeAlerts(userId).catch(() => []),
     team: team.map(x => ({ id: x.agent, name: x.name, role: x.role, count: x.count, headline: x.headline, done: x.done, stats: x.stats })),
   }
 }
@@ -251,4 +253,59 @@ export async function revenueByMonth(userId: string, months = 3) {
     })
   }
   return { months: out, note: 'Totals include GST and count every invoice dated in that month that was sent or paid (projects, retainers and hosting). Drafts never sent are listed separately and not counted.' }
+}
+
+/**
+ * Contract balances: for each project with a contract value, how much has been
+ * invoiced and paid, what is drafted but not sent, and what is still to bill
+ * (e.g. the second 50% due at launch).
+ */
+export async function projectBalances(userId: string) {
+  const sb = getAdminClient()
+  const [{ data: projects }, { data: clients }] = await Promise.all([
+    sb.from('projects').select('id, title, status, client_id, contract_total, balance_due_when').eq('user_id', userId).not('contract_total', 'is', null),
+    sb.from('clients').select('id, name').eq('user_id', userId),
+  ])
+  const nm = new Map((clients || []).map(c => [c.id, c.name]))
+  const ids = (projects || []).map(p => p.id)
+  const { data: invs } = ids.length ? await sb.from('invoices').select('num, amount, status, project_id').in('project_id', ids) : { data: [] as any[] }
+  const r = (n: number) => Math.round(n * 100) / 100
+  const rows = (projects || []).map(p => {
+    const mine = (invs || []).filter(i => i.project_id === p.id)
+    const total = Number(p.contract_total)
+    const invoiced = r(mine.filter(i => i.status !== 'draft').reduce((s, i) => s + Number(i.amount), 0))
+    const paid = r(mine.filter(i => i.status === 'paid').reduce((s, i) => s + Number(i.amount), 0))
+    const drafted = r(mine.filter(i => i.status === 'draft').reduce((s, i) => s + Number(i.amount), 0))
+    return {
+      client: nm.get(p.client_id) || 'Client', project: p.title, status: p.status, contract_total: total,
+      paid, owing: r(invoiced - paid), drafted, still_to_bill: r(Math.max(0, total - invoiced - drafted)),
+      balance_due_when: p.balance_due_when || null, invoices: mine.map(i => `${i.num} (${i.status})`),
+      pct_paid: total ? Math.round((paid / total) * 100) : 0,
+    }
+  }).sort((a, b) => (b.still_to_bill + b.owing + b.drafted) - (a.still_to_bill + a.owing + a.drafted))
+  const sum = (k: 'paid' | 'owing' | 'drafted' | 'still_to_bill' | 'contract_total') => r(rows.reduce((s, x) => s + x[k], 0))
+  return { projects: rows, totals: { contract_value: sum('contract_total'), paid: sum('paid'), owing: sum('owing'), drafted_not_sent: sum('drafted'), still_to_bill: sum('still_to_bill') }, note: 'Amounts include GST. Only projects with a contract value are listed; set one with set_project_contract.' }
+}
+
+/** Money things that need Omar: drafts waiting to go out, balances ready to bill, late invoices. */
+export async function financeAlerts(userId: string) {
+  const sb = getAdminClient()
+  const t = dayOf(new Date())
+  const [{ data: drafts }, { data: late }, { data: clients }, bal] = await Promise.all([
+    sb.from('invoices').select('num, amount, client_id, sent_date, created_at').eq('user_id', userId).eq('status', 'draft').order('created_at'),
+    sb.from('invoices').select('num, amount, client_id, due_date').eq('user_id', userId).in('status', ['sent', 'overdue']).lt('due_date', t),
+    sb.from('clients').select('id, name').eq('user_id', userId),
+    projectBalances(userId),
+  ])
+  const nm = new Map((clients || []).map(c => [c.id, c.name]))
+  const money = (n: number) => '$' + Number(n).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  const out: { text: string; client: string | null; kind: string }[] = []
+  for (const d of drafts || []) {
+    const age = Math.floor((Date.now() - new Date(d.created_at).getTime()) / 86400000)
+    if (d.sent_date && d.sent_date > t) continue // dated for later (e.g. next month's hosting)
+    out.push({ text: `Send invoice ${d.num} (${money(Number(d.amount))})${age >= 2 ? `, drafted ${age} days ago` : ''}`, client: nm.get(d.client_id) || null, kind: 'draft' })
+  }
+  for (const l of late || []) out.push({ text: `Invoice ${l.num} (${money(Number(l.amount))}) is past its due date`, client: nm.get(l.client_id) || null, kind: 'late' })
+  for (const p of bal.projects) if (p.still_to_bill > 0 && (p.status === 'done' || p.status === 'review')) out.push({ text: `Bill the remaining ${money(p.still_to_bill)} ${p.balance_due_when ? p.balance_due_when.replace(/^at /, 'now that it is at ') : ''} (${p.project})`.replace(/\s+/g, ' '), client: p.client, kind: 'balance' })
+  return out
 }

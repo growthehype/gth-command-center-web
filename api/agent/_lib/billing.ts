@@ -1,4 +1,4 @@
-// Billing intelligence for Claudia and the Claude connector.
+// Billing intelligence for Jarvis and the Claude connector.
 // billingCheck lines a client's invoices up against the Interac e-Transfers in
 // Omar's Gmail, so it can say "Primo paid you 4 times but only 1 invoice is on
 // file" or "JC03 was paid but is still a draft". createInvoices fills the gaps;

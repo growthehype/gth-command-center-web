@@ -90,7 +90,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(200).json({ ok: true, id: row.id, attachment: part.filename, bytes: bytes.length })
     }
     // File a document on a client (base64), with its text and a short summary for Claude
-    // Self-check: billing check for a client and the PDFs Claudia would attach (nothing is emailed)
+    // Self-check: billing check for a client and the PDFs Jarvis would attach (nothing is emailed)
     // Draft (never send) an invoice email from Omar's Gmail, proofread by Amara
     if (body.draftInvoiceEmail) {
       const { emailInvoices } = await import('./agent/_lib/billing')

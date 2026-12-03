@@ -112,7 +112,7 @@ async function resolveClient(userId: string, ref: any, required = true, strict =
 }
 
 import { priceEstimate, RATE_CARD_TEXT } from './rate-card'
-import { businessRecap, recurringRevenue, growth, revenueByMonth, type Period } from './recap'
+import { businessRecap, recurringRevenue, growth, revenueByMonth, projectBalances, type Period } from './recap'
 import { agentReport } from './team'
 import { billingCheck, createInvoices, emailInvoices } from './billing'
 
@@ -339,6 +339,21 @@ export const TOOLS = [
     description: 'All revenue month by month, not only recurring: every invoice sent or paid in each month, the total, how much is paid and still owing, recurring (retainers and hosting) versus project work, and a breakdown by client. Use for "what did we bring in the last 60 days", "break down November", "revenue by month". months = how many months back including this one (default 3).',
     inputSchema: { type: 'object', properties: { months: { type: 'number' } } },
     annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'project_balances',
+    description: 'Contract balances for projects: contract value, paid so far, owing, drafted but not sent, and what is still to bill (e.g. "the remaining $2,598.75 is due at website launch"). Use for "what do clients still owe us", "what is left to bill on Tetz", "deposits and balances".',
+    inputSchema: { type: 'object', properties: {} },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'set_project_contract',
+    description: 'Record a project\'s contract value and when the balance is billed, and link its invoices, when Omar says something like "Banwest\'s website is $6,000 plus GST, 50% deposit paid, rest at launch". amount is the contract value; plus_gst true when he says "plus GST" (adds 5%). invoices: numbers already sent for this project (e.g. the deposit). Confirm back the total and what is left to bill.',
+    inputSchema: { type: 'object', properties: {
+      client: { type: 'string' }, project: { type: 'string', description: 'Project title or part of it (the client\'s active project if only one)' },
+      amount: { type: 'number' }, plus_gst: { type: 'boolean' }, balance_due_when: { type: 'string', description: 'e.g. "at website launch"' },
+      invoices: { type: 'array', items: { type: 'string' } },
+    }, required: ['client', 'amount'] },
   },
   {
     name: 'billing_check',
@@ -597,6 +612,28 @@ async function addClient(userId: string, a: Args) {
   if (error) throw new ToolError(error.message)
   await logActivity(userId, 'client', `Client added: ${name}`, 'client', data.id)
   return { created: true, client: data }
+}
+
+async function setProjectContract(userId: string, a: Args) {
+  const sb = getAdminClient()
+  const c = await resolveClient(userId, a.client)
+  const { data: ps } = await sb.from('projects').select('id, title, status').eq('user_id', userId).eq('client_id', c.id).order('updated_at', { ascending: false })
+  const open = (ps || []).filter(p => p.status !== 'done')
+  const want = str(a.project, 200).toLowerCase()
+  const p = want ? (ps || []).find(x => x.title.toLowerCase().includes(want)) : open.length === 1 ? open[0] : null
+  if (!p) throw new ToolError(`Which project? ${c.name} has: ${(ps || []).map(x => x.title).join('; ') || 'no projects (add one with save_project first)'}`)
+  const amount = Number(a.amount)
+  if (!(amount > 0)) throw new ToolError('amount must be above 0')
+  const total = Math.round(amount * (a.plus_gst ? 1.05 : 1) * 100) / 100
+  await sb.from('projects').update({ contract_total: total, balance_due_when: str(a.balance_due_when, 160) || null, updated_at: new Date().toISOString() }).eq('id', p.id)
+  const linked: string[] = []
+  for (const n of Array.isArray(a.invoices) ? a.invoices : []) {
+    const { data } = await sb.from('invoices').update({ project_id: p.id }).eq('user_id', userId).eq('client_id', c.id).ilike('num', String(n).trim()).select('num')
+    if (data?.length) linked.push(data[0].num)
+  }
+  await logActivity(userId, 'update', `${c.name}: contract for "${p.title}" set to ${money(total)}${a.balance_due_when ? `, balance ${a.balance_due_when}` : ''}`, 'project', p.id)
+  const all = await projectBalances(userId)
+  return { saved: true, project: p.title, linked_invoices: linked, balance: all.projects.find(x => x.project === p.title && x.client === c.name) || null }
 }
 
 async function updateInvoice(userId: string, a: Args) {
@@ -974,6 +1011,8 @@ export async function callTool(userId: string, name: string, args: Args) {
     case 'add_client': return addClient(userId, args)
     case 'list_invoices': return listInvoices(userId, args)
     case 'update_invoice': return updateInvoice(userId, args)
+    case 'project_balances': return projectBalances(userId)
+    case 'set_project_contract': return setProjectContract(userId, args)
     case 'revenue_by_month': return revenueByMonth(userId, Number(args.months) || 3)
     case 'billing_check': { const c = await resolveClient(userId, args.client); try { return await billingCheck(userId, c) } catch (e: any) { throw new ToolError(e.message) } }
     case 'create_invoices': { const c = await resolveClient(userId, args.client); try { return { created: await createInvoices(userId, c, Array.isArray(args.items) ? args.items : []) } } catch (e: any) { throw new ToolError(e.message) } }

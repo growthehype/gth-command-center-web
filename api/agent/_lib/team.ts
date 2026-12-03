@@ -1,7 +1,7 @@
 // The GTH agent team. Each agent is a named owner for one part of the work the
 // CRM and Claude already do; its report is built from real CRM records for the
-// period (nothing is made up). Claudia answers "what has Fatima done this week?"
-// with agent_report, and the Claudia screen shows the team with live counts.
+// period (nothing is made up). Jarvis answers "what has Fatima done this week?"
+// with agent_report, and the Jarvis screen shows the team with live counts.
 import { getAdminClient } from './supabase-admin'
 import { periodRange, type Period } from './recap'
 import { listEvents } from './calendar-server'

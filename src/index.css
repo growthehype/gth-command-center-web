@@ -4729,3 +4729,29 @@ button.brf-goal:hover { border-color: var(--color-border-hard); }
 .jv-rev-list li { padding: 7px 0; }
 .jv-more.is-flush { padding-left: 0; }
 .jv-note.is-left { text-align: left; margin-top: 6px; font-size: 11.5px; }
+
+/* Jarvis: money alerts, pending drafts, contracts */
+.jv-list.is-money li { cursor: pointer; }
+.jv-list.is-money b { display: inline-flex; align-items: center; gap: 6px; color: #F5C451 !important; }
+.jv-list.is-money b svg { border-radius: 50%; flex: none; }
+.jv-list.is-money + .jv-list li:first-child { border-top: 1px solid rgba(255,255,255,.06); padding-top: 8px; }
+.jv-rev-pending { margin-top: 10px; padding: 10px 12px; border: 1px dashed rgba(226,176,74,.35); border-radius: 10px; }
+.jv-rev-pending span { display: block; font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: rgba(226,176,74,.9); margin-bottom: 6px; }
+.jv-rev-pending p { display: flex; gap: 8px; align-items: baseline; font-size: 12px; color: var(--jv-dim); padding: 2px 0; }
+.jv-rev-pending p b { color: var(--jv-ink); font-weight: 600; }
+.jv-rev-pending p em { margin-left: auto; font-style: normal; color: var(--jv-ink); font-variant-numeric: tabular-nums; }
+.jv-con { display: flex; flex-direction: column; }
+.jv-con li { padding: 10px 0; border-top: 1px solid rgba(255,255,255,.06); }
+.jv-con li:first-child { border-top: 0; padding-top: 0; }
+.jv-con-top { display: flex; justify-content: space-between; gap: 12px; font-size: 12.5px; }
+.jv-con-top span { min-width: 0; }
+.jv-con-top em { display: block; font-style: normal; font-size: 11px; color: var(--jv-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jv-con-top b { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; }
+.jv-con-bar { position: relative; height: 4px; margin: 8px 0 6px; border-radius: 3px; background: rgba(255,255,255,.07); overflow: hidden; }
+.jv-con-bar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--jv-cyan); border-radius: 3px; }
+.jv-con-bar s { position: absolute; top: 0; bottom: 0; background: rgba(226,176,74,.6); text-decoration: none; }
+.jv-con p { font-size: 11.5px; color: var(--jv-dim); line-height: 1.45; }
+.jv-con p strong { color: var(--jv-ink); font-weight: 600; }
+.jv-panel header > span, .jv-panel-link { white-space: nowrap; }
+.jv-panel header { align-items: center; }
+.jv-panel-link { justify-content: flex-start; text-align: left; }

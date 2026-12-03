@@ -22,13 +22,15 @@ type Hud = {
   events: { title: string; when: string; start: string | null }[]
   activity: { text: string; at: string }[]
   revenue_months?: { month: string; label: string; total: number; paid: number; owing: number; recurring: number; projects: number; invoices: number; by_client: { client: string; total: number; paid: number; kind: string; invoices: string[] }[]; drafts_not_sent: { num: string; client: string | null; amount: number }[] }[]
+  contracts?: { projects: { client: string; project: string; status: string; contract_total: number; paid: number; owing: number; drafted: number; still_to_bill: number; balance_due_when: string | null; pct_paid: number }[]; totals: { contract_value: number; paid: number; owing: number; drafted_not_sent: number; still_to_bill: number } } | null
+  finance_alerts?: { text: string; client: string | null; kind: string }[]
   team?: { id: AgentKey; name: string; role: string; count: number; headline: string; done: string[]; stats: Record<string, string | number> }[]
 }
 type Turn = { role: 'user' | 'assistant'; content: string }
 type VoiceStatus = { configured: boolean; ok?: boolean; tier?: string | null; used?: number | null; limit?: number | null; from_env?: boolean } | null
 
-const PREF = 'gth_claudia_prefs'
-const loadPrefs = () => { try { return { wake: true, greet: true, ...JSON.parse(localStorage.getItem(PREF) || '{}') } } catch { return { wake: true, greet: true } } }
+const PREF = 'gth_jarvis_prefs_v2'
+const loadPrefs = () => { try { return { wake: true, ...JSON.parse(localStorage.getItem(PREF) || '{}') } } catch { return { wake: true } } }
 const savePrefs = (p: any) => { try { localStorage.setItem(PREF, JSON.stringify(p)) } catch { /* private mode */ } }
 
 const SECTIONS: [string, string, any][] = [
@@ -45,7 +47,7 @@ const NAV_WORDS: [RegExp, string][] = [
 ]
 /** "Open invoices", "take me to my clients", "show the calendar": go there without asking the server. */
 function navTarget(q: string): string | null {
-  const m = q.toLowerCase().replace(/^(hey |ok |okay )?claudia[,\s]*/, '').match(/^(?:please\s+)?(?:open|show(?: me)?|go to|take me to|pull up|bring up|switch to)\s+(?:the\s+|my\s+|our\s+)?([a-z &-]{3,30}?)(?:\s+(?:page|section|tab|screen))?[.!?]*$/)
+  const m = q.toLowerCase().replace(/^(hey |ok |okay )?(jarvis|claudia)[,\s]*/, '').match(/^(?:please\s+)?(?:open|show(?: me)?|go to|take me to|pull up|bring up|switch to)\s+(?:the\s+|my\s+|our\s+)?([a-z &-]{3,30}?)(?:\s+(?:page|section|tab|screen))?[.!?]*$/)
   if (!m) return null
   const hit = NAV_WORDS.find(([re]) => re.test(m[1]))
   return hit ? hit[1] : null
@@ -53,17 +55,17 @@ function navTarget(q: string): string | null {
 const SHORT_ROLE: Record<string, string> = { fatima: 'Executive Assistant', amara: 'Finance Director', carlos: 'Creative Director', leo: 'Business Development', nia: 'Communications', kenji: 'Technical Director', zara: 'Account Director' }
 const SUGGESTIONS = ['Recap today', "What's on my calendar today?", "What's outstanding today?", 'Break down revenue for the last 60 days', "What's our MRR?", 'What did the team do this week?']
 const PROBLEM: Record<string, string> = {
-  no_key: "Using the device voice. Add your ElevenLabs key in settings for Claudia's voice.",
+  no_key: "Using the device voice. Add your ElevenLabs key in settings for Jarvis's voice.",
   bad_key: 'ElevenLabs rejected the saved key. Paste a new one in settings.',
   out_of_credits: 'ElevenLabs credits are used up for this month. Using the device voice.',
-  voice_needs_plan: 'That voice needs a paid ElevenLabs plan. Pick Daniel or George, or upgrade.',
-  not_owner: "Claudia's voice is only set up for Omar's account.",
+  voice_needs_plan: 'Nathaniel needs a paid ElevenLabs plan, so Jarvis is using Daniel for now.',
+  not_owner: "Jarvis's voice is only set up for Omar's account.",
   tts_failed: 'ElevenLabs didn\'t answer. Using the device voice for now.',
 }
 
+const cents = (n: number) => '$' + Number(n).toLocaleString('en-CA', { minimumFractionDigits: Number.isInteger(Number(n)) ? 0 : 2, maximumFractionDigits: 2 })
 const money = (n: number) => '$' + Math.round(n).toLocaleString('en-CA')
 const timeOf = (iso: string | null, when: string) => iso ? new Date(iso).toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Edmonton' }).replace('a.m.', 'am').replace('p.m.', 'pm') : /all day/.test(when) ? 'All day' : when
-const greetingWord = () => { const h = Number(new Intl.DateTimeFormat('en-CA', { hour: 'numeric', hour12: false, timeZone: 'America/Edmonton' }).format(new Date())); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening' }
 
 const ago = (iso: string, now: Date) => { const m = Math.max(0, Math.round((now.getTime() - new Date(iso).getTime()) / 60000)); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago` }
 const shortDate = (d: string) => new Date(d + 'T12:00:00').toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })
@@ -91,7 +93,7 @@ async function api(body: any) {
 
 export default function Jarvis() {
   const store = useAppStore() as any
-  const [state, setState] = useState<ReactorState>('boot')
+  const [state, setState] = useState<ReactorState>('idle')
   const [hud, setHud] = useState<Hud | null>(null)
   const [hudErr, setHudErr] = useState('')
   const [heard, setHeard] = useState('')
@@ -111,6 +113,10 @@ export default function Jarvis() {
   const [clock, setClock] = useState(new Date())
   const [agentOpen, setAgentOpen] = useState<AgentKey | null>(null)
   const [menu, setMenu] = useState(false)
+  const [needsMic, setNeedsMic] = useState(false)
+  const voiceOn = useRef(false)
+  const audioOk = useRef(false)
+  const pendingSay = useRef('')
   const [revMonth, setRevMonth] = useState('')
   const tick = Math.floor(clock.getTime() / 7000)
   const wakeRef = useRef<WakeHandle | null>(null)
@@ -122,7 +128,7 @@ export default function Jarvis() {
   stateRef.current = state
 
   const close = useCallback(() => store.setCurrentPage?.('home'), [store])
-  /** Leave Claudia for a CRM section. */
+  /** Leave Jarvis for a CRM section. */
   const go = useCallback((page: string) => { stopJarvis(); store.setCurrentPage?.(page) }, [store])
 
   const loadHud = useCallback(() => api({ mode: 'hud' }).then(setHud).then(() => setHudErr('')).catch(e => setHudErr(e.message)), [])
@@ -170,9 +176,12 @@ export default function Jarvis() {
       onChunk: (i, parts) => setChunk({ i, parts }),
       onProblem: p => setNote(PROBLEM[p as Exclude<VoiceProblem, ''>] || ''),
     })
+    if (r === 'blocked') { pendingSay.current = text; setNote('Click anywhere once and Jarvis will read this out. (Browsers need one click before a page can play sound.)'); setChunk(c => ({ ...c, i: c.parts.length })); backToIdle(); return }
     if (r !== 'stopped') { setChunk(c => ({ ...c, i: c.parts.length })); backToIdle() }
   }, [voiceId, backToIdle])
 
+  const sayRef = useRef(say)
+  sayRef.current = say
   const halt = useCallback(() => {
     reqRef.current++
     stopJarvis()
@@ -191,7 +200,7 @@ export default function Jarvis() {
     const my = ++reqRef.current
     setError(''); setNote(n => (n.startsWith('Using the device') || n.startsWith('That voice') ? n : '')); setHeard(q); setAnswer(''); setChunk({ i: -1, parts: [] }); setState('thinking')
     try {
-      const j = await api({ question: q, persona: 'claudia', history, now: new Date().toLocaleString('en-CA', { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Edmonton' }) })
+      const j = await api({ question: q, persona: 'jarvis', history, now: new Date().toLocaleString('en-CA', { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Edmonton' }) })
       if (my !== reqRef.current) return
       setAnswer(j.answer)
       setHistory(h => [...h, { role: 'user' as const, content: q }, { role: 'assistant' as const, content: j.answer }].slice(-8))
@@ -231,25 +240,42 @@ export default function Jarvis() {
     })
   }
 
-  /** First tap: unlock audio and mic, then greet. */
-  const powerUp = async () => {
-    primeAudio(); primeSpeech()
-    setState('idle')
+  /** Turn on the mic meter and "Hey Jarvis". Runs on its own once the mic was allowed before. */
+  const activateVoice = useCallback(() => {
+    if (voiceOn.current) return
+    voiceOn.current = true
+    setNeedsMic(false)
     openMicMeter()
-    if (prefs.wake) startWakeWord()
-    if (prefs.greet) {
-      const h = hud
-      const bits: string[] = []
-      if (h) {
-        const today = h.events.length
-        bits.push(today ? `You have ${today} ${today === 1 ? 'meeting' : 'meetings'} today` : 'Your calendar is clear today')
-        bits.push(h.needs_you_count ? `and ${h.needs_you_count} ${h.needs_you_count === 1 ? 'thing needs' : 'things need'} you.` : 'and nothing urgent needs you.')
-      }
-      const line = `${greetingWord()}, Omar. All systems are online. ${bits.join(' ')}`.trim()
-      setAnswer(line); setHeard('')
-      await say(line)
+    if (loadPrefs().wake) startWakeWord()
+  }, [startWakeWord])
+
+  // No button to press: if the mic was allowed before, start listening for "Hey Jarvis" straight away
+  useEffect(() => {
+    let cancelled = false
+    const q = (navigator as any).permissions?.query?.({ name: 'microphone' })
+    if (!q) { setNeedsMic(true); return }
+    q.then((p: any) => {
+      if (cancelled) return
+      if (p.state === 'granted') activateVoice(); else setNeedsMic(true)
+      p.onchange = () => { if (p.state === 'granted') activateVoice() }
+    }).catch(() => setNeedsMic(true))
+    return () => { cancelled = true }
+  }, [activateVoice])
+
+  // Browsers only play sound after you have clicked or typed on the page once. The first
+  // click or key anywhere unlocks it, and anything Jarvis wanted to say is read out then.
+  useEffect(() => {
+    const unlock = () => {
+      primeAudio(); primeSpeech()
+      audioOk.current = true
+      const pending = pendingSay.current
+      pendingSay.current = ''
+      if (pending) { setNote(''); sayRef.current(pending) }
     }
-  }
+    window.addEventListener('pointerdown', unlock, { once: true })
+    window.addEventListener('keydown', unlock, { once: true })
+    return () => { window.removeEventListener('pointerdown', unlock); window.removeEventListener('keydown', unlock) }
+  }, [])
 
   // Keyboard: space to talk, Escape to stop or leave
   useEffect(() => {
@@ -270,41 +296,41 @@ export default function Jarvis() {
     try {
       const j = await api({ mode: 'set_key', key: clear ? '' : keyInput.trim() })
       setKeyInput(''); resetVoiceProblems(); setNote('')
-      setKeyMsg(j.saved ? 'Saved. Claudia will use your ElevenLabs voice.' : 'Key removed.')
+      setKeyMsg(j.saved ? 'Saved. Jarvis will use your ElevenLabs voice.' : 'Key removed.')
       api({ mode: 'voice_status' }).then(setVstatus).catch(() => {})
     } catch (e: any) { setKeyMsg(e.message) }
   }
-  const setPref = (k: 'wake' | 'greet', v: boolean) => {
+  const setPref = (k: 'wake', v: boolean) => {
     const p = { ...prefs, [k]: v }; setPrefs(p); savePrefs(p)
-    if (k === 'wake') { if (v && state !== 'boot') startWakeWord(); if (!v) stopWakeWord() }
+    if (k === 'wake') { if (v && voiceOn.current) startWakeWord(); if (!v) stopWakeWord() }
   }
 
   const talkingAbout = useMemo(() => {
     const t = `${heard} ${answer}`.toLowerCase()
     return (hud?.team || []).filter(a => new RegExp(`\\b${a.name.toLowerCase()}\\b`).test(t)).map(a => a.id)
   }, [heard, answer, hud])
-  const statusLabel = state === 'boot' ? 'Standing by' : state === 'armed' ? 'Listening' : state === 'listening' ? 'Listening' : state === 'thinking' ? 'Checking the Command Center' : state === 'speaking' ? 'Speaking' : wakeOn ? 'Say "Hey Claudia"' : 'Tap the mic or press space'
+  const statusLabel = state === 'boot' ? 'Standing by' : state === 'armed' ? 'Listening' : state === 'listening' ? 'Listening' : state === 'thinking' ? 'Checking the Command Center' : state === 'speaking' ? 'Speaking' : wakeOn ? 'Say "Hey Jarvis"' : 'Tap the mic or press space'
   const parts = chunk.parts.length ? chunk.parts : answer ? [answer] : []
   const maxMonth = useMemo(() => Math.max(1, ...(hud?.monthly || []).map(m => m.collected)), [hud])
   const usedPct = vstatus?.limit ? Math.min(100, Math.round(((vstatus.used || 0) / vstatus.limit) * 100)) : null
-  const voiceName = JARVIS_VOICES.find(v => v.id === voiceId)?.name || 'Lily'
+  const voiceName = JARVIS_VOICES.find(v => v.id === voiceId)?.name || 'Nathaniel'
   const date = clock.toLocaleDateString('en-CA', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'America/Edmonton' })
   const time = clock.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', second: '2-digit', timeZone: 'America/Edmonton' }).replace('a.m.', 'AM').replace('p.m.', 'PM')
 
   const screen = (
-    <div className={`jv is-${state}${(answer || heard) && state !== 'boot' ? ' has-dialog' : ''}`} role="dialog" aria-modal="true" aria-label="Claudia">
+    <div className={`jv is-${state}${(answer || heard) && state !== 'boot' ? ' has-dialog' : ''}`} role="dialog" aria-modal="true" aria-label="Jarvis">
       <div className="jv-grid" aria-hidden="true" />
       <header className="jv-top">
         <div className="jv-brand">
           <img src="/icons/gth-clear-192.png" alt="" className="jv-logo" />
-          <span className="jv-brand-t"><span className="jv-mark">Claudia</span><span className="jv-sub">Grow The Hype · Command Center</span></span>
+          <span className="jv-brand-t"><span className="jv-mark">Jarvis</span><span className="jv-sub">Grow The Hype · Command Center</span></span>
         </div>
         <div className="jv-clock"><span>{time}</span><em>{date}</em></div>
         <div className="jv-topr">
           <span className={`jv-chip ${vstatus?.configured && vstatus.ok !== false ? 'is-ok' : ''}`}><i />Voice · {vstatus?.configured && vstatus.ok !== false ? voiceName : 'Device'}</span>
           <span className={`jv-chip ${wakeOn ? 'is-ok' : ''}`}><i />Wake word · {wakeOn ? 'On' : 'Off'}</span>
           <button className="jv-icon" onClick={() => { setMenu(m => !m); setSettings(false) }} aria-label="Open a section" aria-expanded={menu}><LayoutGrid size={16} /></button>
-          <button className="jv-icon" onClick={() => { setSettings(s => !s); setMenu(false) }} aria-label="Claudia settings"><Settings2 size={16} /></button>
+          <button className="jv-icon" onClick={() => { setSettings(s => !s); setMenu(false) }} aria-label="Jarvis settings"><Settings2 size={16} /></button>
         </div>
       </header>
 
@@ -315,7 +341,7 @@ export default function Jarvis() {
         <Kpi label={hud?.unpaid.overdue ? `Awaiting payment · ${hud.unpaid.overdue} late` : 'Awaiting payment'} value={hud?.unpaid.total} money tone={hud?.unpaid.overdue ? 'warn' : ''} onClick={() => go('invoices')} />
         <Kpi label={hud?.drafts.count ? `Invoice drafts · ${money(hud.drafts.total)}` : 'Invoice drafts'} value={hud?.drafts.count} tone={hud?.drafts.count ? 'hot' : ''} onClick={() => go('invoices')} />
         <Kpi label="Emails to approve" value={hud?.emails_to_approve} tone={hud?.emails_to_approve ? 'hot' : ''} onClick={() => go('outreach')} />
-        <Kpi label={hud ? `Active clients · ${hud.prospects} prospects` : 'Active clients'} value={hud?.active_clients} onClick={() => go('clients')} />
+        <Kpi label="Still to collect" value={hud ? (hud.contracts?.totals.still_to_bill || 0) + hud.unpaid.total + hud.drafts.total : undefined} money tone="hot" onClick={() => go('invoices')} />
       </section>
 
       <nav className="jv-team" aria-label="Your AI team">
@@ -341,9 +367,10 @@ export default function Jarvis() {
             ) : <p className="jv-quiet">Nothing on the calendar today.</p>}
           </Panel>
           <Panel label="Needs you" to={() => go('tasks')} meta={hud ? `${hud.needs_you_count} due today` : ''}>
-            {!hud ? <Skel /> : hud.needs_you.length ? <>
-              <ul className="jv-list is-tasks">{hud.needs_you.slice(0, 3).map((t, i) => <li key={i} className={t.overdue ? 'is-late' : ''}><b>{t.overdue ? 'Late' : 'Today'}</b><span>{t.text}{t.client && <em>{t.client}</em>}</span></li>)}</ul>
-              {hud.needs_you_count > 3 && <p className="jv-more">+{hud.needs_you_count - 3} more</p>}
+            {!hud ? <Skel /> : hud.needs_you.length || hud.finance_alerts?.length ? <>
+              {!!hud.finance_alerts?.length && <ul className="jv-list is-tasks is-money">{hud.finance_alerts.slice(0, 2).map((t, i) => <li key={'m' + i} onClick={() => go('invoices')}><b><AgentAvatar agent="amara" size={18} />Money</b><span>{t.text}{t.client && <em>{t.client}</em>}</span></li>)}</ul>}
+              <ul className="jv-list is-tasks">{hud.needs_you.slice(0, hud.finance_alerts?.length ? 2 : 3).map((t, i) => <li key={i} className={t.overdue ? 'is-late' : ''}><b>{t.overdue ? 'Late' : 'Today'}</b><span>{t.text}{t.client && <em>{t.client}</em>}</span></li>)}</ul>
+              {(() => { const shown = Math.min(hud.needs_you.length, hud.finance_alerts?.length ? 2 : 3) + Math.min(2, hud.finance_alerts?.length || 0); const all = hud.needs_you_count + (hud.finance_alerts?.length || 0); return all > shown ? <p className="jv-more">+{all - shown} more</p> : null })()}
             </> : <p className="jv-quiet">You're clear for today.</p>}
           </Panel>
           <Panel label="Waiting on" to={() => go('tasks')} meta={hud ? `${hud.waiting_count} open` : ''}>
@@ -356,10 +383,10 @@ export default function Jarvis() {
         <section className="jv-centre">
           <div className="jv-reactor-wrap">
             <Reactor state={state} level={level} />
-            {state === 'boot' && (
-              <button className="jv-power" onClick={powerUp}>
-                <span>Initialize</span>
-                <em>Turns on voice and the "Hey Claudia" wake word</em>
+            {needsMic && (
+              <button className="jv-power" onClick={() => { primeAudio(); activateVoice() }}>
+                <span>Turn on voice</span>
+                <em>One time only</em>
               </button>
             )}
           </div>
@@ -376,15 +403,6 @@ export default function Jarvis() {
         </section>
 
         <aside className="jv-col">
-          <Panel label="Recurring" to={() => go('hosting')} meta={hud ? `${hud.paying_monthly} monthly · ${hud.yearly_hosting_count} yearly` : ''}>
-            {!hud ? <Skel /> : <>
-              <ul className="jv-mrr">{hud.mrr_by_client.slice(0, 4).map(r => (
-                <li key={r.client + r.what}><span>{r.client}<em>{r.what}</em></span><b>{money(r.monthly)}</b><i style={{ width: `${Math.max(4, (r.monthly / Math.max(1, hud.mrr)) * 100)}%` }} /></li>
-              ))}</ul>
-              <div className="jv-row"><span>Yearly hosting · {hud.yearly_hosting_count} {hud.yearly_hosting_count === 1 ? 'client' : 'clients'}</span><b>{money(hud.yearly_hosting_total)} / yr</b></div>
-              {hud.next_renewal?.renews && <div className="jv-row"><span>Next renewal · {hud.next_renewal.client}</span><b>{shortDate(hud.next_renewal.renews)}</b></div>}
-            </>}
-          </Panel>
           <Panel label="Revenue" to={() => go('financials')} meta={hud?.revenue_months?.length ? `Last ${hud.revenue_months.length} months` : ''}>
             {!hud ? <Skel /> : (() => {
               const ms = hud.revenue_months || []
@@ -409,10 +427,35 @@ export default function Jarvis() {
                   <li key={c.client}><span>{c.client}<em>{c.kind === 'project' ? 'Project' : c.kind === 'hosting' ? 'Hosting' : c.kind === 'retainer' ? 'Retainer' : c.kind.replace(/\b\w/g, x => x.toUpperCase())} · {c.invoices.join(', ')}</em></span><b>{money(c.total)}</b></li>
                 ))}{!sel.by_client.length && <li><span>Nothing invoiced in {sel.label} yet.</span></li>}</ul>
                 {sel.by_client.length > 4 && <p className="jv-more is-flush">+{sel.by_client.length - 4} more clients</p>}
-                {sel.drafts_not_sent.length > 0 && <p className="jv-note is-left">{sel.drafts_not_sent.length} draft{sel.drafts_not_sent.length === 1 ? '' : 's'} not sent ({money(sel.drafts_not_sent.reduce((t, d) => t + d.amount, 0))}) not counted</p>}
+                {sel.drafts_not_sent.length > 0 && (
+                  <div className="jv-rev-pending">
+                    <span>Not counted yet: drafted, not sent</span>
+                    {sel.drafts_not_sent.slice(0, 3).map(d => <p key={d.num}><b>{d.num}</b>{d.client || ''}<em>{money(d.amount)}</em></p>)}
+                  </div>
+                )}
                 <div className="jv-row"><span>Collected since {hud.first_month ? new Date(hud.first_month + '-15').toLocaleDateString('en-CA', { month: 'short', year: 'numeric' }) : 'the start'}</span><b>{money(hud.collected_since_start)}</b></div>
               </>
             })()}
+          </Panel>
+          <Panel label="Balances" to={() => go('projects')} meta={hud?.contracts ? `${money(hud.contracts.totals.still_to_bill)} still to bill` : ''}>
+            {!hud ? <Skel /> : !hud.contracts?.projects.length ? <p className="jv-quiet">Tell Jarvis a project's price and deposit and it will track the balance.</p> : (
+              <ul className="jv-con">{hud.contracts.projects.slice(0, 4).map(c => (
+                <li key={c.client + c.project}>
+                  <div className="jv-con-top"><span>{c.client}<em>{c.project}</em></span><b>{cents(c.contract_total)}</b></div>
+                  <div className="jv-con-bar"><i style={{ width: `${Math.min(100, c.pct_paid)}%` }} />{c.drafted > 0 && <s style={{ left: `${Math.min(100, c.pct_paid)}%`, width: `${Math.min(100 - c.pct_paid, (c.drafted / c.contract_total) * 100)}%` }} />}</div>
+                  <p>Paid {cents(c.paid)}{c.drafted > 0 ? ` · ${cents(c.drafted)} drafted` : ''}{c.owing > 0 ? ` · ${cents(c.owing)} owing` : ''}{c.still_to_bill > 0 ? <> · <strong>{cents(c.still_to_bill)} left{c.balance_due_when ? ` ${c.balance_due_when}` : ''}</strong></> : ' · fully billed'}</p>
+                </li>
+              ))}</ul>
+            )}
+          </Panel>
+          <Panel label="Recurring" to={() => go('hosting')} meta={hud ? `${hud.paying_monthly} monthly · ${hud.yearly_hosting_count} yearly` : ''}>
+            {!hud ? <Skel /> : <>
+              <ul className="jv-mrr">{hud.mrr_by_client.slice(0, 4).map(r => (
+                <li key={r.client + r.what}><span>{r.client}<em>{r.what}</em></span><b>{money(r.monthly)}</b><i style={{ width: `${Math.max(4, (r.monthly / Math.max(1, hud.mrr)) * 100)}%` }} /></li>
+              ))}</ul>
+              <div className="jv-row"><span>Yearly hosting · {hud.yearly_hosting_count} {hud.yearly_hosting_count === 1 ? 'client' : 'clients'}</span><b>{money(hud.yearly_hosting_total)} / yr</b></div>
+              {hud.next_renewal?.renews && <div className="jv-row"><span>Next renewal · {hud.next_renewal.client}</span><b>{shortDate(hud.next_renewal.renews)}</b></div>}
+            </>}
           </Panel>
         </aside>
       </main>
@@ -421,9 +464,9 @@ export default function Jarvis() {
         <div className="jv-suggest">{SUGGESTIONS.map(s => <button key={s} disabled={state === 'boot'} onClick={() => ask(s)}>{s}</button>)}</div>
         <div className="jv-controls">
           {(state === 'speaking' || state === 'thinking') && <button className="jv-stop" onClick={halt}><Square size={12} /> Stop</button>}
-          <button className={`jv-mic ${state === 'listening' || state === 'armed' ? 'is-on' : ''}`} onClick={pushToTalk} disabled={state === 'boot'} aria-label={state === 'listening' ? 'Done talking' : 'Talk to Claudia'}><Mic size={20} /></button>
+          <button className={`jv-mic ${state === 'listening' || state === 'armed' ? 'is-on' : ''}`} onClick={pushToTalk} disabled={state === 'boot'} aria-label={state === 'listening' ? 'Done talking' : 'Talk to Jarvis'}><Mic size={20} /></button>
           <form className="jv-type" onSubmit={e => { e.preventDefault(); const q = typed; setTyped(''); primeAudio(); ask(q) }}>
-            <input value={typed} onChange={e => setTyped(e.target.value)} placeholder="Or type to Claudia" aria-label="Type to Claudia" disabled={state === 'boot'} />
+            <input value={typed} onChange={e => setTyped(e.target.value)} placeholder="Or type to Jarvis" aria-label="Type to Jarvis" disabled={state === 'boot'} />
             <button type="submit" disabled={!typed.trim()} aria-label="Send"><ArrowUp size={15} /></button>
           </form>
         </div>
@@ -447,7 +490,7 @@ export default function Jarvis() {
             {stats.length > 0 && <div className="jv-agent-stats">{stats.slice(0, 4).map(([k, v]) => <div key={k}><b>{String(v)}</b><em>{k.replace(/_/g, ' ')}</em></div>)}</div>}
             <h4>This week</h4>
             {a.done.length ? <ul className="jv-agent-log">{a.done.map((d, i) => <li key={i}>{d}</li>)}</ul> : <p className="jv-hint">Nothing logged for {a.name} yet this week.</p>}
-            <button className="jv-agent-ask" disabled={state === 'boot'} onClick={() => { primeAudio(); ask(`What has ${a.name} done this week?`) }}><Mic size={14} /> Ask Claudia about {a.name}</button>
+            <button className="jv-agent-ask" disabled={state === 'boot'} onClick={() => { primeAudio(); ask(`What has ${a.name} done this week?`) }}><Mic size={14} /> Ask Jarvis about {a.name}</button>
           </div>
         )
       })()}
@@ -457,12 +500,12 @@ export default function Jarvis() {
           {SECTIONS.map(([id, label, Icon]) => (
             <button key={id} role="menuitem" onClick={() => go(id)}><Icon size={17} /><span>{label}</span></button>
           ))}
-          <p className="jv-hint">Or say "Claudia, open invoices".</p>
+          <p className="jv-hint">Or say "Jarvis, open invoices".</p>
         </div>
       )}
 
       {settings && (
-        <div className="jv-settings" role="dialog" aria-label="Claudia settings">
+        <div className="jv-settings" role="dialog" aria-label="Jarvis settings">
           <div className="jv-set-head"><span>Settings</span><button className="jv-icon" onClick={() => setSettings(false)} aria-label="Close settings"><X size={15} /></button></div>
           <h4>Voice</h4>
           <ul className="jv-voices">
@@ -489,8 +532,7 @@ export default function Jarvis() {
           {vstatus?.configured && !vstatus.from_env && <button className="jv-link" onClick={() => saveKey(true)}>Remove key</button>}
           {keyMsg && <p className="jv-hint">{keyMsg}</p>}
           <h4>Behaviour</h4>
-          <label className="jv-toggle"><input type="checkbox" checked={prefs.wake} onChange={e => setPref('wake', e.target.checked)} /><span>Listen for "Hey Claudia"</span></label>
-          <label className="jv-toggle"><input type="checkbox" checked={prefs.greet} onChange={e => setPref('greet', e.target.checked)} /><span>Greet me when Claudia starts</span></label>
+          <label className="jv-toggle"><input type="checkbox" checked={prefs.wake} onChange={e => setPref('wake', e.target.checked)} /><span>Listen for "Hey Jarvis"</span></label>
           <p className="jv-hint">Space bar to talk. Escape to stop.</p>
         </div>
       )}
