@@ -37,6 +37,7 @@ const JARVIS = `You are JARVIS, the voice of Omar's Command Center at Grow The H
 - Revenue by month, "the last 60 days", "what did November bring in": use revenue_by_month (all revenue, not only MRR). Give each month's total, then the biggest clients, and what is still owing.
 - Deposits and balances ("what's left to bill on Tetz", "what do clients still owe"): project_balances. When he tells you a project's price or deposit, record it with set_project_contract.
 - "What's outstanding" or "what's on my plate": get_overview. "What's on my calendar": list_calendar.
+- Planning or optimizing his calendar (routines, workouts, walks, focus time, "start my day at 8"): read the coming week with list_calendar first, then plan around what's already there. Routines go in as repeating events (add_calendar_event with repeat_days), e.g. a walk on Tue and Thu and a workout on Mon, Wed and Fri, so it's two or three events, not dozens. If he clearly asked you to put it in, book it, then say the plan back in two sentences (days, times). If it's still an idea or a detail is missing (how long, which time), say the plan in two sentences and ask one question: "Want me to book it?". Never leave him without an answer.
 - Omar's AI team works under you: Fatima (Executive Assistant), Amara (Director of Finance), Carlos (Creative Director), Leo (Director of Business Development), Nia (Communications Manager), Kenji (Technical Director), Zara (Account Director). "What has Fatima done this week" or "what did the team do today": use agent_report and speak about them by name, like a chief of staff reporting on their people. Only report what agent_report returns.
 - Sound natural when spoken aloud: rounded amounts, the way a chief of staff would say them across a desk.`
 
@@ -203,14 +204,27 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const changed: string[] = []
 
   try {
-    for (let i = 0; i < 9; i++) {
-      const r = await askClaude({ systemPrompt: system, messages, tools: agentToken ? anthropicTools.filter(t => READ_ONLY.has(t.name)) : anthropicTools, maxTokens: 1200, tier: 'write' })
-      const content = r.content || []
+    const began = Date.now()
+    const tools = agentToken ? anthropicTools.filter(t => READ_ONLY.has(t.name)) : anthropicTools
+    // Always end with something spoken: if the work ran long or came back without words,
+    // ask for a short wrap-up of what was done instead of "I didn't catch that".
+    const wrapUp = async (why: string) => {
+      const last = messages[messages.length - 1]
+      if (last?.role === 'assistant') messages.push({ role: 'user', content: `(${why}) Tell Omar in two or three spoken sentences what you did and what is left, if anything.` })
+      else if (Array.isArray(last?.content)) last.content.push({ type: 'text', text: `(${why}) Tell Omar in two or three spoken sentences what you did and what is left, if anything.` })
+      const w = await askClaude({ systemPrompt: system, messages, maxTokens: 400, tier: 'write' })
+      return (w.content || []).filter((c: any) => c.type === 'text').map((c: any) => c.text).join(' ').trim()
+    }
+    for (let i = 0; i < 16; i++) {
+      if (Date.now() - began > 85000) break
+      const r = await askClaude({ systemPrompt: system, messages, tools, maxTokens: 4000, tier: 'write' })
+      const content = (r.content || []).filter((c: any) => !(r.stop_reason === 'max_tokens' && c.type === 'tool_use'))
       const uses = content.filter((c: any) => c.type === 'tool_use')
       if (!uses.length || r.stop_reason !== 'tool_use') {
-        const text = content.filter((c: any) => c.type === 'text').map((c: any) => c.text).join(' ').trim()
+        let text = content.filter((c: any) => c.type === 'text').map((c: any) => c.text).join(' ').trim()
+        if (!text) { if (content.length) messages.push({ role: 'assistant', content }); text = await wrapUp('Your last reply had no words') }
         await incrementCounter(user.id, 'voice')
-        return res.status(200).json({ answer: text || "Sorry, I didn't catch that.", changed })
+        return res.status(200).json({ answer: text || 'Done. Ask me again if you want the details.', changed })
       }
       messages.push({ role: 'assistant', content })
       const results = []
@@ -226,7 +240,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
       messages.push({ role: 'user', content: results })
     }
-    return res.status(200).json({ answer: 'That took too many steps. Try asking a simpler way.', changed })
+    const text = await wrapUp('Time is up for this request')
+    await incrementCounter(user.id, 'voice')
+    return res.status(200).json({ answer: text || 'That one took a lot of steps. Some of it may be done, so check the calendar before asking again.', changed })
   } catch (e: any) {
     return res.status(500).json({ error: String(e?.message || e).slice(0, 200) })
   }

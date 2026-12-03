@@ -143,13 +143,15 @@ export const TOOLS = [
   },
   {
     name: 'add_calendar_event',
-    description: "Put an event in Omar's Google Calendar (Edmonton time). No guests are added and no invitations are sent. Use 24-hour times. Default length is 60 minutes.",
+    description: "Put an event in Omar's Google Calendar (Edmonton time). No guests are added and no invitations are sent. Use 24-hour times. Default length is 60 minutes. For routines (workouts, walks, focus blocks) use repeat_days so it is one repeating event.",
     inputSchema: { type: 'object', properties: {
       title: { type: 'string' }, date: { type: 'string', description: 'YYYY-MM-DD' },
       start_time: { type: 'string', description: 'HH:MM 24-hour; leave out for an all-day event' },
       end_time: { type: 'string', description: 'HH:MM 24-hour (optional)' },
       duration_minutes: { type: 'number', description: 'Used when end_time is not given (default 60)' },
       location: { type: 'string' }, notes: { type: 'string' },
+      repeat_days: { type: 'array', items: { type: 'string', enum: ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'] }, description: 'For a weekly routine: the days it repeats. date is then the first day it happens. One repeating event replaces many single ones.' },
+      repeat_until: { type: 'string', description: 'YYYY-MM-DD last day of a repeating event (default 12 weeks)' },
     }, required: ['title', 'date'] },
   },
   {

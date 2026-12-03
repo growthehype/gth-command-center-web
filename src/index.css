@@ -4801,3 +4801,13 @@ button.brf-goal:hover { border-color: var(--color-border-hard); }
 .jv-pl-song:hover { opacity: 1; color: var(--jv-cyan); }
 .jv-list-pl li > button:last-child { opacity: .4; padding: 4px; }
 .jv-list-pl li > button:last-child:hover { opacity: 1; }
+
+/* GTH mark at the heart of the reactor */
+.jv-core-logo { position: absolute; left: 50%; top: 50%; width: 17%; height: auto; transform: translate(-50%, -50%); pointer-events: none; z-index: 2; opacity: .92; filter: drop-shadow(0 0 10px rgba(90,170,255,.55)) drop-shadow(0 0 28px rgba(90,170,255,.3)); transition: opacity .4s, filter .4s, transform .4s cubic-bezier(.2,.8,.2,1); animation: jvLogoBreath 5s ease-in-out infinite; }
+@keyframes jvLogoBreath { 0%, 100% { opacity: .85; } 50% { opacity: 1; } }
+.jv.is-armed .jv-core-logo, .jv.is-listening .jv-core-logo { transform: translate(-50%, -50%) scale(1.06); filter: drop-shadow(0 0 14px rgba(90,170,255,.8)) drop-shadow(0 0 36px rgba(90,170,255,.45)); }
+.jv.is-speaking .jv-core-logo { animation: jvLogoTalk 1.2s ease-in-out infinite; }
+.jv.is-thinking .jv-core-logo { animation: jvLogoBreath 1.4s ease-in-out infinite; }
+@keyframes jvLogoTalk { 0%, 100% { transform: translate(-50%, -50%) scale(1); } 50% { transform: translate(-50%, -50%) scale(1.05); } }
+@media (prefers-reduced-motion: reduce) { .jv-core-logo { animation: none !important; } }
+.jv-reactor-wrap:has(.jv-power) .jv-core-logo { opacity: 0; }

@@ -514,6 +514,7 @@ export default function Jarvis() {
         <section className="jv-centre">
           <div className="jv-reactor-wrap">
             <Reactor state={state} level={level} />
+            <img className="jv-core-logo" src="/icons/gth-clear-512.png" alt="" aria-hidden="true" />
             {needsMic && (
               <button className="jv-power" onClick={() => { primeAudio(); activateVoice() }}>
                 <span>Turn on voice</span>
@@ -523,7 +524,7 @@ export default function Jarvis() {
           </div>
           <p className="jv-status" aria-live="polite"><Radio size={12} /> {statusLabel}</p>
           <div className="jv-dialog">
-            {heard && <p className="jv-heard">“{heard}”</p>}
+            {heard && <p className="jv-heard">“{heard.replace(/^["“”']+|["“”']+$/g, '')}”</p>}
             {state === 'thinking' && <div className="jv-scan"><i /></div>}
             {parts.length > 0 && state !== 'thinking' && (
               <p className="jv-answer">{parts.map((p, i) => <span key={i} className={state === 'speaking' ? (i === chunk.i ? 'is-now' : i > chunk.i ? 'is-next' : '') : ''}>{p} </span>)}</p>

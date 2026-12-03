@@ -38,7 +38,7 @@ export async function listEvents(userId: string, startDate: string, endDate: str
   }))
 }
 
-export async function createEvent(userId: string, a: { title: string; date: string; start_time?: string; end_time?: string; duration_minutes?: number; location?: string; notes?: string }) {
+export async function createEvent(userId: string, a: { title: string; date: string; start_time?: string; end_time?: string; duration_minutes?: number; location?: string; notes?: string; repeat_days?: string[]; repeat_until?: string }) {
   const title = String(a.title || '').trim().slice(0, 200)
   if (!title) throw new Error('Event title is required.')
   if (!/^\d{4}-\d{2}-\d{2}$/.test(a.date || '')) throw new Error('Date must be YYYY-MM-DD.')
@@ -56,9 +56,17 @@ export async function createEvent(userId: string, a: { title: string; date: stri
     const next = new Date(`${a.date}T12:00:00Z`); next.setUTCDate(next.getUTCDate() + 1)
     body.start = { date: a.date }; body.end = { date: next.toISOString().slice(0, 10) }
   }
+  // Weekly routines ("walk Tue and Thu at 8") are one repeating event, not dozens of single ones
+  const DAYS = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU']
+  const days = (Array.isArray(a.repeat_days) ? a.repeat_days : []).map(d => String(d).toUpperCase().slice(0, 2)).filter(d => DAYS.includes(d))
+  if (days.length) {
+    let until = /^\d{4}-\d{2}-\d{2}$/.test(a.repeat_until || '') ? a.repeat_until! : ''
+    if (!until) { const u = new Date(`${a.date}T12:00:00Z`); u.setUTCDate(u.getUTCDate() + 12 * 7); until = u.toISOString().slice(0, 10) }
+    body.recurrence = [`RRULE:FREQ=WEEKLY;BYDAY=${[...new Set(days)].join(',')};UNTIL=${until.replace(/-/g, '')}T235959Z`]
+  }
   // sendUpdates=none and no attendees: nothing is emailed to anyone
   const e: any = await gfetch(userId, `${API}?sendUpdates=none`, { method: 'POST', body: JSON.stringify(body) })
-  return { created: true, id: e.id, title: e.summary, when: e.start?.dateTime ? local(e.start.dateTime) : `${e.start?.date} (all day)`, link: e.htmlLink }
+  return { created: true, id: e.id, title: e.summary, when: e.start?.dateTime ? local(e.start.dateTime) : `${e.start?.date} (all day)`, repeats: days.length ? `weekly on ${days.join(', ')}` : undefined, link: e.htmlLink }
 }
 
 export async function moveOrRenameEvent(userId: string, a: { event_id: string; title?: string; date?: string; start_time?: string; duration_minutes?: number }) {
