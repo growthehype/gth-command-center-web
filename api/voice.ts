@@ -153,6 +153,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const b = (typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body) || {}
   if (!agentToken) {
     try {
+      // Light refresh for the game strip while a game is on
+      if (b.mode === 'team') return res.status(200).json(await teamSchedule(String(b.team || 'EDM')).catch(() => null))
       if (b.mode === 'hud') {
         const [h, oilers, wx] = await Promise.all([hudData(user.id), teamSchedule('EDM').catch(() => null), weather().catch(() => null)])
         return res.status(200).json({ ...h, oilers, weather: wx })

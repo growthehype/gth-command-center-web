@@ -22,9 +22,13 @@ const teamName = (t: any) => [t?.placeName?.default, t?.commonName?.default].fil
 export type Game = {
   id: number; date: string; when: string; start: string; state: string; home: boolean
   opponent: string; opponent_abbrev: string; venue: string; tv: string[]
+  us_abbrev: string; us_logo: string; opp_logo: string
   us: number | null; them: number | null; result: string | null
   live?: { period: string; clock: string } | null
 }
+
+// The NHL's own logo files, the version made for dark backgrounds
+const logo = (t: any) => String(t?.darkLogo || (t?.abbrev ? `https://assets.nhle.com/logos/nhl/svg/${t.abbrev}_dark.svg` : ''))
 
 function shape(g: any, team: string): Game {
   const home = g.homeTeam?.abbrev === team
@@ -37,6 +41,7 @@ function shape(g: any, team: string): Game {
   return {
     id: g.id, date: dayOf(g.startTimeUTC), when: localWhen(g.startTimeUTC), start: g.startTimeUTC, state: g.gameState, home,
     opponent: teamName(them), opponent_abbrev: them?.abbrev || '', venue: g.venue?.default || '',
+    us_abbrev: us?.abbrev || team, us_logo: logo(us), opp_logo: logo(them),
     tv: (g.tvBroadcasts || []).filter((t: any) => t.countryCode === 'CA' || !t.countryCode).map((t: any) => t.network).filter(Boolean).slice(0, 4),
     us: a, them: b,
     result: done && a != null && b != null ? `${a > b ? 'Won' : 'Lost'} ${a}-${b}${last && last !== 'REG' ? ` (${last})` : ''}` : null,

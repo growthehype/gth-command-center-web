@@ -25,11 +25,11 @@ type Hud = {
   revenue_months?: { month: string; label: string; total: number; paid: number; owing: number; recurring: number; projects: number; invoices: number; by_client: { client: string; total: number; paid: number; kind: string; invoices: string[] }[]; drafts_not_sent: { num: string; client: string | null; amount: number }[] }[]
   contracts?: { projects: { client: string; project: string; status: string; contract_total: number; paid: number; owing: number; drafted: number; still_to_bill: number; balance_due_when: string | null; pct_paid: number }[]; totals: { contract_value: number; paid: number; owing: number; drafted_not_sent: number; still_to_bill: number } } | null
   finance_alerts?: { text: string; client: string | null; kind: string }[]
-  oilers?: { team: string; today: Game | null; next: Game | null; recent: Game[]; standing: { record: string; points: number; division_place: number; division: string; streak: string | null } | null } | null
+  oilers?: { team: string; today: Game | null; next: Game | null; upcoming?: Game[]; recent: Game[]; standing: { record: string; points: number; division_place: number; division: string; streak: string | null } | null } | null
   weather?: { place: string; now: { temp: number; feels_like: number; sky: string }; days: { date: string; high: number; low: number; sky: string }[] } | null
   team?: { id: AgentKey; name: string; role: string; count: number; headline: string; done: string[]; stats: Record<string, string | number> }[]
 }
-type Game = { date: string; when: string; start: string; state: string; home: boolean; opponent: string; opponent_abbrev: string; us: number | null; them: number | null; result: string | null; tv: string[]; live?: { period: string; clock: string } | null }
+type Game = { id?: number; date: string; when: string; start: string; state: string; home: boolean; opponent: string; opponent_abbrev: string; us: number | null; them: number | null; result: string | null; tv: string[]; venue?: string; us_abbrev?: string; us_logo?: string; opp_logo?: string; live?: { period: string; clock: string } | null }
 type Turn = { role: 'user' | 'assistant'; content: string }
 type VoiceStatus = { configured: boolean; ok?: boolean; tier?: string | null; used?: number | null; limit?: number | null; from_env?: boolean } | null
 
@@ -148,6 +148,17 @@ export default function Jarvis() {
   const [lists, setLists] = useState(false)
   const [card, setCard] = useState<any | null>(null)
   const [links, setLinks] = useState<{ url: string; label: string }[]>([])
+  const [live, setLive] = useState<Hud['oilers'] | null>(null)
+  const [gameOpen, setGameOpen] = useState(false)
+  const sports = live || hud?.oilers || null
+  // While a game is on (or about to start), refresh the score every 30 seconds
+  const gameSoon = !!sports?.today && !sports.today.result && new Date(sports.today.start).getTime() - Date.now() < 20 * 60000
+  useEffect(() => {
+    if (!gameSoon) return
+    const pull = () => api({ mode: 'team', team: 'EDM' }).then(j => j && setLive(j)).catch(() => {})
+    pull(); const t = setInterval(pull, 30000)
+    return () => clearInterval(t)
+  }, [gameSoon])
   const tick = Math.floor(clock.getTime() / 7000)
   const wakeRef = useRef<WakeHandle | null>(null)
   const listenRef = useRef<ListenHandle | null>(null)
@@ -443,7 +454,7 @@ export default function Jarvis() {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA') return
-      if (e.key === 'Escape') { if (card) setCard(null); else if (menu) setMenu(false); else if (agentOpen) setAgentOpen(null); else if (settings) setSettings(false); else if (stateRef.current === 'idle' || stateRef.current === 'boot') close(); else halt() }
+      if (e.key === 'Escape') { if (gameOpen) setGameOpen(false); else if (card) setCard(null); else if (menu) setMenu(false); else if (agentOpen) setAgentOpen(null); else if (settings) setSettings(false); else if (stateRef.current === 'idle' || stateRef.current === 'boot') close(); else halt() }
       if (e.code === 'Space' && stateRef.current !== 'boot') { e.preventDefault(); pushToTalk() }
     }
     window.addEventListener('keydown', onKey)
@@ -489,16 +500,7 @@ export default function Jarvis() {
         <div className="jv-clock"><span>{time}</span><em>{date}</em></div>
         <div className="jv-topr">
           {hud?.weather && <button className="jv-chip jv-chip-btn" onClick={() => { primeAudio(); ask("What's the weather looking like?") }} title={hud.weather.days.slice(0, 3).map(d => `${shortDate(d.date)}: ${d.high}° / ${d.low}°, ${d.sky}`).join('\n')}>{hud.weather.now.temp}° · {hud.weather.now.sky}</button>}
-          {hud?.oilers && (() => {
-            const o = hud.oilers, g = o.today
-            const vs = (x: Game) => `${x.home ? 'vs' : '@'} ${x.opponent_abbrev}`
-            const hm = (x: Game) => new Date(x.start).toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Edmonton' }).replace(/\s?[ap]\.m\./, m => m.includes('p') ? 'pm' : 'am').replace(':00', '')
-            const label = g && g.live ? `Oilers ${g.us}–${g.them} ${vs(g)} · ${g.live.clock === 'intermission' ? 'INT' : g.live.period.replace('period ', 'P')}`
-              : g && g.result ? `Oilers ${g.result.toLowerCase()} ${vs(g)}`
-              : g ? `Oilers tonight ${hm(g)} ${vs(g)}`
-              : o.next ? `Oilers ${new Date(o.next.start).toLocaleDateString('en-CA', { weekday: 'short', timeZone: 'America/Edmonton' })} ${hm(o.next)} ${vs(o.next)}` : 'Oilers'
-            return <button className={`jv-chip jv-chip-btn jv-chip-oil ${g?.live ? 'is-live' : g ? 'is-today' : ''}`} onClick={() => { primeAudio(); ask(g ? "How are the Oilers doing tonight?" : "When do the Oilers play next?") }} title={o.standing ? `${o.standing.record}, ${o.standing.points} pts, ${o.standing.division_place} in the ${o.standing.division}${o.standing.streak ? `, streak ${o.standing.streak}` : ''}` : ''}><i />{label}</button>
-          })()}
+          {sports && <GameStrip o={sports} onOpen={() => setGameOpen(true)} />}
           <span className={`jv-chip ${vstatus?.configured && vstatus.ok !== false ? 'is-ok' : ''}`}><i />Voice · {vstatus?.configured && vstatus.ok !== false ? voiceName : 'Device'}</span>
           <span className={`jv-chip ${wakeOn ? 'is-ok' : ''}`}><i />Wake word · {wakeOn ? 'On' : 'Off'}</span>
           <button className="jv-icon" onClick={() => { setMenu(m => !m); setSettings(false) }} aria-label="Open a section" aria-expanded={menu}><LayoutGrid size={16} /></button>
@@ -531,7 +533,6 @@ export default function Jarvis() {
       <main className="jv-main">
         <aside className="jv-col">
           <Panel label="Today" to={() => go('calendar')} meta={hud ? `${hud.events.filter(e => !isRoutine(e.title)).length} on calendar` : ''}>
-            {hud?.oilers?.today && !hud.oilers.today.result && <p className="jv-oil-today"><b>{new Date(hud.oilers.today.start).toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Edmonton' }).replace('a.m.', 'am').replace('p.m.', 'pm')}</b><span>Oilers {hud.oilers.today.home ? 'vs' : 'at'} {hud.oilers.today.opponent}{hud.oilers.today.tv.length ? <em>{hud.oilers.today.tv.join(', ')}</em> : null}</span></p>}
             {(() => { if (!hud) return null; const pets = hud.events.filter(e => isRoutine(e.title)); const nx = pets.find(e => e.start && new Date(e.start).getTime() > clock.getTime() - 10 * 60000); return nx ? <p className="jv-pets"><b>{timeOf(nx.start, nx.when)}</b><span>{nx.title}<em>{countdown(nx.start!, clock)}</em></span></p> : null })()}
             {!hud ? <Skel /> : hud.events.filter(e => !isRoutine(e.title)).length ? (
               <ul className="jv-list">{hud.events.filter(e => !isRoutine(e.title)).slice(0, 5).map((e, i, evs) => {
@@ -713,6 +714,8 @@ export default function Jarvis() {
         )
       })()}
 
+      {gameOpen && sports && <GameSheet o={sports} now={clock} onClose={() => setGameOpen(false)} onAsk={q => { setGameOpen(false); primeAudio(); ask(q) }} />}
+
       {card && (() => {
         const c = card.client, open = card.open_tasks || [], pr = card.projects || [], inv = card.recent_invoices || [], docs = card.documents || [], people = card.contacts || []
         const site = c.website ? (/^https?:/.test(c.website) ? c.website : `https://${c.website}`) : ''
@@ -820,3 +823,81 @@ function Panel({ label, meta, children, to }: { label: string; meta?: string; ch
   )
 }
 const Skel = () => <div className="jv-skel"><i /><i /><i /></div>
+
+
+type Sports = NonNullable<Hud['oilers']>
+const gameTime = (g: Game) => new Date(g.start).toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Edmonton' }).replace('a.m.', 'AM').replace('p.m.', 'PM')
+const gameDay = (g: Game) => {
+  const d = new Date(g.start), t = new Date()
+  const key = (x: Date) => x.toLocaleDateString('en-CA', { timeZone: 'America/Edmonton' })
+  const tm = new Date(t.getTime() + 86400000)
+  return key(d) === key(t) ? 'Tonight' : key(d) === key(tm) ? 'Tomorrow' : d.toLocaleDateString('en-CA', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'America/Edmonton' })
+}
+const liveLabel = (g: Game) => g.live ? (g.live.clock === 'intermission' ? `${g.live.period.replace('period ', 'P')} · INT` : `${g.live.period.replace('period ', 'P').replace('overtime', 'OT').replace('shootout', 'SO')}${g.live.clock ? ` · ${g.live.clock}` : ''}`) : ''
+const Logo = ({ src, abbr, size = 22 }: { src?: string; abbr: string; size?: number }) => src
+  ? <img className="jv-tlogo" src={src} alt={abbr} width={size} height={size} loading="lazy" onError={e => { (e.currentTarget as HTMLImageElement).style.display = 'none' }} />
+  : <span className="jv-tlogo is-text" style={{ width: size, height: size }}>{abbr}</span>
+
+/** The header scoreboard: tonight's game, the live score, or the next game. */
+export function GameStrip({ o, onOpen }: { o: Sports; onOpen: () => void }) {
+  const g = o.today && (o.today.live || !o.today.result) ? o.today : o.today?.result ? o.today : o.next
+  if (!g) return null
+  const isLive = !!g.live || ['LIVE', 'CRIT'].includes(g.state)
+  const away = g.home ? { a: g.opponent_abbrev, l: g.opp_logo, s: g.them } : { a: g.us_abbrev || o.team, l: g.us_logo, s: g.us }
+  const home = g.home ? { a: g.us_abbrev || o.team, l: g.us_logo, s: g.us } : { a: g.opponent_abbrev, l: g.opp_logo, s: g.them }
+  const scored = isLive || !!g.result
+  return (
+    <button className={`jv-game ${isLive ? 'is-live' : ''}`} onClick={onOpen} title="Game details">
+      <Logo src={away.l} abbr={away.a} size={20} />
+      {scored ? <b className="jv-game-score">{away.s ?? 0}<i>–</i>{home.s ?? 0}</b> : <span className="jv-game-at">@</span>}
+      <Logo src={home.l} abbr={home.a} size={20} />
+      <span className="jv-game-meta">{isLive ? <><i className="jv-live-dot" />{liveLabel(g) || 'Live'}</> : g.result ? 'Final' : `${gameDay(g)} ${gameTime(g)}`}</span>
+    </button>
+  )
+}
+
+/** Tap the scoreboard: matchup, score or countdown, form, standings, what's next. */
+export function GameSheet({ o, now, onClose, onAsk }: { o: Sports; now: Date; onClose: () => void; onAsk: (q: string) => void }) {
+  const g = o.today || o.next
+  const isLive = !!g?.live || (!!g && ['LIVE', 'CRIT'].includes(g.state))
+  const side = (us: boolean) => g ? (us ? { a: g.us_abbrev || o.team, l: g.us_logo, s: g.us, n: 'Oilers' } : { a: g.opponent_abbrev, l: g.opp_logo, s: g.them, n: g.opponent.split(' ').slice(-1)[0] }) : null
+  const left = g ? side(!g.home) : null, right = g ? side(g.home) : null
+  const mins = g ? Math.round((new Date(g.start).getTime() - now.getTime()) / 60000) : 0
+  return (
+    <div className="jv-gsheet" role="dialog" aria-label="Oilers">
+      <button className="jv-icon jv-agent-x" onClick={onClose} aria-label="Close"><X size={15} /></button>
+      {g && left && right && (
+        <div className="jv-gs-match">
+          <div className="jv-gs-team"><Logo src={left.l} abbr={left.a} size={64} /><b>{left.n}</b><em>{g.home ? 'Away' : 'Away'}</em></div>
+          <div className="jv-gs-mid">
+            {isLive || g.result ? <strong>{left.s ?? 0}<i>–</i>{right.s ?? 0}</strong> : <strong className="is-time">{gameTime(g)}</strong>}
+            <span className={isLive ? 'is-live' : ''}>{isLive ? <><i className="jv-live-dot" />{liveLabel(g) || 'Live'}</> : g.result ? `Final · ${g.result}` : mins > 0 && mins < 600 ? `Puck drop in ${mins >= 60 ? `${Math.floor(mins / 60)} h ${mins % 60} min` : `${mins} min`}` : gameDay(g)}</span>
+            {(g.tv.length > 0 || g.venue) && <em>{[g.tv.join(', '), g.venue].filter(Boolean).join(' · ')}</em>}
+          </div>
+          <div className="jv-gs-team"><Logo src={right.l} abbr={right.a} size={64} /><b>{right.n}</b><em>Home</em></div>
+        </div>
+      )}
+      {o.standing && (
+        <div className="jv-gs-stats">
+          <div><b>{o.standing.record}</b><em>Record</em></div>
+          <div><b>{o.standing.points}</b><em>Points</em></div>
+          <div><b>{o.standing.division_place}{(['th', 'st', 'nd', 'rd'] as const)[(o.standing.division_place % 100 > 10 && o.standing.division_place % 100 < 14) ? 0 : Math.min(o.standing.division_place % 10, 4) % 4] || 'th'}</b><em>{o.standing.division}</em></div>
+          {o.standing.streak && <div><b>{o.standing.streak}</b><em>Streak</em></div>}
+        </div>
+      )}
+      {o.recent.length > 0 && <>
+        <h4>Last {o.recent.length}</h4>
+        <ul className="jv-gs-form">{o.recent.map((r, i) => <li key={i} className={/^Won/.test(r.result || '') ? 'is-w' : 'is-l'} title={`${r.home ? 'vs' : '@'} ${r.opponent}: ${r.result}`}><Logo src={r.opp_logo} abbr={r.opponent_abbrev} size={22} /><b>{/^Won/.test(r.result || '') ? 'W' : 'L'}</b><em>{r.us}–{r.them}</em></li>)}</ul>
+      </>}
+      {(o as any).upcoming?.length > 0 && <>
+        <h4>Coming up</h4>
+        <ul className="jv-card-list">{((o as any).upcoming as Game[]).filter(x => x !== o.today && x.start !== o.today?.start).slice(0, 3).map((x, i) => <li key={i}><b className="jv-gs-up"><Logo src={x.opp_logo} abbr={x.opponent_abbrev} size={18} />{x.home ? 'vs' : '@'} {x.opponent}</b><em>{gameDay(x)} · {gameTime(x)}</em></li>)}</ul>
+      </>}
+      <div className="jv-card-acts jv-gs-acts">
+        <button onClick={() => onAsk("What's the betting line for the Oilers' next game?")}>Betting line</button>
+        <button onClick={() => onAsk('Give me a quick Oilers preview for the next game')}>Preview</button>
+        <a href="https://www.nhl.com/oilers/schedule" target="_blank" rel="noreferrer">NHL.com <ArrowUpRight size={12} /></a>
+      </div>
+    </div>
+  )
+}
