@@ -203,9 +203,11 @@ export async function emailInvoices(userId: string, client: { id: string; name: 
   const facts = [`Client: ${client.name}. Contact: ${client.contact || 'unknown'}.`, ...sorted.map(i => {
     let n: any = {}; try { n = JSON.parse(i.notes || '{}') } catch { /* none */ }
     const what = (n.line_items || []).map((l: any) => l.description).join('; ')
-    return `Invoice ${i.num}: ${money(Number(i.amount))} incl. GST, dated ${i.sent_date}, ${i.status === 'paid' ? `PAID${i.paid_at ? ` on ${dayOf(new Date(i.paid_at))}` : ''}` : 'NOT PAID (owing)'}${what ? `, for ${what}` : ''}`
-  })].join('\n')
-  const proof = await amaraProofread({ to, firstName: (client.contact || '').split(/\s+/)[0] || '', subject, message }, facts)
+    return `Invoice ${i.num}: ${money(Number(i.amount))} incl. GST, dated ${i.sent_date}, ${i.status === 'paid' ? `PAID${i.paid_at ? ` on ${dayOf(new Date(i.paid_at))}` : ''}` : `NOT PAID yet, due ${i.due_date || 'on receipt'}`}${what ? `, for ${what}` : ''}`
+  })]
+  const { data: planFacts } = await sb.from('hosting_plans').select('notes').eq('user_id', userId).eq('client_id', client.id).maybeSingle()
+  if (planFacts?.notes) facts.push(`Billing notes: ${String(planFacts.notes).slice(0, 600)}`)
+  const proof = await amaraProofread({ to, firstName: (client.contact || '').split(/\s+/)[0] || '', subject, message }, facts.join('\n'))
   if (a.mode === 'send' && proof.blocking) return { sent: false, held_by: 'Amara (Director of Finance)', issues: proof.issues, suggested_subject: proof.subject, suggested_message: proof.message, note: 'Not sent. Fix the issues or say to send the suggested version.' }
   const params = { to, cc: cc || undefined, subject: proof.subject, body: proof.message, attachments }
   const proofLine = proof.issues.length ? `Proofread by Amara: fixed ${proof.issues.length} thing${proof.issues.length === 1 ? '' : 's'} (${proof.issues.join('; ').slice(0, 200)})` : 'Proofread by Amara: all correct'
