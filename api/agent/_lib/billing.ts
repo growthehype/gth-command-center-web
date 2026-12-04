@@ -208,7 +208,7 @@ export async function emailInvoices(userId: string, client: { id: string; name: 
   const facts = [`Client: ${client.name}. Contact: ${client.contact || 'unknown'}.`, ...sorted.map(i => {
     let n: any = {}; try { n = JSON.parse(i.notes || '{}') } catch { /* none */ }
     const what = (n.line_items || []).map((l: any) => l.description).join('; ')
-    return `Invoice ${i.num}: ${money(Number(i.amount))} incl. GST, dated ${i.sent_date}, ${i.status === 'paid' ? `PAID${i.paid_at ? ` on ${dayOf(new Date(i.paid_at))}` : ''}` : `NOT PAID yet, due ${i.due_date || 'on receipt'}`}${what ? `, for ${what}` : ''}`
+    return `Invoice ${i.num}: ${money(Number(i.amount))} incl. GST, dated ${i.sent_date}, ${i.status === 'paid' ? `PAID${i.paid_at ? ` on ${dayOf(new Date(i.paid_at))}` : ''}` : `NOT PAID yet, due ${i.due_date || 'on receipt'}`}${what ? `, for ${what}` : ''}${n.payment_instructions ? `. Payment instructions on the invoice: ${String(n.payment_instructions).slice(0, 200)}` : ''}${n.payment_terms ? `. Terms: ${n.payment_terms}` : ''}`
   })]
   const { data: planFacts } = await sb.from('hosting_plans').select('notes').eq('user_id', userId).eq('client_id', client.id).maybeSingle()
   if (planFacts?.notes) facts.push(`Billing notes: ${String(planFacts.notes).slice(0, 600)}`)
