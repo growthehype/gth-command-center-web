@@ -20,6 +20,7 @@ const localNow = () => {
   const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', weekday: 'short', hour12: false }).formatToParts(new Date()).map(x => [x.type, x.value]))
   return { date: `${p.year}-${p.month}-${p.day}`, mins: (Number(p.hour) % 24) * 60 + Number(p.minute), weekday: String(p.weekday) }
 }
+const decode = (t: string) => String(t || '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/&#39;|&#x27;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, ' ').trim()
 const firstName = (s: string) => (String(s || '').replace(/\(.*?\)/g, '').trim().split(/\s+/)[0] || '').replace(/[^A-Za-z'-]/g, '')
 
 // ── Events and push ────────────────────────────────────────────────
@@ -61,7 +62,7 @@ async function scanPayments(userId: string) {
   if (!msgs.length) return 0
   const [{ data: clients }, { data: open }] = await Promise.all([
     sb.from('clients').select('id, name, contact').eq('user_id', userId),
-    sb.from('invoices').select('num, amount, status, client_id').eq('user_id', userId).in('status', ['sent', 'overdue', 'draft']),
+    sb.from('invoices').select('num, amount, status, client_id, paid_at').eq('user_id', userId).or(`status.in.(sent,overdue,draft),paid_at.gte.${new Date(Date.now() - 10 * 86400000).toISOString()}`),
   ])
   let n = 0
   for (const m of msgs) {
@@ -72,13 +73,15 @@ async function scanPayments(userId: string) {
     const from = (text.match(/received \$[\d,.]+ from (.+?)(?: and|\.|$)/i)?.[1] || text.match(/:\s*(.+?) sent you/i)?.[1] || text.match(/from (.+?) (?:has|and)\b/i)?.[1] || 'someone').trim().slice(0, 80)
     const words = from.toLowerCase().split(/\s+/).filter(w => w.length > 2)
     const client = (clients || []).find(c => words.some(w => `${c.name} ${c.contact || ''}`.toLowerCase().includes(w)))
-    const matches = (open || []).filter(i => Math.abs(Number(i.amount) - amount) < 0.01 && (!client || i.client_id === client.id))
+    const same = (open || []).filter(i => Math.abs(Number(i.amount) - amount) < 0.01 && (!client || i.client_id === client.id))
+    const already = same.find(i => i.status === 'paid')
+    const matches = same.filter(i => i.status !== 'paid')
     const inv = matches.length === 1 ? matches[0] : null
     const who = client?.name || from
     const ok = await addEvent(userId, {
       kind: 'payment', source_id: `pay:${m.id}`, client_id: client?.id || inv?.client_id || null,
       title: `Payment in: ${money(amount)} from ${who}`,
-      body: inv ? `It matches invoice ${inv.num}. Say "mark it paid" and I'll update it.` : `I couldn't match it to one open invoice${client ? ` for ${client.name}` : ''}. Want me to run a billing check?`,
+      body: inv ? `It matches invoice ${inv.num}. Say "mark it paid" and I'll update it.` : already ? `That's ${already.num}, already marked paid.` : `I couldn't match it to one open invoice${client ? ` for ${client.name}` : ''}. Want me to run a billing check?`,
       data: { amount, from, invoice: inv?.num || null, client: client?.name || null },
     })
     if (ok) n++
@@ -92,8 +95,13 @@ async function scanForms(userId: string) {
   const msgs = await searchMessageMeta(userId, '(from:formresponses@netlify.com OR from:no-reply@netlify.com OR subject:"form submission" OR subject:"new submission") newer_than:2d -from:me', 20).catch(() => [])
   let n = 0
   for (const m of msgs) {
-    const site = (m.subject.match(/from (.+?)(?:\s*$|\s*-|\s*\|)/i)?.[1] || m.subject).replace(/\[Netlify\]\s*/i, '').slice(0, 80)
-    const ok = await addEvent(userId, { kind: 'lead', source_id: `form:${m.id}`, title: `New website lead: ${site}`, body: m.snippet.slice(0, 300), data: { subject: m.subject, thread: m.threadId } })
+    const snip = decode(m.snippet)
+    // Which site and who: Webflow and Netlify both name them in the notice
+    const site = (snip.match(/(?:your website|Site)\s+(.+?)(?:\.|\s+(?:Parent|Name|Full|Email|Phone|Submitted|Form)\b)/i)?.[1] || m.subject.match(/from (.+?)(?:\s*$|\s*-|\s*\|)/i)?.[1] || '').replace(/\[Netlify\]\s*/i, '').trim().slice(0, 60)
+    const person = (snip.match(/(?:Full Name|Name)\s*:\s*([A-Za-z'.-]+(?:\s+[A-Za-z'.-]+){0,2})/i)?.[1] || '').trim()
+    const form = (m.subject.match(/(?:for|Webflow)\s+(.+?)$/i)?.[1] || '').replace(/^for\s+/i, '').trim()
+    const title = `New lead${site ? ` on ${site}` : ''}${person ? `: ${person}` : ''}`
+    const ok = await addEvent(userId, { kind: 'lead', source_id: `form:${m.id}`, title, body: `${form ? `${form}. ` : ''}${snip}`.slice(0, 300), data: { subject: m.subject, thread: m.threadId, site, person } })
     if (ok) n++
   }
   return n
@@ -115,7 +123,7 @@ async function scanReplies(userId: string) {
     const c = byEmail.get(addr)
     if (!c) continue
     const who = firstName(m.from.replace(/<.*>/, '').replace(/"/g, '')) || firstName(c.contact) || c.name
-    const ok = await addEvent(userId, { kind: 'reply', source_id: `reply:${m.id}`, client_id: c.id, title: `${who} from ${c.name} replied`, body: `${m.subject}: ${m.snippet}`.slice(0, 300), data: { thread: m.threadId, subject: m.subject } })
+    const ok = await addEvent(userId, { kind: 'reply', source_id: `reply:${m.id}`, client_id: c.id, title: `${who} from ${c.name} replied`, body: decode(`${m.subject}: ${m.snippet}`).replace(/\s*From:\s.*$/i, '').slice(0, 300), data: { thread: m.threadId, subject: m.subject } })
     if (ok) n++
   }
   return n
