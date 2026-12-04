@@ -44,7 +44,8 @@ type VoiceStatus = { configured: boolean; ok?: boolean; tier?: string | null; us
 // always-listening restart and only hears while the screen is on).
 const IS_PHONE = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
 const PREF = IS_PHONE ? 'gth_jarvis_prefs_phone_v1' : 'gth_jarvis_prefs_v2'
-const DEFAULT_PREFS = { wake: !IS_PHONE, followUp: true, economy: false, speakAlerts: !IS_PHONE, briefings: true }
+// Jarvis only talks when spoken to: alerts show on screen and go to the bell, silently
+const DEFAULT_PREFS = { wake: !IS_PHONE, followUp: true, economy: false, speakAlerts2: false, briefings: true }
 const loadPrefs = () => { try { return { ...DEFAULT_PREFS, ...JSON.parse(localStorage.getItem(PREF) || '{}') } } catch { return { ...DEFAULT_PREFS } } }
 const savePrefs = (p: any) => { try { localStorage.setItem(PREF, JSON.stringify(p)) } catch { /* private mode */ } }
 
@@ -210,11 +211,13 @@ export default function Jarvis() {
     setAlerts(a => [...evs.slice().reverse(), ...a.filter(x => !evs.some(e => e.id === x.id))].slice(0, 30))
     const fresh = evs.filter(e => !e.seen_at && Date.now() - Date.parse(e.created_at) < (e.kind.startsWith('briefing') ? 6 * 3600000 : 20 * 60000))
     if (fresh.length) {
-      setToasts(t => [...fresh, ...t].slice(0, 3))
-      fresh.forEach(e => window.setTimeout(() => setToasts(t => t.filter(x => x.id !== e.id)), e.kind.startsWith('briefing') || e.kind === 'meeting_prep' ? 30000 : 14000))
+      // Cards only for things worth a glance right now; everything lands in the bell
+      const card = fresh.filter(e => ['payment', 'lead', 'ads', 'meeting_prep'].includes(e.kind))
+      if (card.length) setToasts(t => [...card, ...t].slice(0, 2))
+      card.forEach(e => window.setTimeout(() => setToasts(t => t.filter(x => x.id !== e.id)), e.kind === 'meeting_prep' ? 45000 : 12000))
       // While the window is in the background, a desktop notification
       if (document.hidden && 'Notification' in window && Notification.permission === 'granted') fresh.forEach(e => { try { new Notification(e.title, { body: (e.body || '').slice(0, 160), icon: '/icons/gth-clear-192.png', tag: e.id }) } catch { /* not allowed */ } })
-      if (prefsRef.current.speakAlerts) for (const e of fresh) if (!spokenRef.current.has(e.id) && (prefsRef.current.briefings || !e.kind.startsWith('briefing'))) alertQueue.current.push(e)
+      if (prefsRef.current.speakAlerts2) for (const e of fresh) if (!spokenRef.current.has(e.id) && (prefsRef.current.briefings || !e.kind.startsWith('briefing'))) alertQueue.current.push(e)
       if (fresh.some(e => ['payment', 'follow_ups', 'ads'].includes(e.kind))) loadHud()
       api({ mode: 'event_seen', ids: fresh.map(e => e.id) }).catch(() => {})
     }
@@ -362,6 +365,8 @@ export default function Jarvis() {
     setState('idle')
     if (wakeRef.current) wakeRef.current.resume()
   }, [])
+  const backToIdleRef = useRef(backToIdle)
+  backToIdleRef.current = backToIdle
 
   const say = useCallback(async (text: string) => {
     wakeRef.current?.pause()
@@ -418,11 +423,12 @@ export default function Jarvis() {
       if (j.changed?.length) { store.refreshTasks?.(); store.refreshProjects?.(); store.refreshActivity?.(); store.refreshClients?.(); loadHud() }
       runActions(j.actions || [])
       await say(j.answer)
-      // Conversation mode: keep listening a few seconds so Omar can just reply
-      if (my === reqRef.current && prefsRef.current.followUp) window.setTimeout(() => {
+      // Conversation mode: only when Jarvis asked something does he keep listening for the reply
+      const asked = /\?\s*["')\]]*\s*$/.test(String(j.answer || '').trim())
+      if (my === reqRef.current && prefsRef.current.followUp && asked) window.setTimeout(() => {
         if (stateRef.current !== 'idle' || my !== reqRef.current) return
         // With "Hey Jarvis" on, reopen that listener for a reply; without it, open the mic directly
-        if (wakeRef.current) wakeRef.current.arm(8000); else if (canListen() && audioOk.current) pushToTalkRef.current?.(true)
+        if (wakeRef.current) wakeRef.current.arm(7000); else if (canListen() && audioOk.current) pushToTalkRef.current?.(true)
       }, 350)
     } catch (e: any) {
       if (my !== reqRef.current) return
@@ -535,7 +541,12 @@ export default function Jarvis() {
     wakeRef.current = startWake({
       onArmed: on => { if (on) { stopJarvis(); setHeard(''); setState('armed') } else if (stateRef.current === 'armed') setState('idle') },
       onHeard: t => setHeard(t),
-      onCommand: t => askRef.current(t),
+      onCommand: t => {
+        const words = t.replace(/[^\w\s']/g, ' ').trim().split(/\s+/).filter(Boolean)
+        // A word or two of room chatter after "Jarvis" isn't a request; stay quiet
+        if (words.length < 2 && !musicCommand(t, !!musicRef.current?.active()) && !isCloser(t)) { backToIdleRef.current?.(); return }
+        askRef.current(t)
+      },
       onError: m => { setNote(m); wakeRef.current?.stop(); wakeRef.current = null; setWakeOn(false) },
       quick: t => (musicRef.current?.active() ? quickMusic(t) : null),
       busy: () => !!musicRef.current?.state.playing,
@@ -637,7 +648,7 @@ export default function Jarvis() {
       api({ mode: 'voice_status' }).then(setVstatus).catch(() => {})
     } catch (e: any) { setKeyMsg(e.message) }
   }
-  const setPref = (k: 'wake' | 'followUp' | 'economy' | 'speakAlerts' | 'briefings', v: boolean) => {
+  const setPref = (k: 'wake' | 'followUp' | 'economy' | 'speakAlerts2' | 'briefings', v: boolean) => {
     const p = { ...prefs, [k]: v }; setPrefs(p); savePrefs(p)
     if (k === 'wake') { if (v && voiceOn.current) startWakeWord(); if (!v) stopWakeWord() }
   }
@@ -1030,15 +1041,15 @@ export default function Jarvis() {
           {mstatus?.configured && <button className="jv-link" onClick={() => saveYtKey(true)}>Remove key</button>}
           {ytMsg && <p className="jv-hint">{ytMsg}</p>}
           <h4>Alerts</h4>
-          <label className="jv-toggle"><input type="checkbox" checked={!!prefs.speakAlerts} onChange={e => setPref('speakAlerts', e.target.checked)} /><span>Say alerts out loud (payments, leads, client replies, meeting prep)</span></label>
-          <label className="jv-toggle"><input type="checkbox" checked={!!prefs.briefings} onChange={e => setPref('briefings', e.target.checked)} /><span>Read my morning briefing and end-of-day wrap</span></label>
+          <label className="jv-toggle"><input type="checkbox" checked={!!prefs.speakAlerts2} onChange={e => setPref('speakAlerts2', e.target.checked)} /><span>Say alerts out loud as they come in (off: Jarvis only talks when you ask)</span></label>
+          <label className="jv-toggle"><input type="checkbox" checked={!!prefs.briefings} onChange={e => setPref('briefings', e.target.checked)} /><span>Read the morning briefing and end-of-day wrap out loud when they're ready (needs the setting above)</span></label>
           {pushState === 'on' ? <p className="jv-hint">Notifications are on for this {IS_PHONE ? 'phone' : 'computer'}.</p>
             : pushState === 'blocked' ? <p className="jv-hint">Notifications are blocked for this site. Allow them in the browser's site settings, then come back here.</p>
             : pushState === 'unsupported' ? <p className="jv-hint">This browser can't receive notifications. On iPhone, add the app to your home screen first.</p>
             : <button className="jv-link" onClick={enablePush}>Turn on notifications for this {IS_PHONE ? 'phone' : 'computer'}</button>}
           <h4>Behaviour</h4>
           <label className="jv-toggle"><input type="checkbox" checked={prefs.wake} onChange={e => setPref('wake', e.target.checked)} /><span>Listen for "Hey Jarvis"</span></label>
-          <label className="jv-toggle"><input type="checkbox" checked={prefs.followUp} onChange={e => setPref('followUp', e.target.checked)} /><span>Keep listening after Jarvis answers, so you can just reply</span></label>
+          <label className="jv-toggle"><input type="checkbox" checked={prefs.followUp} onChange={e => setPref('followUp', e.target.checked)} /><span>When Jarvis asks you something, keep listening for your answer</span></label>
           <label className="jv-toggle"><input type="checkbox" checked={!!prefs.economy} onChange={e => setPref('economy', e.target.checked)} /><span>Save voice credits (half the cost, slightly flatter voice)</span></label>
           <p className="jv-hint">{IS_PHONE ? 'Tap the mic to talk. These settings are for this phone only.' : 'Space bar to talk. Escape to stop. These settings are for this computer only; your phone keeps its own.'}</p>
         </div>

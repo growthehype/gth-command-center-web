@@ -204,7 +204,9 @@ export function startWake(opts: {
 }): WakeHandle {
   const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
   if (!SR) { opts.onError('"Hey Jarvis" needs Chrome or Edge on a computer. Tap the mic instead.'); return { stop() {}, pause() {}, resume() {}, arm() {} } }
-  const WAKE = /\b(?:(?:hey|hi|okay|ok|yo)[\s,]+)?(?:jarvis|jervis|jarvas|charvis|javis|jarvise)\b[\s,.!?]*/i
+  // "Hey Jarvis" (or ok/yo/hi Jarvis), or "Jarvis" as the very first word heard. A bare "Jarvis"
+  // in the middle of a conversation in the room doesn't wake him.
+  const WAKE = /(?:^\s*|\b(?:hey|hi|okay|ok|yo)[\s,]+)(?:jarvis|jervis|jarvas|charvis|javis|jarvise)\b[\s,.!?]*/i
   let rec: any = null
   let stopped = false
   let paused = false
