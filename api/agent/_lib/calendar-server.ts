@@ -35,6 +35,7 @@ export async function listEvents(userId: string, startDate: string, endDate: str
     date: e.start?.dateTime ? new Date(e.start.dateTime).toLocaleDateString('en-CA', { timeZone: TZ }) : e.start?.date,
     location: e.location || undefined,
     start: e.start?.dateTime || undefined,
+    attendees: (e.attendees || []).map((x: any) => String(x.email || '').toLowerCase()).filter(Boolean),
   }))
 }
 

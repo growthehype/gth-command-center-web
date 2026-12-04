@@ -84,3 +84,50 @@ export async function irisReport(userId: string, sinceIso: string) {
     lessons: (lessons || []).map(l => `${l.agent}: ${l.lesson}`),
   }
 }
+
+const IRIS_TEXT = `You are Iris, Director of Quality at Grow The Hype. Before anything reaches a client, a lead or the public, you check it. Exacting, calm, specific.
+Check the CONTENT against the FACTS:
+- Facts: names, companies, amounts, dates, promises, links. Nothing invented or unverifiable stated as fact.
+- Right person: greeting matches the recipient; nothing meant for someone else.
+- Omar's voice: warm, human, short, caring, never pushy (no "just following up again", no pressure, no guilt). Clients: open straight with their first name and the point, no "hope you're having a great week". Cold leads: "Hi there, hope you're having a great day" opener is his style.
+- Writing: Canadian spelling ("practice" with a c), no AI phrasing or clichés, no dashes used as punctuation (no "—" or " - "), no placeholder text like [Name] or {company}, no typos, no broken sentences.
+- Web pages: no placeholder or lorem ipsum, no leftover template content from another business, no obvious broken sections or wrong business details.
+Severity: "block" = would embarrass Omar or mislead someone (wrong name, invented fact, placeholder, pushy tone, wrong recipient). "fix" = should be improved. "note" = worth knowing.
+For each block or fix, name the responsible agent and give a one-sentence lesson in the imperative. Report with the report_review tool.`
+
+/** Iris checks any client-facing text (emails, follow-ups, proposals, page copy). */
+export async function irisReviewText(userId: string, a: { agent: string; kind: string; ref: string; to?: string; subject?: string; text: string; facts?: string }): Promise<QaResult> {
+  const tool = { name: 'report_review', description: 'Report the quality review.', input_schema: { type: 'object', properties: {
+    passed: { type: 'boolean' }, summary: { type: 'string' },
+    issues: { type: 'array', items: { type: 'object', properties: { severity: { type: 'string', enum: ['block', 'fix', 'note'] }, agent: { type: 'string' }, what: { type: 'string' }, lesson: { type: 'string' } }, required: ['severity', 'agent', 'what'] } },
+  }, required: ['passed', 'summary', 'issues'] } }
+  const lessons = await lessonsFor(userId, a.agent, 8).catch(() => [])
+  let result: QaResult
+  try {
+    const r = await askClaude({
+      systemPrompt: IRIS_TEXT + (lessons.length ? `\nLessons already taught to ${a.agent}: ${lessons.join(' | ')}` : ''),
+      messages: [{ role: 'user', content: `KIND: ${a.kind} (written by ${a.agent})\nFACTS:\n${a.facts || '(none given)'}\n\n${a.to ? `TO: ${a.to}\n` : ''}${a.subject ? `SUBJECT: ${a.subject}\n` : ''}CONTENT:\n${a.text.slice(0, 12000)}` }],
+      tools: [tool], maxTokens: 1500, tier: 'write', temperature: 0,
+    })
+    const j: any = (r.content || []).find((c: any) => c.type === 'tool_use')?.input || {}
+    const issues: QaIssue[] = (Array.isArray(j.issues) ? j.issues : []).map((i: any) => ({ severity: ['block', 'fix', 'note'].includes(i.severity) ? i.severity : 'fix', agent: String(i.agent || a.agent).toLowerCase(), what: String(i.what || '').slice(0, 400), lesson: i.lesson ? String(i.lesson).slice(0, 400) : undefined }))
+    result = { passed: !issues.some(i => i.severity === 'block'), issues, summary: String(j.summary || '').slice(0, 240) }
+  } catch (e: any) {
+    result = { passed: false, issues: [{ severity: 'block', agent: 'system', what: `Iris could not review this (${String(e?.message || e).slice(0, 120)}). Held until she can.` }], summary: 'Not reviewed, so held.' }
+  }
+  result.review_id = await record(userId, a.agent, a.kind, a.ref, result).catch(() => undefined)
+  return result
+}
+
+/** Iris on a live web page: fetch it, strip it to text and check the copy. */
+export async function irisReviewPage(userId: string, url: string, facts = '') {
+  const u = String(url || '').trim()
+  if (!/^https:\/\/[a-z0-9.-]+\.[a-z]{2,}/i.test(u)) return { passed: false, issues: [{ severity: 'block', agent: 'system', what: 'Not a web address.' }], summary: 'No page to check.' } as QaResult
+  const r = await fetch(u, { headers: { 'User-Agent': 'GTH-Iris/1.0' } }).catch(() => null)
+  if (!r || !r.ok) return { passed: false, issues: [{ severity: 'block', agent: 'kenji', what: `The page did not load (${r?.status || 'no answer'}).` }], summary: 'Page did not load.' } as QaResult
+  const html = await r.text()
+  const title = (html.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1] || '').trim()
+  const text = html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim()
+  const imgsNoAlt = (html.match(/<img(?![^>]*\balt=)[^>]*>/gi) || []).length
+  return irisReviewText(userId, { agent: 'kenji', kind: 'web_page', ref: u, text: `PAGE TITLE: ${title}\nIMAGES WITHOUT ALT TEXT: ${imgsNoAlt}\n\n${text}`, facts })
+}

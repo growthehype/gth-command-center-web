@@ -130,6 +130,21 @@ const clientNames = async (userId: string) => {
 // ── tool definitions (MCP schema) ──
 export const TOOLS = [
   {
+    name: 'quality_check',
+    description: "Iris, Director of Quality, checks something before it reaches a client, a lead or the public: pass text (an email, proposal, post, invoice wording) or a live https url (a homepage concept, a client site right after a deploy). She returns passed (false = do not send or share until fixed) and the issues with who should fix what. Call it before sending or sharing any client-facing work, and fix what she finds.",
+    inputSchema: { type: 'object', properties: { text: { type: 'string' }, url: { type: 'string' }, kind: { type: 'string', description: 'email, proposal, concept, website, post...' }, facts: { type: 'string', description: 'What is true (names, prices, dates) so she can check against it' }, client: { type: 'string' } } },
+  },
+  {
+    name: 'client_health',
+    description: 'Health score for every active client with reasons (overdue approvals from them, late invoices, our late tasks, gone quiet, slow payer) and who is ready for an upsell.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'growth_status',
+    description: "This month against Omar's revenue goal: collected, booked, drafts not sent, pace, gap, MRR against goal, pipeline.",
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
     name: 'get_overview',
     description: "Omar's day at a glance: overdue and upcoming tasks, active projects, invoices waiting or unpaid, hosting invoices coming up, and recent activity. Call this first when asked what's going on or what needs doing.",
     inputSchema: { type: 'object', properties: {} },
@@ -1025,6 +1040,14 @@ export async function callTool(userId: string, name: string, args: Args) {
       const c = await resolveClient(userId, args.client)
       try { return await emailInvoices(userId, c, { invoices: Array.isArray(args.invoices) ? args.invoices.map(String) : [], subject: str(args.subject, 160), message: str(args.message, 4000), mode: args.mode === 'send' ? 'send' : 'draft', to: str(args.to, 200) || undefined, cc: str(args.cc, 300) || undefined }) } catch (e: any) { throw new ToolError(e.message) }
     }
+    case 'quality_check': {
+      const { irisReviewText, irisReviewPage } = await import('./quality')
+      if (str(args.url)) return irisReviewPage(userId, str(args.url, 500), str(args.facts, 3000))
+      if (!str(args.text)) throw new ToolError('Give Iris the text or the url to check.')
+      return irisReviewText(userId, { agent: 'team', kind: str(args.kind, 40) || 'text', ref: `${str(args.client, 80) || 'Claude chat'}: ${str(args.kind, 40) || 'text'}`, text: str(args.text, 12000), facts: str(args.facts, 3000) })
+    }
+    case 'client_health': { const { clientHealth } = await import('./health'); return clientHealth(userId) }
+    case 'growth_status': { const { growthStatus } = await import('./growth'); return growthStatus(userId) }
     case 'agent_report': return agentReport(userId, str(args.agent, 40), (['today', 'yesterday', 'week', 'last_week', 'month', 'last_month'].includes(String(args.period)) ? args.period : 'week') as Period)
     case 'business_recap': return businessRecap(userId, (['today', 'yesterday', 'week', 'last_week', 'month', 'last_month', 'year', 'all'].includes(String(args.period)) ? args.period : 'today') as Period)
     case 'revenue_stats': { const [now, since] = await Promise.all([recurringRevenue(userId), growth(userId)]); return { right_now: now, since_start: since } }
@@ -1042,6 +1065,7 @@ export async function callTool(userId: string, name: string, args: Args) {
 }
 
 export const SERVER_INSTRUCTIONS = `This is Omar's Command Center, the CRM for Grow The Hype. Keep it current without being asked:
+- Quality first: before any client-facing work leaves this chat (an email to send, a proposal, a homepage concept link, a website deploy), run quality_check (text, or the live url after a deploy) and fix what Iris finds. Don't share or send while she says passed: false.
 - When a conversation works on a client (a website, invoice, email, design, plan), update the CRM as you go: add tasks for agreed next steps, mark finished tasks done, move the project's status, and call log_update with one short line on what was done.
 - When something goes to a client or prospect and Omar is now waiting on them (a proposal, a site to approve, a meeting to book), add_task with waiting=true, e.g. "Waiting on Wendy to approve the new website", due on the day to check in. New prospects get add_client with status prospect first.
 - Before adding a task or client, check with find_client so nothing is duplicated.

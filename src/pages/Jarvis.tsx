@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Mic, X, Settings2, Square, ArrowUp, Check, KeyRound, Radio, LayoutGrid, ArrowUpRight, Building2, Kanban, CheckSquare, Calendar, Inbox, Send, Bot, Receipt, Server, TrendingUp, Clock, HardDrive, Settings as Cog, Home, Music2, Play, Pause, SkipForward, SkipBack, Heart, ListMusic, Trash2, Sun, Moon, Cloud, CloudSun, CloudMoon, CloudFog, CloudRain, CloudSnow, CloudDrizzle, CloudLightning, Wind } from 'lucide-react'
+import { Mic, X, Settings2, Square, ArrowUp, Check, KeyRound, Radio, LayoutGrid, ArrowUpRight, Building2, Kanban, CheckSquare, Calendar, Inbox, Send, Bot, Receipt, Server, TrendingUp, Clock, HardDrive, Settings as Cog, Home, Music2, Play, Pause, SkipForward, SkipBack, Heart, ListMusic, Trash2, Sun, Moon, Cloud, CloudSun, CloudMoon, CloudFog, CloudRain, CloudSnow, CloudDrizzle, CloudLightning, Wind, Bell, Sunrise, Target, HeartPulse } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { useAppStore } from '@/lib/store'
 import { primeSpeech, listen, canListen, type ListenHandle } from '@/lib/voice'
@@ -25,10 +25,16 @@ type Hud = {
   revenue_months?: { month: string; label: string; total: number; paid: number; owing: number; recurring: number; projects: number; invoices: number; by_client: { client: string; total: number; paid: number; kind: string; invoices: string[] }[]; drafts_not_sent: { num: string; client: string | null; amount: number }[] }[]
   contracts?: { projects: { client: string; project: string; status: string; contract_total: number; paid: number; owing: number; drafted: number; still_to_bill: number; balance_due_when: string | null; pct_paid: number }[]; totals: { contract_value: number; paid: number; owing: number; drafted_not_sent: number; still_to_bill: number } } | null
   finance_alerts?: { text: string; client: string | null; kind: string }[]
+  goal?: { month: string; day: number; days_in_month: number; days_left: number; goal: { monthly_revenue: number | null; mrr: number | null }; collected: number; booked: number; drafted_not_sent: number; on_pace_for: number; gap: number | null; pct_of_goal: number | null; mrr_now: number | null; mrr_gap: number | null; pipeline: { drafts_ready_to_send: number; contract_balances_still_to_bill: number; warm_leads: { name: string; value: number }[] } } | null
+  health?: { at_risk: HealthRow[]; watch: HealthRow[]; healthy_count: number; upsell_ready: { client: string; why: string }[] } | null
+  follow_ups?: { clients: FollowUp[]; leads: FollowUp[] } | null
   oilers?: { team: string; today: Game | null; next: Game | null; upcoming?: Game[]; recent: Game[]; standing: { record: string; points: number; division_place: number; division: string; streak: string | null } | null } | null
   weather?: { place: string; now: { temp: number; feels_like: number; sky: string }; days: { date: string; high: number; low: number; sky: string }[] } | null
   team?: { id: AgentKey; name: string; role: string; count: number; headline: string; done: string[]; stats: Record<string, string | number> }[]
 }
+type HealthRow = { client: string; score: number; status: string; reasons: string[] }
+type FollowUp = { id: string; kind: 'client' | 'lead'; client?: string; lead?: string; to: string; subject: string; body: string; about?: string; held?: boolean; iris?: string[] }
+type JEvent = { id: string; kind: string; title: string; body: string | null; data: any; created_at: string; seen_at: string | null }
 type Game = { id?: number; date: string; when: string; start: string; state: string; home: boolean; opponent: string; opponent_abbrev: string; us: number | null; them: number | null; result: string | null; tv: string[]; venue?: string; us_abbrev?: string; us_logo?: string; opp_logo?: string; live?: { period: string; clock: string } | null }
 type Turn = { role: 'user' | 'assistant'; content: string }
 type VoiceStatus = { configured: boolean; ok?: boolean; tier?: string | null; used?: number | null; limit?: number | null; from_env?: boolean } | null
@@ -38,7 +44,7 @@ type VoiceStatus = { configured: boolean; ok?: boolean; tier?: string | null; us
 // always-listening restart and only hears while the screen is on).
 const IS_PHONE = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
 const PREF = IS_PHONE ? 'gth_jarvis_prefs_phone_v1' : 'gth_jarvis_prefs_v2'
-const DEFAULT_PREFS = { wake: !IS_PHONE, followUp: true, economy: false }
+const DEFAULT_PREFS = { wake: !IS_PHONE, followUp: true, economy: false, speakAlerts: !IS_PHONE, briefings: true }
 const loadPrefs = () => { try { return { ...DEFAULT_PREFS, ...JSON.parse(localStorage.getItem(PREF) || '{}') } } catch { return { ...DEFAULT_PREFS } } }
 const savePrefs = (p: any) => { try { localStorage.setItem(PREF, JSON.stringify(p)) } catch { /* private mode */ } }
 
@@ -161,6 +167,13 @@ export default function Jarvis() {
   const [live, setLive] = useState<Hud['oilers'] | null>(null)
   const [gameOpen, setGameOpen] = useState(false)
   const [wxOpen, setWxOpen] = useState(false)
+  const [alerts, setAlerts] = useState<JEvent[]>([])
+  const [bellOpen, setBellOpen] = useState(false)
+  const [toasts, setToasts] = useState<JEvent[]>([])
+  const [fuOpen, setFuOpen] = useState<string | null>(null)
+  const [fuBusy, setFuBusy] = useState(false)
+  const [goalInput, setGoalInput] = useState('')
+  const [pushState, setPushState] = useState<'unknown' | 'on' | 'off' | 'blocked' | 'unsupported'>('unknown')
   const sports = live || hud?.oilers || null
   // While a game is on (or about to start), refresh the score every 30 seconds
   const gameSoon = !!sports?.today && !sports.today.result && new Date(sports.today.start).getTime() - Date.now() < 20 * 60000
@@ -187,6 +200,90 @@ export default function Jarvis() {
 
   const loadHud = useCallback(() => api({ mode: 'hud' }).then(setHud).then(() => setHudErr('')).catch(e => setHudErr(e.message)), [])
   useEffect(() => { loadHud(); const t = setInterval(loadHud, 120000); return () => clearInterval(t) }, [loadHud])
+
+  // ── Live alerts: payments, website leads, client replies, ad calls, meeting prep, briefings ──
+  const SINCE_KEY = IS_PHONE ? 'gth_jarvis_events_since_phone' : 'gth_jarvis_events_since'
+  const spokenRef = useRef<Set<string>>(new Set())
+  const alertQueue = useRef<JEvent[]>([])
+  const handleEvents = useCallback((evs: JEvent[], first: boolean) => {
+    if (!evs.length) return
+    setAlerts(a => [...evs.slice().reverse(), ...a.filter(x => !evs.some(e => e.id === x.id))].slice(0, 30))
+    const fresh = evs.filter(e => !e.seen_at && Date.now() - Date.parse(e.created_at) < (e.kind.startsWith('briefing') ? 6 * 3600000 : 20 * 60000))
+    if (fresh.length) {
+      setToasts(t => [...fresh, ...t].slice(0, 3))
+      fresh.forEach(e => window.setTimeout(() => setToasts(t => t.filter(x => x.id !== e.id)), e.kind.startsWith('briefing') || e.kind === 'meeting_prep' ? 30000 : 14000))
+      // While the window is in the background, a desktop notification
+      if (document.hidden && 'Notification' in window && Notification.permission === 'granted') fresh.forEach(e => { try { new Notification(e.title, { body: (e.body || '').slice(0, 160), icon: '/icons/gth-clear-192.png', tag: e.id }) } catch { /* not allowed */ } })
+      if (prefsRef.current.speakAlerts) for (const e of fresh) if (!spokenRef.current.has(e.id) && (prefsRef.current.briefings || !e.kind.startsWith('briefing'))) alertQueue.current.push(e)
+      if (fresh.some(e => ['payment', 'follow_ups', 'ads'].includes(e.kind))) loadHud()
+      api({ mode: 'event_seen', ids: fresh.map(e => e.id) }).catch(() => {})
+    }
+    void first
+  }, [loadHud])
+  useEffect(() => {
+    let stop = false, first = true
+    const pull = async () => {
+      let since = ''
+      try { since = localStorage.getItem(SINCE_KEY) || '' } catch { /* private */ }
+      if (!since || Date.now() - Date.parse(since) > 24 * 3600000) since = new Date(Date.now() - 12 * 3600000).toISOString()
+      try {
+        const j = await api({ mode: 'events', since })
+        if (stop) return
+        const evs: JEvent[] = j.events || []
+        if (evs.length) { try { localStorage.setItem(SINCE_KEY, evs[evs.length - 1].created_at) } catch { /* private */ } }
+        handleEvents(evs, first)
+      } catch { /* offline */ }
+      first = false
+    }
+    pull()
+    const t = setInterval(pull, 30000)
+    return () => { stop = true; clearInterval(t) }
+  }, [handleEvents, SINCE_KEY])
+  // Speak queued alerts when Jarvis is free
+  useEffect(() => {
+    if (state !== 'idle' || !audioOk.current || !alertQueue.current.length) return
+    const e = alertQueue.current.shift()!
+    spokenRef.current.add(e.id)
+    const long = e.kind.startsWith('briefing') || e.kind === 'meeting_prep'
+    sayRef.current(long ? (e.body || e.title) : `${e.title}.${e.kind === 'payment' && e.data?.invoice ? ` It matches ${e.data.invoice}.` : ''}`)
+  }, [state, alerts])
+
+  // Phone and desktop notifications through the browser's push service
+  useEffect(() => {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) { setPushState('unsupported'); return }
+    if (Notification.permission === 'denied') { setPushState('blocked'); return }
+    navigator.serviceWorker.ready.then(r => r.pushManager.getSubscription()).then(s => setPushState(s ? 'on' : 'off')).catch(() => setPushState('off'))
+  }, [])
+  const enablePush = async () => {
+    try {
+      const perm = await Notification.requestPermission()
+      if (perm !== 'granted') { setPushState(perm === 'denied' ? 'blocked' : 'off'); return }
+      const { key } = await api({ mode: 'push_key' })
+      if (!key) throw new Error('Alerts are not set up on the server yet.')
+      const pad = '='.repeat((4 - (key.length % 4)) % 4)
+      const raw = atob((key + pad).replace(/-/g, '+').replace(/_/g, '/'))
+      const appKey = Uint8Array.from([...raw].map(ch => ch.charCodeAt(0)))
+      const reg = await navigator.serviceWorker.ready
+      const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: appKey })
+      await api({ mode: 'push_subscribe', sub: sub.toJSON(), device: IS_PHONE ? 'phone' : 'computer' })
+      setPushState('on')
+    } catch (e: any) { setError(e.message || 'Could not turn on alerts') }
+  }
+  const playBriefing = async (kind?: 'morning' | 'evening') => {
+    primeAudio(); primeSpeech()
+    const k = kind || (new Date().getHours() >= 15 ? 'evening' : 'morning')
+    setError(''); setHeard(k === 'morning' ? 'Morning briefing' : 'End-of-day wrap'); setAnswer(''); setState('thinking')
+    try { const j = await api({ mode: 'briefing', kind: k }); setAnswer(j.text); await say(j.text) } catch (e: any) { setError(e.message); backToIdle() }
+  }
+  const decideFu = async (ids: string[] | 'all', decision: 'send' | 'skip') => {
+    setFuBusy(true)
+    try { const j = await api({ mode: 'followups_decide', ids, decision }); setNote((j.done || []).join('. ')); loadHud() } catch (e: any) { setError(e.message) } finally { setFuBusy(false) }
+  }
+  const saveGoal = async () => {
+    const n = Number(goalInput.replace(/[$,\s]/g, ''))
+    if (!n) return
+    try { await api({ mode: 'set_goal', monthly_revenue: n }); setGoalInput(''); loadHud() } catch (e: any) { setError(e.message) }
+  }
   useEffect(() => { const t = setInterval(() => setClock(new Date()), 1000); return () => clearInterval(t) }, [])
   useEffect(() => { api({ mode: 'voice_status' }).then(setVstatus).catch(() => setVstatus(null)); api({ mode: 'music_status' }).then(setMstatus).catch(() => setMstatus(null)) }, [])
   useEffect(() => {
@@ -522,7 +619,7 @@ export default function Jarvis() {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA') return
-      if (e.key === 'Escape') { if (wxOpen) setWxOpen(false); else if (gameOpen) setGameOpen(false); else if (card) setCard(null); else if (menu) setMenu(false); else if (agentOpen) setAgentOpen(null); else if (settings) setSettings(false); else if (stateRef.current === 'idle' || stateRef.current === 'boot') close(); else halt() }
+      if (e.key === 'Escape') { if (bellOpen) setBellOpen(false); else if (wxOpen) setWxOpen(false); else if (gameOpen) setGameOpen(false); else if (card) setCard(null); else if (menu) setMenu(false); else if (agentOpen) setAgentOpen(null); else if (settings) setSettings(false); else if (stateRef.current === 'idle' || stateRef.current === 'boot') close(); else halt() }
       if (e.code === 'Space' && stateRef.current !== 'boot') { e.preventDefault(); pushToTalk() }
     }
     window.addEventListener('keydown', onKey)
@@ -540,7 +637,7 @@ export default function Jarvis() {
       api({ mode: 'voice_status' }).then(setVstatus).catch(() => {})
     } catch (e: any) { setKeyMsg(e.message) }
   }
-  const setPref = (k: 'wake' | 'followUp' | 'economy', v: boolean) => {
+  const setPref = (k: 'wake' | 'followUp' | 'economy' | 'speakAlerts' | 'briefings', v: boolean) => {
     const p = { ...prefs, [k]: v }; setPrefs(p); savePrefs(p)
     if (k === 'wake') { if (v && voiceOn.current) startWakeWord(); if (!v) stopWakeWord() }
   }
@@ -571,6 +668,8 @@ export default function Jarvis() {
           {sports && <GameStrip o={sports} onOpen={() => { setWxOpen(false); setGameOpen(v => !v) }} />}
           <span className={`jv-chip ${vstatus?.configured && vstatus.ok !== false ? 'is-ok' : ''}`}><i />Voice · {vstatus?.configured && vstatus.ok !== false ? voiceName : 'Device'}</span>
           <span className={`jv-chip ${wakeOn ? 'is-ok' : ''}`}><i />Wake word · {wakeOn ? 'On' : 'Off'}</span>
+          <button className="jv-icon" onClick={() => playBriefing()} aria-label="Play my briefing" title="Briefing"><Sunrise size={16} /></button>
+          <button className={`jv-icon jv-bell ${alerts.some(a => !a.seen_at) ? 'has-new' : ''}`} onClick={() => { setBellOpen(o => !o); setMenu(false); setSettings(false) }} aria-label="Alerts" aria-expanded={bellOpen}><Bell size={16} />{alerts.length > 0 && <i>{Math.min(alerts.length, 9)}</i>}</button>
           <button className="jv-icon" onClick={() => { setMenu(m => !m); setSettings(false) }} aria-label="Open a section" aria-expanded={menu}><LayoutGrid size={16} /></button>
           <button className="jv-icon" onClick={() => { setSettings(s => !s); setMenu(false) }} aria-label="Jarvis settings"><Settings2 size={16} /></button>
         </div>
@@ -610,6 +709,27 @@ export default function Jarvis() {
             ) : <p className="jv-quiet">No meetings today.</p>}
           </Panel>
           <Panel label="Needs you" to={() => go('tasks')} meta={hud ? `${hud.needs_you_count} due today` : ''}>
+            {(() => {
+              const fus = [...(hud?.follow_ups?.clients || []), ...(hud?.follow_ups?.leads || [])]
+              if (!fus.length) return null
+              const ready = fus.filter(f => !f.held)
+              return (
+                <div className="jv-fu">
+                  <div className="jv-fu-head"><b><AgentAvatar agent="leo" size={18} />Ready for your OK</b><em>{ready.length} follow-up{ready.length === 1 ? '' : 's'}</em>
+                    {ready.length > 1 && <button disabled={fuBusy} onClick={() => decideFu('all', 'send')}><Send size={11} /> Approve all</button>}</div>
+                  <ul>{fus.slice(0, 4).map(f => (
+                    <li key={f.id} className={f.held ? 'is-held' : ''}>
+                      <button className="jv-fu-row" onClick={() => setFuOpen(o => o === f.id ? null : f.id)} aria-expanded={fuOpen === f.id}>
+                        <span>{f.client || f.lead}<em>{f.kind === 'lead' ? 'Lead email' : f.about}</em></span>
+                        {f.held ? <i className="jv-fu-tag">Held by Iris</i> : null}
+                      </button>
+                      {fuOpen === f.id && <div className="jv-fu-body"><p className="jv-fu-subj">{f.subject}</p><p>{f.body}</p>{f.held && f.iris?.length ? <p className="jv-fu-iris">Iris: {f.iris.join(' ')}</p> : null}
+                        <div className="jv-fu-acts">{!f.held && <button disabled={fuBusy} className="is-main" onClick={() => decideFu([f.id], 'send')}>{f.kind === 'lead' ? 'Approve to Gmail Drafts' : 'Send now'}</button>}<button disabled={fuBusy} onClick={() => decideFu([f.id], 'skip')}>Skip</button></div></div>}
+                    </li>
+                  ))}</ul>
+                </div>
+              )
+            })()}
             {!hud ? <Skel /> : hud.needs_you.length || hud.finance_alerts?.length ? <>
               {!!hud.finance_alerts?.length && <ul className="jv-list is-tasks is-money">{hud.finance_alerts.slice(0, 2).map((t, i) => <li key={'m' + i} onClick={() => go('invoices')}><b><AgentAvatar agent="amara" size={18} />Money</b><span>{t.text}{t.client && <em>{t.client}</em>}</span></li>)}</ul>}
               <ul className="jv-list is-tasks">{hud.needs_you.slice(0, hud.finance_alerts?.length ? 2 : 3).map((t, i) => <li key={i} className={t.overdue ? 'is-late' : ''}><b>{t.overdue ? 'Late' : 'Today'}</b><span>{t.text}{t.client && <em>{t.client}</em>}</span></li>)}</ul>
@@ -690,6 +810,32 @@ export default function Jarvis() {
         </section>
 
         <aside className="jv-col">
+          <Panel label="This month" to={() => go('financials')} meta={hud?.goal ? `${hud.goal.days_left} days left` : ''}>
+            {!hud ? <Skel /> : hud.goal?.goal.monthly_revenue ? (() => {
+              const g = hud.goal!, target = g.goal.monthly_revenue!
+              const pc = (n: number) => `${Math.min(100, Math.max(0, (n / target) * 100))}%`
+              return <div className="jv-goal">
+                <div className="jv-goal-top"><b>{money(g.booked)}</b><span>of {money(target)}</span><em className={g.on_pace_for >= target ? 'is-ok' : ''}>{g.on_pace_for >= target ? 'On pace' : `Pace ${money(g.on_pace_for)}`}</em></div>
+                <div className="jv-goal-bar" aria-hidden="true"><i className="is-paid" style={{ width: pc(g.collected) }} /><i className="is-booked" style={{ left: pc(g.collected), width: `calc(${pc(g.booked)} - ${pc(g.collected)})` }} /></div>
+                <p className="jv-goal-legend"><span><i className="is-paid" />Collected {money(g.collected)}</span><span><i className="is-booked" />Sent, unpaid {money(Math.max(0, g.booked - g.collected))}</span></p>
+                {g.gap ? <p className="jv-goal-gap"><Target size={12} /> {money(g.gap)} to go.{g.pipeline.drafts_ready_to_send ? ` ${money(g.pipeline.drafts_ready_to_send)} is drafted and ready to send.` : ''}{g.pipeline.contract_balances_still_to_bill ? ` ${money(g.pipeline.contract_balances_still_to_bill)} still to bill on contracts.` : ''}</p> : <p className="jv-goal-gap is-ok"><Target size={12} /> Goal reached. Nice work.</p>}
+              </div>
+            })() : (
+              <form className="jv-goal-set" onSubmit={e => { e.preventDefault(); saveGoal() }}>
+                <p>Set a monthly revenue goal and Jarvis tracks your pace, the gap and how to close it.</p>
+                <div><input value={goalInput} onChange={e => setGoalInput(e.target.value)} inputMode="numeric" placeholder="e.g. 15000" aria-label="Monthly revenue goal" /><button type="submit" disabled={!goalInput.trim()}>Set goal</button></div>
+              </form>
+            )}
+          </Panel>
+          <Panel label="Client health" to={() => go('clients')} meta={hud?.health ? `${hud.health.healthy_count} healthy` : ''}>
+            {!hud ? <Skel /> : hud.health ? (() => {
+              const rows = [...hud.health.at_risk, ...hud.health.watch].slice(0, 4)
+              return <>
+                {rows.length ? <ul className="jv-health">{rows.map(r => <li key={r.client} className={r.status === 'at risk' ? 'is-risk' : 'is-watch'}><b><HeartPulse size={12} />{r.score}</b><span>{r.client}<em>{r.reasons.slice(0, 2).join(' · ')}</em></span></li>)}</ul> : <p className="jv-quiet">Every active client looks healthy.</p>}
+                {hud.health.upsell_ready.length > 0 && <p className="jv-upsell"><b>Ready for more:</b> {hud.health.upsell_ready.map(u => u.client).join(', ')}</p>}
+              </>
+            })() : <p className="jv-quiet">Not available right now.</p>}
+          </Panel>
           <Panel label="Revenue" to={() => go('financials')} meta={hud?.revenue_months?.length ? `Last ${hud.revenue_months.length} months` : ''}>
             {!hud ? <Skel /> : (() => {
               const ms = hud.revenue_months || []
@@ -782,6 +928,27 @@ export default function Jarvis() {
         )
       })()}
 
+      {toasts.length > 0 && (
+        <div className="jv-toasts" aria-live="polite">
+          {toasts.map(t => (
+            <div key={t.id} className={`jv-toast is-${t.kind}`}>
+              <b>{t.title}</b>{t.body && <span>{t.body.length > 220 && !t.kind.startsWith('briefing') && t.kind !== 'meeting_prep' ? t.body.slice(0, 220) + '…' : t.body}</span>}
+              <div>{t.kind === 'payment' && t.data?.invoice && <button onClick={() => { setToasts(x => x.filter(y => y.id !== t.id)); primeAudio(); ask(`Mark invoice ${t.data.invoice} paid today`) }}>Mark {t.data.invoice} paid</button>}
+                {(t.kind.startsWith('briefing') || t.kind === 'meeting_prep') && <button onClick={() => { primeAudio(); say(t.body || t.title) }}>Play</button>}
+                <button onClick={() => setToasts(x => x.filter(y => y.id !== t.id))}>Dismiss</button></div>
+            </div>
+          ))}
+        </div>
+      )}
+      {bellOpen && (
+        <div className="jv-bellpanel" role="dialog" aria-label="Alerts">
+          <div className="jv-set-head"><span>Alerts</span><button className="jv-icon" onClick={() => setBellOpen(false)} aria-label="Close alerts"><X size={15} /></button></div>
+          {alerts.length ? <ul>{alerts.map(a => (
+            <li key={a.id} className={`is-${a.kind}`}><b>{a.title}</b>{a.body && <span>{a.body.slice(0, 260)}</span>}<em>{new Date(a.created_at).toLocaleString('en-CA', { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</em>
+              {(a.kind.startsWith('briefing') || a.kind === 'meeting_prep') && <button onClick={() => { primeAudio(); say(a.body || a.title) }}>Play</button>}</li>
+          ))}</ul> : <p className="jv-hint">Nothing yet. Payments, website leads, client replies, ad calls and meeting prep show up here and Jarvis tells you as they happen.</p>}
+        </div>
+      )}
       {wxOpen && hud?.weather && <WeatherSheet w={hud.weather} onClose={() => setWxOpen(false)} onAsk={q => { setWxOpen(false); primeAudio(); ask(q) }} />}
       {gameOpen && sports && <GameSheet o={sports} now={clock} onClose={() => setGameOpen(false)} onAsk={q => { setGameOpen(false); primeAudio(); ask(q) }} />}
 
@@ -862,6 +1029,13 @@ export default function Jarvis() {
           </form>
           {mstatus?.configured && <button className="jv-link" onClick={() => saveYtKey(true)}>Remove key</button>}
           {ytMsg && <p className="jv-hint">{ytMsg}</p>}
+          <h4>Alerts</h4>
+          <label className="jv-toggle"><input type="checkbox" checked={!!prefs.speakAlerts} onChange={e => setPref('speakAlerts', e.target.checked)} /><span>Say alerts out loud (payments, leads, client replies, meeting prep)</span></label>
+          <label className="jv-toggle"><input type="checkbox" checked={!!prefs.briefings} onChange={e => setPref('briefings', e.target.checked)} /><span>Read my morning briefing and end-of-day wrap</span></label>
+          {pushState === 'on' ? <p className="jv-hint">Notifications are on for this {IS_PHONE ? 'phone' : 'computer'}.</p>
+            : pushState === 'blocked' ? <p className="jv-hint">Notifications are blocked for this site. Allow them in the browser's site settings, then come back here.</p>
+            : pushState === 'unsupported' ? <p className="jv-hint">This browser can't receive notifications. On iPhone, add the app to your home screen first.</p>
+            : <button className="jv-link" onClick={enablePush}>Turn on notifications for this {IS_PHONE ? 'phone' : 'computer'}</button>}
           <h4>Behaviour</h4>
           <label className="jv-toggle"><input type="checkbox" checked={prefs.wake} onChange={e => setPref('wake', e.target.checked)} /><span>Listen for "Hey Jarvis"</span></label>
           <label className="jv-toggle"><input type="checkbox" checked={prefs.followUp} onChange={e => setPref('followUp', e.target.checked)} /><span>Keep listening after Jarvis answers, so you can just reply</span></label>

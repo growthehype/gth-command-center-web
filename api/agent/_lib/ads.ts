@@ -21,9 +21,28 @@ export async function ingestAds(body: any) {
       by_action: r.by_action && typeof r.by_action === 'object' ? Object.fromEntries(Object.entries(r.by_action).slice(0, 30).map(([k, v]) => [String(k).slice(0, 80), num(v)])) : {},
       updated_at: new Date().toISOString(),
     }))
+  // New leads or calls since the last sync become alerts Jarvis speaks (only for the last two days)
+  const recentDays = [...new Set(rows.map((r: any) => r.day))].sort().slice(-2)
+  const { data: before } = recentDays.length ? await sb.from('ads_daily').select('day, campaign, conversions, phone_calls, by_action').eq('account_cid', cid).in('day', recentDays) : { data: [] as any[] }
+  const prev = new Map((before || []).map((r: any) => [`${r.day}|${r.campaign}`, r]))
+  const fresh: { campaign: string; leads: number; calls: number; types: string[] }[] = []
+  if ((before || []).length) for (const r of rows.filter((x: any) => recentDays.includes(x.day))) {
+    const p0: any = prev.get(`${r.day}|${r.campaign}`) || { conversions: 0, phone_calls: 0, by_action: {} }
+    const leads = Math.round((r.conversions - Number(p0.conversions || 0)) * 100) / 100
+    const calls = r.phone_calls - Number(p0.phone_calls || 0)
+    if (leads > 0 || calls > 0) fresh.push({ campaign: r.campaign, leads, calls, types: Object.keys(r.by_action).filter(k => Number(r.by_action[k]) > Number(p0.by_action?.[k] || 0)) })
+  }
   if (rows.length) {
     const { error } = await sb.from('ads_daily').upsert(rows, { onConflict: 'account_cid,day,campaign' })
     if (error) throw new Error(error.message)
+  }
+  if (fresh.length) {
+    const { data: cl } = acct.client_id ? await sb.from('clients').select('name').eq('id', acct.client_id).maybeSingle() : { data: null }
+    const who = cl?.name || String(body.account_name || 'an ad account')
+    const leads = fresh.reduce((s, f) => s + f.leads, 0), calls = fresh.reduce((s, f) => s + f.calls, 0)
+    const what = [leads > 0 ? `${leads} new lead${leads === 1 ? '' : 's'}` : '', calls > 0 ? `${calls} call${calls === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ')
+    const { addEvent } = await import('./pulse')
+    await addEvent(acct.user_id, { kind: 'ads', source_id: `ads:${cid}:${new Date().toISOString().slice(0, 13)}:${leads}:${calls}`, client_id: acct.client_id, title: `${who} ads: ${what}`, body: fresh.map(f => `${f.campaign}${f.types.length ? ` (${f.types.join(', ')})` : ''}`).join('; '), data: { fresh } }).catch(() => {})
   }
   await sb.from('ads_accounts').update({ last_sync: new Date().toISOString(), account_name: String(body.account_name || '').slice(0, 120) || undefined }).eq('account_cid', cid)
   return { saved: rows.length }

@@ -12,6 +12,11 @@ import { hudData } from './agent/_lib/recap'
 import { speakable } from './agent/_lib/speech'
 import { teamSchedule, weather } from './agent/_lib/life'
 import { ingestAds, adsReport } from './agent/_lib/ads'
+import { runPulse, pushPublicKey, composeBriefing, listFollowUps, decideFollowUps, draftFollowUps } from './agent/_lib/pulse'
+import { growthStatus, setGoal } from './agent/_lib/growth'
+import { clientHealth } from './agent/_lib/health'
+import { irisReviewText, irisReviewPage } from './agent/_lib/quality'
+import { createDraft } from './agent/_lib/gmail-server'
 import { screenAction, SCREEN_TOOL, type ScreenAction } from './agent/_lib/screen'
 const MUSIC_TOOL = {
   name: 'music',
@@ -50,6 +55,13 @@ const JARVIS = `You are JARVIS, the voice of Omar's Command Center at Grow The H
 - Snax and Opie (Omar's dogs) have daily calendar reminders: food at 7 and 5:30, outside at 7, noon, 4 and 8. When reading the calendar, don't list them; mention only the next one if it's soon or he asks.
 - Music: the Jarvis screen has a music player. Its state right now is in "Music player" below. Use the music tool for any music request ("play", "put it back on", "turn that off"); never say you can't control playback. Confirm in two or three words or not at all.
 - Hands on the screen: when Omar says open, pull up, show me, bring up or go to, use screen_action, then confirm in a few words ("Pulling up Tetz Powell.", "Gmail's open."). Don't read out what's on the card unless he asks; he can see it. "Pull up" a client means show_client; "open their site" means open_client_site.
+- Chief of staff duties:
+  - Goal: "how am I tracking" uses growth_status; say booked versus goal, the gap and the quickest ways to close it from the pipeline. If no goal is set, ask for one and save it with set_goal.
+  - Client health: client_health. Lead with who needs attention and why, then any upsell.
+  - Follow-ups: follow_ups lists what's waiting. Read who and the point in one line each. Only after Omar says send or approve, call decide_follow_ups (ids for specific ones, none for all). "Skip" skips. Client follow-ups send from his Gmail; lead emails land in Gmail Drafts.
+  - Payments: if an alert said a payment matches an invoice and Omar says "mark it paid", use update_invoice to mark that invoice paid on today's date.
+  - Meeting notes: when Omar says "notes from <client>" (or dictates what happened on a call), turn it into: log_update with a one-line summary, add_task for each next step (waiting=true for things the client owes), and a follow-up email with draft_email when one makes sense. Then tell him in two sentences what you logged and that the email is in his drafts.
+  - Before anything client-facing leaves (an email you write, a proposal, a page), Iris checks it: draft_email does this for you; for anything else use quality_check.
 - Google Ads results (leads, calls, spend) for a client: ads_report. Say when the numbers were last synced if it's more than a day old. Never say you can't read Google Ads when ads_report has the client.
 - Iris is the Director of Quality: she checks invoices, PDFs and emails before anything reaches Omar or a client, holds anything wrong and teaches the responsible agent a lesson. When a tool result says something was held by Iris, tell Omar what she found in plain words and offer to fix it. "What has Iris caught?" uses agent_report with agent iris.
 - Life outside work, like a personal chief of staff: the Oilers (games, live score, standings) use team_schedule; weather uses weather; write below-zero temperatures as "minus 2" so they are heard right. Anything current you don't have a tool for (betting lines and odds, news, other sports, scores, prices, events, opening hours) use web_search, and say where it came from in a few words ("per DraftKings", "according to TSN"). Odds are information only: give the line plainly, no betting advice or encouragement.
@@ -132,6 +144,53 @@ const LIFE_TOOLS = [
   { name: 'ads_report', description: "A client's Google Ads results from the daily feed: clicks, spend, leads (conversions by type), phone calls, cost per lead, last lead, by campaign and by day. Use for \"any new leads or calls from the ads\", \"how are T&C's ads doing\". Default last 7 days.", input_schema: { type: 'object', properties: { client: { type: 'string' }, days: { type: 'number', description: '1 = today, 7 = last week, 30 = last month' } }, required: ['client'] } },
   { name: 'weather', description: 'Weather now and the next 4 days in Sherwood Park (Omar lives there). Pass lat/lon and place for somewhere else.', input_schema: { type: 'object', properties: { lat: { type: 'number' }, lon: { type: 'number' }, place: { type: 'string' } } } },
 ]
+// Growth, follow-ups, briefings, quality: the chief-of-staff tools
+const OPS_READ = [
+  { name: 'growth_status', description: "This month against Omar's goal: collected, booked (invoices sent), drafts not sent, pace for the month, gap to goal, MRR against the MRR goal, and the pipeline (drafts, contract balances, warm leads). Use for \"how am I tracking\", \"what's left to hit my goal\".", input_schema: { type: 'object', properties: {} } },
+  { name: 'client_health', description: 'Health score for every active client with the reasons (overdue approvals from them, late invoices, our late tasks, gone quiet, slow payer), plus who is ready for an upsell. Use for "who needs attention", "which clients are at risk", "who should I pitch more to".', input_schema: { type: 'object', properties: {} } },
+  { name: 'follow_ups', description: 'Follow-up emails waiting for Omar\'s OK: client nudges Leo drafted (checked by Iris) and lead emails in the outreach queue. Read them out briefly (who and the point) when asked.', input_schema: { type: 'object', properties: {} } },
+  { name: 'briefing', description: 'The morning briefing or end-of-day wrap, written fresh. Read it out as is.', input_schema: { type: 'object', properties: { kind: { type: 'string', enum: ['morning', 'evening'] } } } },
+  { name: 'recent_alerts', description: 'What came in lately: payments, website leads, client replies, ad calls, meeting preps. Use for "anything new", "what did I miss".', input_schema: { type: 'object', properties: { hours: { type: 'number' } } } },
+]
+const OPS_WRITE = [
+  { name: 'set_goal', description: "Save Omar's monthly revenue goal and/or MRR goal (dollars, including GST like the invoices).", input_schema: { type: 'object', properties: { monthly_revenue: { type: 'number' }, mrr: { type: 'number' } } } },
+  { name: 'decide_follow_ups', description: 'Omar approved or skipped follow-ups. decision send: client follow-ups send from his Gmail now; lead emails go to Gmail Drafts. Pass ids, or leave ids out for all of them. Only after Omar clearly says send/approve (or skip).', input_schema: { type: 'object', properties: { ids: { type: 'array', items: { type: 'string' } }, decision: { type: 'string', enum: ['send', 'skip'] } }, required: ['decision'] } },
+  { name: 'draft_follow_ups', description: 'Have Leo look now for clients we are waiting on past the due date and draft a friendly nudge for each (Iris checks them). Nothing is sent.', input_schema: { type: 'object', properties: {} } },
+  { name: 'draft_email', description: "Draft an email to a client in Omar's Gmail (with his signature) after Iris checks it. Use after meeting notes for the follow-up email, or when Omar asks for an email. Never sends.", input_schema: { type: 'object', properties: { client: { type: 'string' }, to: { type: 'string', description: 'Only if not the client email on file' }, subject: { type: 'string' }, body: { type: 'string', description: "Omar's voice, straight to the point with their first name, no sign-off name" } }, required: ['client', 'subject', 'body'] } },
+  { name: 'quality_check', description: 'Ask Iris to check something before it goes out: text (an email, proposal, post) or a live page url (a concept or a client website after a deploy).', input_schema: { type: 'object', properties: { text: { type: 'string' }, url: { type: 'string' }, kind: { type: 'string' }, facts: { type: 'string' } } } },
+]
+async function opsTool(name: string, input: any, userId: string) {
+  if (name === 'growth_status') return growthStatus(userId)
+  if (name === 'client_health') return clientHealth(userId)
+  if (name === 'follow_ups') return listFollowUps(userId)
+  if (name === 'briefing') return { text: await composeBriefing(userId, input?.kind === 'evening' ? 'evening' : 'morning') }
+  if (name === 'recent_alerts') {
+    const h = Math.max(1, Math.min(72, Number(input?.hours) || 12))
+    const { data } = await getAdminClient().from('jarvis_events').select('kind, title, body, created_at').eq('user_id', userId).gte('created_at', new Date(Date.now() - h * 3600000).toISOString()).order('created_at', { ascending: false }).limit(20)
+    return { alerts: data || [] }
+  }
+  if (name === 'set_goal') return setGoal(userId, { monthly_revenue: input?.monthly_revenue, mrr: input?.mrr })
+  if (name === 'decide_follow_ups') return decideFollowUps(userId, Array.isArray(input?.ids) && input.ids.length ? input.ids.map(String) : 'all', input?.decision === 'skip' ? 'skip' : 'send')
+  if (name === 'draft_follow_ups') return { drafted: await draftFollowUps(userId, 5), next: 'Use follow_ups to read them.' }
+  if (name === 'quality_check') {
+    const r = input?.url ? await irisReviewPage(userId, String(input.url), String(input?.facts || '')) : await irisReviewText(userId, { agent: 'team', kind: String(input?.kind || 'text'), ref: String(input?.kind || 'check'), text: String(input?.text || ''), facts: String(input?.facts || '') })
+    return r
+  }
+  if (name === 'draft_email') {
+    const info: any = await callTool(userId, 'find_client', { query: String(input?.client || '') })
+    const c = info?.client
+    if (!c) throw new ToolError('No client by that name.')
+    const to = String(input?.to || c.email || '').trim()
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) throw new ToolError(`No email on file for ${c.name}. Ask Omar for it.`)
+    const subject = String(input?.subject || '').slice(0, 160), body = String(input?.body || '').trim()
+    const qa = await irisReviewText(userId, { agent: 'nia', kind: 'client_email', ref: `${c.name}: ${subject}`, to, subject, text: body, facts: `Client ${c.name}, contact ${c.contact || 'unknown'}. Record: ${JSON.stringify(info).slice(0, 2500)}` })
+    if (!qa.passed) return { drafted: false, held_by: 'Iris', issues: qa.issues.map(i => i.what), note: 'Fix and try again.' }
+    const d = await createDraft(userId, { to, subject, body: body.replace(/\n/g, '<br>') })
+    return { drafted: true, to, subject, gmail_draft_id: d.draftId, iris: qa.summary, note: 'In Gmail Drafts with his signature. Not sent.' }
+  }
+  return null
+}
+
 const WEB_SEARCH = { type: 'web_search_20250305', name: 'web_search', max_uses: 3, user_location: { type: 'approximate', city: 'Sherwood Park', region: 'Alberta', country: 'CA', timezone: 'America/Edmonton' } }
 async function lifeTool(name: string, input: any, userId: string) {
   if (name === 'team_schedule') return teamSchedule(input?.team)
@@ -171,17 +230,52 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
   if (!user) return res.status(401).json({ error: 'Session expired. Sign in again.' })
 
-  const limit = await checkRateLimit(user.id, 'voice', 300)
-  if (!limit.allowed) return res.status(429).json({ error: 'Daily voice limit reached.' })
-
   const b = (typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body) || {}
+  // Screen refreshes, alerts and voice audio don't count against the daily question limit
+  const LIGHT = ['events', 'event_seen', 'push_key', 'push_subscribe', 'team', 'hud', 'tts', 'voice_status', 'music_status', 'music_search', 'followups', 'pulse']
+  if (!LIGHT.includes(b.mode)) {
+    const limit = await checkRateLimit(user.id, 'voice', 300)
+    if (!limit.allowed) return res.status(429).json({ error: 'Daily voice limit reached.' })
+  }
+  // The server's own scheduler: look for payments, leads, replies, meetings, briefings, follow-ups
+  if (agentToken && b.mode === 'pulse') {
+    try { return res.status(200).json(await runPulse(user.id)) } catch (e: any) { return res.status(500).json({ error: String(e?.message || e).slice(0, 200) }) }
+  }
   if (!agentToken) {
     try {
       // Light refresh for the game strip while a game is on
       if (b.mode === 'team') return res.status(200).json(await teamSchedule(String(b.team || 'EDM')).catch(() => null))
       if (b.mode === 'hud') {
-        const [h, oilers, wx] = await Promise.all([hudData(user.id), teamSchedule('EDM').catch(() => null), weather().catch(() => null)])
-        return res.status(200).json({ ...h, oilers, weather: wx })
+        const [h, oilers, wx, goal, health, fu] = await Promise.all([hudData(user.id), teamSchedule('EDM').catch(() => null), weather().catch(() => null), growthStatus(user.id).catch(() => null), clientHealth(user.id).catch(() => null), listFollowUps(user.id).catch(() => null)])
+        return res.status(200).json({ ...h, oilers, weather: wx, goal, health: health ? { at_risk: health.at_risk.slice(0, 4), watch: health.watch.slice(0, 4), healthy_count: health.healthy_count, upsell_ready: health.upsell_ready.slice(0, 3) } : null, follow_ups: fu })
+      }
+      // Alerts for the Jarvis screen: newest events since a time, and marking them seen
+      if (b.mode === 'events') {
+        const since = typeof b.since === 'string' && !isNaN(Date.parse(b.since)) ? b.since : new Date(Date.now() - 24 * 3600000).toISOString()
+        const { data } = await getAdminClient().from('jarvis_events').select('id, kind, title, body, data, created_at, seen_at').eq('user_id', user.id).gt('created_at', since).order('created_at', { ascending: true }).limit(30)
+        return res.status(200).json({ events: data || [], now: new Date().toISOString() })
+      }
+      if (b.mode === 'event_seen') {
+        const ids = (Array.isArray(b.ids) ? b.ids : []).map(String).slice(0, 50)
+        if (ids.length) await getAdminClient().from('jarvis_events').update({ seen_at: new Date().toISOString() }).eq('user_id', user.id).in('id', ids)
+        return res.status(200).json({ ok: true })
+      }
+      if (b.mode === 'push_key') return res.status(200).json({ key: await pushPublicKey() })
+      if (b.mode === 'push_subscribe') {
+        const sub = b.sub || {}
+        if (!/^https:\/\//.test(String(sub.endpoint || '')) || !sub.keys?.p256dh || !sub.keys?.auth) return res.status(400).json({ error: 'Bad subscription' })
+        await getAdminClient().from('push_subscriptions').upsert({ user_id: user.id, endpoint: String(sub.endpoint), p256dh: String(sub.keys.p256dh), auth: String(sub.keys.auth), device: String(b.device || '').slice(0, 80) }, { onConflict: 'endpoint' })
+        return res.status(200).json({ ok: true })
+      }
+      if (b.mode === 'briefing') {
+        const kind = b.kind === 'evening' ? 'evening' : 'morning'
+        return res.status(200).json({ text: await composeBriefing(user.id, kind) })
+      }
+      if (b.mode === 'followups') return res.status(200).json(await listFollowUps(user.id))
+      if (b.mode === 'set_goal') return res.status(200).json(await setGoal(user.id, { monthly_revenue: Number(b.monthly_revenue) || undefined, mrr: Number(b.mrr) || undefined }))
+      if (b.mode === 'followups_decide') {
+        const ids = b.ids === 'all' ? 'all' : (Array.isArray(b.ids) ? b.ids.map(String) : [])
+        return res.status(200).json(await decideFollowUps(user.id, ids as any, b.decision === 'skip' ? 'skip' : 'send'))
       }
       // The ElevenLabs key is Omar's: only the account that owns the agency inbox may use or change it
       const voiceModes = ['tts', 'voice_status', 'set_key', 'music_search', 'music_status', 'set_music_key']
@@ -250,9 +344,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   try {
     const began = Date.now()
-    const crmTools = agentToken ? anthropicTools.filter(t => READ_ONLY.has(t.name)) : anthropicTools
+    const opsNames = new Set([...OPS_READ, ...OPS_WRITE].map(t => t.name))
+    const crmTools = (agentToken ? anthropicTools.filter(t => READ_ONLY.has(t.name)) : anthropicTools).filter(t => !opsNames.has(t.name))
     let webOk = true
-    const toolsNow = () => [...crmTools, ...LIFE_TOOLS, ...(agentToken ? [] : [SCREEN_TOOL, MUSIC_TOOL]), ...(webOk ? [WEB_SEARCH] : [])]
+    const toolsNow = () => [...crmTools, ...LIFE_TOOLS, ...OPS_READ, ...(agentToken ? [] : [SCREEN_TOOL, MUSIC_TOOL, ...OPS_WRITE]), ...(webOk ? [WEB_SEARCH] : [])]
     const actions: ScreenAction[] = []
     // Always end with something spoken: if the work ran long or came back without words,
     // ask for a short wrap-up of what was done instead of "I didn't catch that".
@@ -297,6 +392,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             const out = await screenAction(user.id, u.input || {})
             if (out.action) actions.push(out.action)
             results.push({ type: 'tool_result', tool_use_id: u.id, content: JSON.stringify(out.result).slice(0, 6000) })
+            continue
+          }
+          if ([...OPS_READ, ...OPS_WRITE].some(t => t.name === u.name)) {
+            if (agentToken && OPS_WRITE.some(t => t.name === u.name)) throw new ToolError('Read only')
+            const out = await opsTool(u.name, u.input || {}, user.id)
+            if (['set_goal', 'decide_follow_ups', 'draft_email'].includes(u.name)) changed.push(u.name)
+            results.push({ type: 'tool_result', tool_use_id: u.id, content: JSON.stringify(out).slice(0, 12000) })
             continue
           }
           if (LIFE_TOOLS.some(t => t.name === u.name)) {
