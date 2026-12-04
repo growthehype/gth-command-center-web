@@ -5,7 +5,7 @@ import { useId } from 'react'
  * One shared head and body rig; each agent has its own skin tone, hair,
  * outfit, accessories and accent colour, so the set reads as one family.
  */
-export type AgentKey = 'fatima' | 'amara' | 'carlos' | 'leo' | 'nia' | 'kenji' | 'zara'
+export type AgentKey = 'fatima' | 'amara' | 'carlos' | 'leo' | 'nia' | 'kenji' | 'zara' | 'iris'
 
 type Look = {
   skin: string; skinShade: string; iris: string; hair: string; hairHi: string
@@ -22,6 +22,7 @@ export const LOOKS: Record<AgentKey, Look> = {
   nia: { skin: '#a8704b', skinShade: '#80502f', iris: '#3a2416', hair: '#151012', hairHi: '#37292d', outfit: '#6c4bb5', outfitHi: '#8f6ddb', inner: '#efe8ff', accent: '#b892ff', bg: ['#9a72ec', '#22123f'], hairStyle: 'bob', headset: true, lashes: true, collar: 'shirt' },
   kenji: { skin: '#ecc8a1', skinShade: '#cc9f76', iris: '#2b1d14', hair: '#141414', hairHi: '#34343a', outfit: '#26282d', outfitHi: '#3c4048', inner: '#26282d', accent: '#60d6ff', bg: ['#3fb7e0', '#06222f'], hairStyle: 'undercut', glasses: true, collar: 'turtleneck' },
   zara: { skin: '#d9a27b', skinShade: '#b47b55', iris: '#4a2d18', hair: '#4b2918', hairHi: '#7a4a2e', outfit: '#2f5f4f', outfitHi: '#44836d', inner: '#eef7f2', accent: '#5ee0a0', bg: ['#3fbf86', '#0b2e22'], hairStyle: 'waves', earrings: true, lashes: true, collar: 'blazer' },
+  iris: { skin: '#e2b08c', skinShade: '#bf8a66', iris: '#2c4a6b', hair: '#c9ccd4', hairHi: '#eceef2', outfit: '#e8e2d6', outfitHi: '#f6f2ea', inner: '#1b1f27', accent: '#8fc4ff', bg: ['#7fa6d6', '#121a27'], hairStyle: 'bob', glasses: true, earrings: true, lashes: true, collar: 'turtleneck' },
 }
 
 export default function AgentAvatar({ agent, size = 64, ring = false, speaking = false }: { agent: AgentKey; size?: number; ring?: boolean; speaking?: boolean }) {

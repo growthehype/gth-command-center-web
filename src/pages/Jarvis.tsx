@@ -74,7 +74,7 @@ const CLOSER_REPLIES = ['Anytime, sir.', "You're welcome. I'll be here.", 'Very 
 const isRoutine = (t: string) => /^(snax|opie)\b/i.test(t || '')
 /** Phones (Android especially) let only one thing use the mic at a time, so the sound meter stays off there. */
 const MOBILE = typeof navigator !== 'undefined' && (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || ((navigator as any).maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)))
-const SHORT_ROLE: Record<string, string> = { fatima: 'Executive Assistant', amara: 'Finance Director', carlos: 'Creative Director', leo: 'Business Development', nia: 'Communications', kenji: 'Technical Director', zara: 'Account Director' }
+const SHORT_ROLE: Record<string, string> = { fatima: 'Executive Assistant', amara: 'Finance Director', carlos: 'Creative Director', leo: 'Business Development', nia: 'Communications', kenji: 'Technical Director', zara: 'Account Director', iris: 'Director of Quality' }
 const SUGGESTIONS = ['Recap today', 'Are the Oilers playing tonight?', 'Play some Drake', "What's on my calendar today?", "What's outstanding today?", 'Break down revenue for the last 60 days', "What's our MRR?", 'What did the team do this week?']
 const PROBLEM: Record<string, string> = {
   no_key: "Using the device voice. Add your ElevenLabs key in settings for Jarvis's voice.",

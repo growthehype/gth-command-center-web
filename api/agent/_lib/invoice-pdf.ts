@@ -299,11 +299,18 @@ export function generateInvoicePDF(data: InvoiceData): jsPDF {
 
   // ── Rows ──
   let subtotal = 0
+  // Long descriptions wrap inside the Items column instead of running over the numbers
+  const descW = (cQty - 12) - cItem
+  const lineH = 4.2
   data.lineItems.forEach((item, i) => {
     const amount = item.qty * item.rate
     subtotal += amount
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(9)
+    const descLines: string[] = doc.splitTextToSize(String(item.description || ''), descW)
+    const thisRowHt = Math.max(rowHt, descLines.length * lineH + 6.8)
 
-    if (y + rowHt > H - 38) {
+    if (y + thisRowHt > H - 38) {
       doc.addPage()
       y = 20
       doc.setFillColor(...black)
@@ -324,21 +331,22 @@ export function generateInvoicePDF(data: InvoiceData): jsPDF {
     // Row bg
     if (i % 2 === 1) {
       doc.setFillColor(...faint)
-      doc.rect(tL, y, tW, rowHt, 'F')
+      doc.rect(tL, y, tW, thisRowHt, 'F')
     }
 
     // Row bottom line
     doc.setDrawColor(235, 235, 235)
     doc.setLineWidth(0.15)
-    doc.line(tL, y + rowHt, tR2, y + rowHt)
+    doc.line(tL, y + thisRowHt, tR2, y + thisRowHt)
 
-    const rTY = y + rowHt / 2 + 1.3
+    // Single-line rows stay centred; wrapped rows start at the top, numbers on the first line
+    const rTY = descLines.length > 1 ? y + 6.6 : y + rowHt / 2 + 1.3
 
     // Description
     doc.setFont('helvetica', 'bold')
     doc.setFontSize(9)
     doc.setTextColor(...dark)
-    doc.text(item.description || '', cItem, rTY)
+    doc.text(descLines, cItem, rTY, { lineHeightFactor: lineH / (9 * 0.3528) })
 
     // Qty
     doc.setFont('helvetica', 'normal')
@@ -354,7 +362,7 @@ export function generateInvoicePDF(data: InvoiceData): jsPDF {
     doc.setTextColor(...dark)
     doc.text(fmt(amount), cAmt, rTY, { align: 'right' })
 
-    y += rowHt
+    y += thisRowHt
   })
 
   y += 8

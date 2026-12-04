@@ -5,8 +5,9 @@
 import { getAdminClient } from './supabase-admin'
 import { periodRange, type Period } from './recap'
 import { listEvents } from './calendar-server'
+import { irisReport } from './quality'
 
-export type AgentId = 'fatima' | 'amara' | 'carlos' | 'leo' | 'nia' | 'kenji' | 'zara'
+export type AgentId = 'fatima' | 'amara' | 'carlos' | 'leo' | 'nia' | 'kenji' | 'zara' | 'iris'
 export const TEAM: { id: AgentId; name: string; role: string; owns: string }[] = [
   { id: 'fatima', name: 'Fatima', role: 'Executive Assistant', owns: 'Google Calendar, meetings, bookings, and logging client meeting time' },
   { id: 'amara', name: 'Amara', role: 'Director of Finance', owns: 'Invoices, hosting billing, payments and revenue' },
@@ -15,6 +16,7 @@ export const TEAM: { id: AgentId; name: string; role: string; owns: string }[] =
   { id: 'nia', name: 'Nia', role: 'Communications Manager', owns: 'Reading the inbox, turning emails into tasks, client and prospect emails' },
   { id: 'kenji', name: 'Kenji', role: 'Technical Director', owns: 'Website and app development, launches, tracking and hosting setup' },
   { id: 'zara', name: 'Zara', role: 'Account Director', owns: 'Client accounts: tasks, projects, agreements, strategy and keeping the CRM current' },
+  { id: 'iris', name: 'Iris', role: 'Director of Quality', owns: "Checks the team's work before it reaches Omar or a client (invoices, documents, emails), holds anything wrong, and turns every catch into a lesson for the agent responsible" },
 ]
 
 const TZ = 'America/Edmonton'
@@ -123,6 +125,16 @@ export async function teamReports(userId: string, period: Period = 'week'): Prom
     const hit = ACT.find(([re]) => re.test(d))
     if (hit) add(hit[1], d.slice(0, 160))
   }
+
+  // Iris: reviews, holds and lessons
+  try {
+    const q = await irisReport(userId, from)
+    const iris = out.get('iris')!
+    iris.stats = { reviewed: q.reviewed, held: q.held, issues_caught: q.issues_caught, lessons_on_file: q.lessons.length }
+    iris.count += q.reviewed
+    for (const line of q.recent) add('iris', line, 0)
+    if (q.lessons.length) iris.stats.latest_lesson = q.lessons[0]
+  } catch { /* quality tables not ready */ }
 
   for (const x of out.values()) {
     x.done = x.done.slice(0, 14)

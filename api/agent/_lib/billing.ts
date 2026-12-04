@@ -8,6 +8,7 @@ import { getAdminClient } from './supabase-admin'
 import { searchMessageMeta, sendEmail, createDraft } from './gmail-server'
 import { generateInvoicePDF } from './invoice-pdf'
 import { rebuildSaved } from './hosting'
+import { irisReviewInvoices, lessonsFor } from './quality'
 import { askClaude } from './claude'
 
 const TZ = 'America/Edmonton'
@@ -161,11 +162,11 @@ export async function invoicePdfFor(userId: string, inv: any, clientName: string
  * names), tone (warm, human, no pressure) and spelling (Canadian). She returns
  * the corrected email; anything she cannot fix herself blocks a send.
  */
-export async function amaraProofread(email: { to: string; firstName: string; subject: string; message: string }, facts: string) {
+export async function amaraProofread(email: { to: string; firstName: string; subject: string; message: string }, facts: string, lessons: string[] = []) {
   const system = `You are Amara, Director of Finance at Grow The Hype, proofreading an invoice email Omar is about to send a client. Return only JSON: {"ok": boolean, "issues": string[], "subject": string, "message": string, "blocking": boolean}.
 Check against the FACTS: every invoice number, amount, month, paid or owing status, client and contact name must be correct; nothing invented (no dates, amounts or promises that are not in the facts).
 Tone: Omar's voice. Warm, friendly, human and short. He is in touch with clients often, so open straight in with the first name and the point ("Hey Aidan, just wanted to pass this along."); remove pleasantries like "Hope you're having a great week/day" or "Hope you're doing well". Never pushy: no "due now", "overdue", "final notice", "immediately". No AI phrasing, no clichés, no dashes used as punctuation (no "—" or " - "), Canadian spelling. No sign-off name at the end (his Gmail signature is added).
-Fix what you can and return the corrected subject and message (keep his wording where it is already good). "blocking" is true only when a fact is wrong or missing and you cannot fix it from the facts.`
+Fix what you can and return the corrected subject and message (keep his wording where it is already good). "blocking" is true only when a fact is wrong or missing and you cannot fix it from the facts.${lessons.length ? `\nLessons from Iris (Director of Quality) about your past work, follow them:\n- ${lessons.join('\n- ')}` : ''}`
   try {
     const r = await askClaude({ systemPrompt: system, messages: [{ role: 'user', content: `FACTS:\n${facts}\n\nTO: ${email.to} (contact first name: ${email.firstName || 'unknown'})\nSUBJECT: ${email.subject}\nMESSAGE:\n${email.message}` }], maxTokens: 1200, tier: 'write', temperature: 0 })
     const text = (r.content || []).filter((c: any) => c.type === 'text').map((c: any) => c.text).join('')
@@ -216,7 +217,11 @@ export async function emailInvoices(userId: string, client: { id: string; name: 
   const local = to.split('@')[0].split(/[._-]/)[0]
   const toName = to !== (client.email || '').trim() && /^[a-z]{2,}$/i.test(local) && !/^(info|admin|accounts?|accounting|billing|office|hello|contact|ap|payables|finance)$/i.test(local) ? local[0].toUpperCase() + local.slice(1).toLowerCase() : ''
   facts.push(`Email goes to ${to}${cc ? `, copied to ${cc}` : ''}.${toName ? ` Greet ${toName}.` : ''}`)
-  const proof = await amaraProofread({ to, firstName: toName || (client.contact || '').split(/\s+/)[0] || '', subject, message }, facts.join('\n'))
+  const proof = await amaraProofread({ to, firstName: toName || (client.contact || '').split(/\s+/)[0] || '', subject, message }, facts.join('\n'), await lessonsFor(userId, 'amara').catch(() => []))
+  // Iris checks the actual PDFs and the final email together; anything wrong is held, draft or send
+  const qa = await irisReviewInvoices(userId, { ref: `${client.name} ${sorted.map(i => i.num).join(', ')}`, pdfs: attachments.map(x => ({ name: x.filename, base64: x.base64 })), to, cc, subject: proof.subject, message: proof.message, facts: facts.join('\n') })
+  const irisLine = qa.passed ? `Checked by Iris: ${qa.issues.length ? qa.issues.map(i => i.what).join(' ') : 'all clear'}` : ''
+  if (!qa.passed) return { drafted: false, sent: false, held_by: 'Iris (Director of Quality)', issues: qa.issues.map(i => `${i.severity === 'block' ? 'Must fix' : i.severity === 'fix' ? 'Should fix' : 'Note'}: ${i.what}`), summary: qa.summary, note: 'Nothing was drafted or sent. Fix the issues (the invoice or the email) and try again.' }
   if (a.mode === 'send' && proof.blocking) return { sent: false, held_by: 'Amara (Director of Finance)', issues: proof.issues, suggested_subject: proof.subject, suggested_message: proof.message, note: 'Not sent. Fix the issues or say to send the suggested version.' }
   const params = { to, cc: cc || undefined, subject: proof.subject, body: proof.message, attachments }
   const proofLine = proof.issues.length ? `Proofread by Amara: fixed ${proof.issues.length} thing${proof.issues.length === 1 ? '' : 's'} (${proof.issues.join('; ').slice(0, 200)})` : 'Proofread by Amara: all correct'
@@ -225,9 +230,9 @@ export async function emailInvoices(userId: string, client: { id: string; name: 
     const drafts = sorted.filter(i => i.status === 'draft').map(i => i.id)
     if (drafts.length) await sb.from('invoices').update({ status: 'sent' }).in('id', drafts)
     await sb.from('activity_log').insert({ user_id: userId, type: 'invoice', entity: 'client', entity_id: client.id, description: `${client.name}: emailed invoice${sorted.length > 1 ? 's' : ''} ${sorted.map(i => i.num).join(', ')} to ${to}. ${proofLine}`, timestamp: new Date().toISOString() }).then(() => {}, () => {})
-    return { sent: true, to, cc: cc || null, invoices: sorted.map(i => i.num), gmail_id: sent.id, proofread: proofLine, final_message: proof.message }
+    return { sent: true, to, cc: cc || null, invoices: sorted.map(i => i.num), gmail_id: sent.id, proofread: proofLine, quality: irisLine, final_message: proof.message }
   }
   const d = await createDraft(userId, params)
   await sb.from('activity_log').insert({ user_id: userId, type: 'invoice', entity: 'client', entity_id: client.id, description: `${client.name}: email with invoice${sorted.length > 1 ? 's' : ''} ${sorted.map(i => i.num).join(', ')} saved to Gmail Drafts for review. ${proofLine}`, timestamp: new Date().toISOString() }).then(() => {}, () => {})
-  return { drafted: true, to, cc: cc || null, invoices: sorted.map(i => i.num), gmail_draft_id: d.draftId, proofread: proofLine, final_subject: proof.subject, final_message: proof.message, note: 'In Gmail Drafts with your signature. Not sent.' }
+  return { drafted: true, to, cc: cc || null, invoices: sorted.map(i => i.num), gmail_draft_id: d.draftId, proofread: proofLine, quality: irisLine, final_subject: proof.subject, final_message: proof.message, note: 'In Gmail Drafts with your signature. Not sent.' }
 }
