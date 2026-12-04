@@ -209,14 +209,14 @@ export async function emailInvoices(userId: string, client: { id: string; name: 
   const facts = [`Client: ${client.name}. Contact: ${client.contact || 'unknown'}.`, ...sorted.map(i => {
     let n: any = {}; try { n = JSON.parse(i.notes || '{}') } catch { /* none */ }
     const what = (n.line_items || []).map((l: any) => l.description).join('; ')
-    return `Invoice ${i.num}: ${money(Number(i.amount))} incl. GST, dated ${i.sent_date}, ${i.status === 'paid' ? `PAID${i.paid_at ? ` on ${dayOf(new Date(i.paid_at))}` : ''}` : `NOT PAID yet, due ${i.due_date || 'on receipt'}`}${what ? `, for ${what}` : ''}${n.payment_instructions ? `. Payment instructions on the invoice: ${String(n.payment_instructions).slice(0, 200)}` : ''}${n.payment_terms ? `. Terms: ${n.payment_terms}` : ''}`
+    return `Invoice ${i.num}: ${money(Number(i.amount))} incl. GST, dated ${i.sent_date}, ${i.status === 'paid' ? `PAID${i.paid_at ? ` on ${dayOf(new Date(i.paid_at))}` : ''}` : `NOT PAID yet, due ${i.due_date || 'on receipt'}`}${what ? `, for ${what}` : ''}${n.payment_instructions ? `. Payment instructions on the invoice: ${String(n.payment_instructions).slice(0, 200)}` : ''}${n.payment_terms ? `. Terms: ${n.payment_terms}` : ''}${n.gst_number ? `. GST number printed: ${n.gst_number} (Omar's own, confirmed)` : ''}${n.memo ? `. Notes printed on the invoice (written by Omar, confirmed accurate): ${String(n.memo).slice(0, 300)}` : ''}`
   })]
   const { data: planFacts } = await sb.from('hosting_plans').select('notes').eq('user_id', userId).eq('client_id', client.id).maybeSingle()
   if (planFacts?.notes) facts.push(`Billing notes: ${String(planFacts.notes).slice(0, 600)}`)
   // Greet whoever the email is addressed to: the billing contact's name when invoices go to them
   const local = to.split('@')[0].split(/[._-]/)[0]
   const toName = to !== (client.email || '').trim() && /^[a-z]{2,}$/i.test(local) && !/^(info|admin|accounts?|accounting|billing|office|hello|contact|ap|payables|finance)$/i.test(local) ? local[0].toUpperCase() + local.slice(1).toLowerCase() : ''
-  facts.push(`Email goes to ${to}${cc ? `, copied to ${cc}` : ''}.${toName ? ` Greet ${toName}.` : ''}`)
+  facts.push(`Email goes to ${to}${cc ? `, copied to ${cc}` : ''}.${toName ? ` Greet ${toName}.` : ''}${bill?.billing_email ? ` Omar set this client's invoices to go to ${bill.billing_email}${bill.billing_cc ? ` with ${bill.billing_cc} copied` : ''}, from now on.` : ''}`)
   const proof = await amaraProofread({ to, firstName: toName || (client.contact || '').split(/\s+/)[0] || '', subject, message }, facts.join('\n'), await lessonsFor(userId, 'amara').catch(() => []))
   // Iris checks the actual PDFs and the final email together; anything wrong is held, draft or send
   const qa = await irisReviewInvoices(userId, { ref: `${client.name} ${sorted.map(i => i.num).join(', ')}`, pdfs: attachments.map(x => ({ name: x.filename, base64: x.base64 })), to, cc, subject: proof.subject, message: proof.message, facts: facts.join('\n') })
