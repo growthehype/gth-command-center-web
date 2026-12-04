@@ -41,10 +41,11 @@ export async function etransfersFrom(userId: string, clientName: string): Promis
 /** A client's invoices next to the payments in Gmail, with what doesn't line up. */
 export async function billingCheck(userId: string, client: { id: string; name: string; email?: string | null; contact?: string | null }) {
   const sb = getAdminClient()
-  const [{ data: invs }, { data: plan }, payments] = await Promise.all([
+  const [{ data: invs }, { data: plan }, payments, { data: bill }] = await Promise.all([
     sb.from('invoices').select('id, num, amount, status, sent_date, due_date, paid_at, notes').eq('user_id', userId).eq('client_id', client.id).order('sent_date'),
-    sb.from('hosting_plans').select('cadence, amount, tax_rate, description, next_date, send_to, contact_name, status').eq('user_id', userId).eq('client_id', client.id).eq('status', 'active').maybeSingle(),
+    sb.from('hosting_plans').select('cadence, amount, tax_rate, description, next_date, send_to, cc, contact_name, status').eq('user_id', userId).eq('client_id', client.id).eq('status', 'active').maybeSingle(),
     etransfersFrom(userId, client.name),
+    sb.from('clients').select('billing_email, billing_cc').eq('id', client.id).maybeSingle(),
   ])
   const invoices = (invs || []).map(i => ({ ...i, amount: Number(i.amount) }))
   const used = new Set<string>()
@@ -72,7 +73,7 @@ export async function billingCheck(userId: string, client: { id: string; name: s
   const neverSent = invoices.filter(i => i.status === 'draft')
   if (neverSent.length) suggestions.push(`${neverSent.map(i => i.num).join(', ')} ${neverSent.length === 1 ? 'was' : 'were'} never emailed: offer to email ${neverSent.length === 1 ? 'it' : 'them'} to the client.`)
   return {
-    client: client.name, contact: client.contact || null, email: plan?.send_to || client.email || null,
+    client: client.name, contact: client.contact || null, email: plan?.send_to || bill?.billing_email || client.email || null, cc: plan?.cc || bill?.billing_cc || null,
     hosting_plan: plan ? { cadence: plan.cadence, amount_before_gst: money(Number(plan.amount)), description: plan.description, next_invoice: plan.next_date } : null,
     invoices: invoices.map(i => ({ num: i.num, total: money(i.amount), status: i.status, issued: i.sent_date, paid: i.paid_at ? dayOf(new Date(i.paid_at)) : null })),
     payments_in_gmail: payments.map(p => ({ date: p.date, amount: money(p.amount), from: p.from, matches_invoice: matched.find(m => m.payment === p)?.invoice || null })),
@@ -188,10 +189,14 @@ export async function emailInvoices(userId: string, client: { id: string; name: 
     const found = new Set((invs || []).map(i => i.num))
     throw new Error(`Not found for ${client.name}: ${a.invoices.filter(n => !found.has(n.toUpperCase())).join(', ')}`)
   }
-  const { data: plan } = await sb.from('hosting_plans').select('send_to, cc').eq('user_id', userId).eq('client_id', client.id).maybeSingle()
-  const to = (a.to || plan?.send_to || client.email || '').trim()
+  const [{ data: plan }, { data: bill }] = await Promise.all([
+    sb.from('hosting_plans').select('send_to, cc').eq('user_id', userId).eq('client_id', client.id).maybeSingle(),
+    sb.from('clients').select('billing_email, billing_cc').eq('id', client.id).maybeSingle(),
+  ])
+  // Invoices go to the client's billing contact when one is set (e.g. their bookkeeper), with the owner copied
+  const to = (a.to || plan?.send_to || bill?.billing_email || client.email || '').trim()
   if (!EMAIL_RE.test(to)) throw new Error(`No valid email address for ${client.name}. Give the address to send to.`)
-  const cc = (a.cc ?? plan?.cc ?? '').trim()
+  const cc = (a.cc ?? (plan?.cc || bill?.billing_cc || '')).trim()
   const message = String(a.message || '').trim()
   if (message.length < 20) throw new Error('Write the email body (a short, friendly note to the client).')
   if (/\bdue now\b|immediately|overdue|final notice|failure to pay/i.test(message)) throw new Error('Keep invoice emails friendly: no "due now", "overdue" or pressure lines. Rewrite the message.')
@@ -207,7 +212,11 @@ export async function emailInvoices(userId: string, client: { id: string; name: 
   })]
   const { data: planFacts } = await sb.from('hosting_plans').select('notes').eq('user_id', userId).eq('client_id', client.id).maybeSingle()
   if (planFacts?.notes) facts.push(`Billing notes: ${String(planFacts.notes).slice(0, 600)}`)
-  const proof = await amaraProofread({ to, firstName: (client.contact || '').split(/\s+/)[0] || '', subject, message }, facts.join('\n'))
+  // Greet whoever the email is addressed to: the billing contact's name when invoices go to them
+  const local = to.split('@')[0].split(/[._-]/)[0]
+  const toName = to !== (client.email || '').trim() && /^[a-z]{2,}$/i.test(local) && !/^(info|admin|accounts?|accounting|billing|office|hello|contact|ap|payables|finance)$/i.test(local) ? local[0].toUpperCase() + local.slice(1).toLowerCase() : ''
+  facts.push(`Email goes to ${to}${cc ? `, copied to ${cc}` : ''}.${toName ? ` Greet ${toName}.` : ''}`)
+  const proof = await amaraProofread({ to, firstName: toName || (client.contact || '').split(/\s+/)[0] || '', subject, message }, facts.join('\n'))
   if (a.mode === 'send' && proof.blocking) return { sent: false, held_by: 'Amara (Director of Finance)', issues: proof.issues, suggested_subject: proof.subject, suggested_message: proof.message, note: 'Not sent. Fix the issues or say to send the suggested version.' }
   const params = { to, cc: cc || undefined, subject: proof.subject, body: proof.message, attachments }
   const proofLine = proof.issues.length ? `Proofread by Amara: fixed ${proof.issues.length} thing${proof.issues.length === 1 ? '' : 's'} (${proof.issues.join('; ').slice(0, 200)})` : 'Proofread by Amara: all correct'

@@ -238,6 +238,8 @@ export const TOOLS = [
       status: { type: 'string', enum: ['active', 'prospect', 'paused', 'done'] },
       service: { type: 'string' }, contact: { type: 'string' }, email: { type: 'string' },
       phone: { type: 'string' }, website: { type: 'string' }, mrr: { type: 'number' },
+      billing_email: { type: 'string', description: 'Where invoices go, if not the main email (e.g. their bookkeeper)' },
+      billing_cc: { type: 'string', description: 'Copied on every invoice email; comma-separated' },
     }, required: ['client'] },
   },
   {
@@ -587,9 +589,10 @@ async function updateClient(userId: string, a: Args) {
   const sb = getAdminClient()
   const c = await resolveClient(userId, a.client)
   const patch: any = {}
-  for (const k of ['status', 'service', 'contact', 'email', 'phone', 'website']) if (str(a[k])) patch[k] = str(a[k], 300)
+  for (const k of ['status', 'service', 'contact', 'email', 'phone', 'website', 'billing_email', 'billing_cc']) if (str(a[k])) patch[k] = str(a[k], 300)
   if (typeof a.mrr === 'number' && a.mrr >= 0) patch.mrr = a.mrr
-  if (patch.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(patch.email)) throw new ToolError('That email address does not look valid.')
+  for (const k of ['email', 'billing_email']) if (patch[k] && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(patch[k])) throw new ToolError('That email address does not look valid.')
+  if (patch.billing_cc && !String(patch.billing_cc).split(/\s*,\s*/).every((e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))) throw new ToolError('One of the cc addresses does not look valid.')
   if (!Object.keys(patch).length) throw new ToolError('Nothing to change.')
   patch.updated_at = new Date().toISOString()
   const { error } = await sb.from('clients').update(patch).eq('id', c.id)
@@ -1020,7 +1023,7 @@ export async function callTool(userId: string, name: string, args: Args) {
     case 'create_invoices': { const c = await resolveClient(userId, args.client); try { return { created: await createInvoices(userId, c, Array.isArray(args.items) ? args.items : []) } } catch (e: any) { throw new ToolError(e.message) } }
     case 'email_invoices': {
       const c = await resolveClient(userId, args.client)
-      try { return await emailInvoices(userId, c, { invoices: Array.isArray(args.invoices) ? args.invoices.map(String) : [], subject: str(args.subject, 160), message: str(args.message, 4000), mode: args.mode === 'send' ? 'send' : 'draft', to: str(args.to, 200) || undefined }) } catch (e: any) { throw new ToolError(e.message) }
+      try { return await emailInvoices(userId, c, { invoices: Array.isArray(args.invoices) ? args.invoices.map(String) : [], subject: str(args.subject, 160), message: str(args.message, 4000), mode: args.mode === 'send' ? 'send' : 'draft', to: str(args.to, 200) || undefined, cc: str(args.cc, 300) || undefined }) } catch (e: any) { throw new ToolError(e.message) }
     }
     case 'agent_report': return agentReport(userId, str(args.agent, 40), (['today', 'yesterday', 'week', 'last_week', 'month', 'last_month'].includes(String(args.period)) ? args.period : 'week') as Period)
     case 'business_recap': return businessRecap(userId, (['today', 'yesterday', 'week', 'last_week', 'month', 'last_month', 'year', 'all'].includes(String(args.period)) ? args.period : 'today') as Period)

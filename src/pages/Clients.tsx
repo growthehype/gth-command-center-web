@@ -931,11 +931,11 @@ function displayMrr(c: Client): string {
   return r || '\u2014'
 }
 
-type EditableKey = 'service' | 'mrr' | 'retainer' | 'platform' | 'contact' | 'email' | 'phone' | 'website'
+type EditableKey = 'service' | 'mrr' | 'retainer' | 'platform' | 'contact' | 'email' | 'phone' | 'website' | 'billing_email' | 'billing_cc'
 
 function originalValue(c: Client, k: EditableKey): string {
   if (k === 'mrr') return c.mrr ? String(c.mrr) : ''
-  return (c[k] as string | null) ?? ''
+  return ((c as any)[k] as string | null) ?? ''
 }
 
 /** Reads as text; click to edit. Changes are held until the window's Save. Esc reverts the field. */
@@ -1050,6 +1050,8 @@ function OverviewTab({
       <EditableRow label="Email" {...field('email')} type="email" placeholder="name@company.com" />
       <EditableRow label="Phone" {...field('phone')} type="tel" placeholder="(780) 000-0000" />
       <EditableRow label="Website" {...field('website')} type="url" placeholder="https://" />
+      <EditableRow label="Invoices to" {...field('billing_email')} type="email" placeholder="Same as email" />
+      <EditableRow label="Invoices cc" {...field('billing_cc')} placeholder="Copied on invoices, comma-separated" />
       {dirty && (
         <div className="cw-savebar">
           <span><span className="brf-light" data-tone="warn" aria-hidden="true" /> Unsaved changes</span>

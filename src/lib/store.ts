@@ -5,7 +5,7 @@ import type { User } from '@supabase/supabase-js'
 
 // Types
 export interface Client {
-  id: string; name: string; service: string | null; retainer: string | null; mrr: number; status: string; platform: string | null; contact: string | null; email: string | null; phone: string | null; website: string | null; colors: string | null; logo_path: string | null; last_activity: string | null; notes: string | null; tags: string | null; created_at: string; updated_at: string
+  id: string; name: string; service: string | null; retainer: string | null; mrr: number; status: string; platform: string | null; contact: string | null; email: string | null; phone: string | null; website: string | null; billing_email?: string | null; billing_cc?: string | null; colors: string | null; logo_path: string | null; last_activity: string | null; notes: string | null; tags: string | null; created_at: string; updated_at: string
 }
 
 export interface Task {

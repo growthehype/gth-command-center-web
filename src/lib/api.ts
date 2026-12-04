@@ -88,6 +88,8 @@ export const clients = {
   async create(d: any) {
     d.name = validateString(d.name, 'Client name', { required: true, max: 255 })
     if (d.email !== undefined && d.email !== null && d.email !== '') d.email = validateEmail(d.email, 'Email')
+    if (d.billing_email) d.billing_email = validateEmail(d.billing_email, 'Invoice email')
+    if (d.billing_cc) d.billing_cc = String(d.billing_cc).split(/[\s,;]+/).filter(Boolean).map((e: string) => validateEmail(e, 'Invoice cc')).join(', ')
     if (d.mrr !== undefined && d.mrr !== null && d.mrr !== '') d.mrr = validateNumber(d.mrr, 'MRR', { min: 0 })
     const userId = await uid()
     const { data, error } = await supabase.from('clients').insert({ ...d, user_id: userId, ...(_currentTenantId ? { tenant_id: _currentTenantId } : {}), created_at: new Date().toISOString(), updated_at: new Date().toISOString() }).select().single()
