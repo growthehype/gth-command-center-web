@@ -18,7 +18,7 @@ const r2 = (n: number) => Math.round(n * 100) / 100
 const dayOf = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d)
 const monthName = (d: string) => new Date(d.slice(0, 7) + '-15T12:00:00Z').toLocaleDateString('en-CA', { timeZone: 'UTC', month: 'long', year: 'numeric' })
 const daysBetween = (a: string, b: string) => Math.abs((new Date(a + 'T12:00:00Z').getTime() - new Date(b + 'T12:00:00Z').getTime()) / 86400000)
-const DEFAULT_FROM = { from_name: 'Grow The Hype Inc.', from_email: 'omar@growthehype.ca', from_phone: '7809664986', from_address: '983 Lamb Crescent Northwest, Edmonton, Alberta T6R 2X8, Canada', from_website: 'www.growthehype.ca', gst_number: '720385129' }
+const DEFAULT_FROM = { from_name: 'Grow The Hype Inc.', from_email: 'omar@growthehype.ca', from_phone: '7809664986', from_address: '983 Lamb Crescent Northwest, Edmonton, Alberta T6R 2X8, Canada', from_website: 'www.growthehype.ca', gst_number: '720385129 RT0001' }
 
 export type Payment = { date: string; amount: number; from: string; message_id: string }
 

@@ -712,7 +712,7 @@ async function createInvoiceDraft(userId: string, a: Args) {
   const issue = today()
   const due = date(a.due_date, 'due_date') || issue
   const notes = {
-    line_items: lines, tax_rate: tax, tax_label: 'GST', gst_number: from.gst_number || '720385129', currency: 'CAD',
+    line_items: lines, tax_rate: tax, tax_label: 'GST', gst_number: from.gst_number || '720385129 RT0001', currency: 'CAD',
     payment_terms: str(a.payment_terms, 60) || 'Due on Receipt', payment_instructions: from.payment_instructions || 'Payments can be made via e-transfer',
     terms_text: '', memo: str(a.memo, 300),
     from_name: from.from_name || 'Grow The Hype Inc.', from_email: from.from_email || 'omar@growthehype.ca', from_phone: from.from_phone || '7809664986',

@@ -731,7 +731,7 @@ export default function Invoices() {
       fromPhone: parsed?.from_phone || '7809664986',
       fromAddress: parsed?.from_address || '983 Lamb Crescent Northwest, Edmonton, Alberta T6R 2X8, Canada',
       fromWebsite: parsed?.from_website || 'www.growthehype.ca',
-      gstNumber: parsed?.gst_number || '720385129',
+      gstNumber: parsed?.gst_number || '720385129 RT0001',
       // An invoice can be filed under one client but billed to another company (bill_to_*)
       clientName: parsed?.bill_to_name || inv.client_name || cl?.name || '',
       clientEmail: parsed?.bill_to_email || cl?.email || '',

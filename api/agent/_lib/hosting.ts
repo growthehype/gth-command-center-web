@@ -16,7 +16,7 @@ const DEFAULTS = {
   from_phone: '7809664986',
   from_address: '983 Lamb Crescent Northwest, Edmonton, Alberta T6R 2X8, Canada',
   from_website: 'www.growthehype.ca',
-  gst_number: '720385129',
+  gst_number: '720385129 RT0001',
 }
 
 export type Plan = {
@@ -72,7 +72,7 @@ async function senderDetails(userId: string) {
   const sb = getAdminClient()
   const { data } = await sb.from('invoices').select('notes').eq('user_id', userId).not('notes', 'is', null).order('created_at', { ascending: false }).limit(5)
   for (const r of data || []) {
-    try { const n = JSON.parse(r.notes as string); if (n.from_name && n.from_email) return { ...DEFAULTS, ...Object.fromEntries(Object.entries(n).filter(([k, v]) => k.startsWith('from_') && v)), gst_number: n.gst_number || DEFAULTS.gst_number } } catch { /* skip */ }
+    try { const n = JSON.parse(r.notes as string); if (n.from_name && n.from_email) return { ...DEFAULTS, ...Object.fromEntries(Object.entries(n).filter(([k, v]) => k.startsWith('from_') && v)), gst_number: n.gst_number && /RT\d{4}/.test(n.gst_number) ? n.gst_number : DEFAULTS.gst_number } } catch { /* skip */ }
   }
   return DEFAULTS
 }
