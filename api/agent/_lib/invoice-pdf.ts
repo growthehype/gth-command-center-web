@@ -146,7 +146,8 @@ export function generateInvoicePDF(data: InvoiceData): jsPDF {
   doc.setFont('helvetica', 'normal')
   doc.setFontSize(7.5)
   doc.setTextColor(...steel)
-  doc.text(data.companyTagline || data.fromName, W - R, y + 8, { align: 'right' })
+  // Only a real tagline here; the company name is already printed in bold just below
+  if (data.companyTagline && data.companyTagline !== data.fromName) doc.text(data.companyTagline, W - R, y + 8, { align: 'right' })
 
   // Company details — right-aligned block
   let hY = y + 15
@@ -171,7 +172,9 @@ export function generateInvoicePDF(data: InvoiceData): jsPDF {
 
   // Phone & website
   if (data.fromPhone) {
-    doc.text(data.fromPhone, W - R, hY, { align: 'right' })
+    // 7809664986 → (780) 966-4986
+    const ph = String(data.fromPhone).replace(/\D/g, '')
+    doc.text(ph.length === 10 ? `(${ph.slice(0, 3)}) ${ph.slice(3, 6)}-${ph.slice(6)}` : data.fromPhone, W - R, hY, { align: 'right' })
     hY += 4
   }
   if (data.fromWebsite) {
@@ -501,9 +504,9 @@ export function generateInvoicePDF(data: InvoiceData): jsPDF {
   doc.setFontSize(7.5)
   doc.setTextColor(...steel)
 
-  const footerLine1Parts: string[] = [`Thank you for choosing ${data.fromName}.`]
+  const footerLine1Parts: string[] = [`Thank you for choosing ${String(data.fromName || '').replace(/\.+$/, '')}.`]
   if (data.paymentInstructions) {
-    footerLine1Parts.push(data.paymentInstructions + '.')
+    footerLine1Parts.push(data.paymentInstructions.replace(/\.+$/, '') + '.')
   } else {
     footerLine1Parts.push('Payments can be made via e-transfer or credit card.')
   }

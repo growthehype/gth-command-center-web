@@ -716,7 +716,7 @@ async function createInvoiceDraft(userId: string, a: Args) {
     payment_terms: str(a.payment_terms, 60) || 'Due on Receipt', payment_instructions: from.payment_instructions || 'Payments can be made via e-transfer',
     terms_text: '', memo: str(a.memo, 300),
     from_name: from.from_name || 'Grow The Hype Inc.', from_email: from.from_email || 'omar@growthehype.ca', from_phone: from.from_phone || '7809664986',
-    from_address: from.from_address || '983 Lamb Crescent', from_website: from.from_website || 'www.growthehype.ca',
+    from_address: from.from_address || '983 Lamb Crescent Northwest, Edmonton, Alberta T6R 2X8, Canada', from_website: from.from_website || 'www.growthehype.ca',
     client_phone: '', client_address: '', client_contact_name: c.contact || '',
   }
   const { data, error } = await sb.from('invoices').insert({ user_id: userId, num, client_id: c.id, amount: total, sent_date: issue, due_date: due, status: 'draft', notes: JSON.stringify(notes) }).select('id').single()

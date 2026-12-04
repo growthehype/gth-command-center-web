@@ -148,7 +148,7 @@ export async function invoicePdfFor(userId: string, inv: any, clientName: string
   const pdf = generateInvoicePDF({
     invoiceNum: inv.num, date: inv.sent_date, dueDate: inv.due_date || inv.sent_date, status: inv.status,
     fromName: n.from_name || DEFAULT_FROM.from_name, fromEmail: n.from_email || DEFAULT_FROM.from_email, fromPhone: n.from_phone || DEFAULT_FROM.from_phone,
-    fromAddress: n.from_address || DEFAULT_FROM.from_address, fromWebsite: n.from_website || DEFAULT_FROM.from_website, gstNumber: n.gst_number || DEFAULT_FROM.gst_number,
+    fromAddress: n.from_address && n.from_address.includes(',') ? n.from_address : DEFAULT_FROM.from_address, fromWebsite: n.from_website || DEFAULT_FROM.from_website, gstNumber: n.gst_number || DEFAULT_FROM.gst_number,
     clientName, clientEmail, clientContactName: n.client_contact_name || undefined,
     lineItems: lines, taxRate: Number(n.tax_rate ?? 5), taxLabel: n.tax_label || 'GST', currency: n.currency || 'CAD',
     paymentTerms: inv.status === 'paid' ? 'Paid. Thank you.' : (n.payment_terms || 'Due on Receipt'), paymentInstructions: inv.status === 'paid' ? undefined : n.payment_instructions, memo: n.memo || '',
