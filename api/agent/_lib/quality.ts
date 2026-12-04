@@ -50,9 +50,15 @@ export async function irisReviewInvoices(userId: string, a: { ref: string; pdfs:
   content.push({ type: 'text', text: `FACTS:\n${a.facts}\n\nEMAIL\nTO: ${a.to}${a.cc ? `\nCC: ${a.cc}` : ''}\nSUBJECT: ${a.subject}\nMESSAGE:\n${a.message}` })
   let result: QaResult
   try {
-    const r = await askClaude({ systemPrompt: IRIS, messages: [{ role: 'user', content }], maxTokens: 1500, tier: 'write', temperature: 0 })
-    const text = (r.content || []).filter((c: any) => c.type === 'text').map((c: any) => c.text).join('')
-    const j = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1))
+    // She reports through a tool, so her findings always come back as clean structured data
+    const tool = { name: 'report_review', description: 'Report the quality review.', input_schema: { type: 'object', properties: {
+      passed: { type: 'boolean' }, summary: { type: 'string' },
+      issues: { type: 'array', items: { type: 'object', properties: { severity: { type: 'string', enum: ['block', 'fix', 'note'] }, agent: { type: 'string' }, what: { type: 'string' }, lesson: { type: 'string' } }, required: ['severity', 'agent', 'what'] } },
+    }, required: ['passed', 'summary', 'issues'] } }
+    const r = await askClaude({ systemPrompt: IRIS.replace('Return only JSON: {"passed": boolean, "summary": "one short sentence", "issues": [{"severity","agent","what","lesson"}]}.', 'Report with the report_review tool.'), messages: [{ role: 'user', content }], tools: [tool], maxTokens: 2000, tier: 'write', temperature: 0 })
+    const use = (r.content || []).find((c: any) => c.type === 'tool_use')
+    let j: any = use?.input
+    if (!j) { const text = (r.content || []).filter((c: any) => c.type === 'text').map((c: any) => c.text).join(''); j = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)) }
     const issues: QaIssue[] = (Array.isArray(j.issues) ? j.issues : []).map((i: any) => ({ severity: ['block', 'fix', 'note'].includes(i.severity) ? i.severity : 'fix', agent: String(i.agent || 'amara').toLowerCase(), what: String(i.what || '').slice(0, 400), lesson: i.lesson ? String(i.lesson).slice(0, 400) : undefined }))
     result = { passed: !issues.some(i => i.severity === 'block'), issues, summary: String(j.summary || '').slice(0, 240) }
   } catch (e: any) {
