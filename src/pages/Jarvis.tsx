@@ -139,6 +139,9 @@ export default function Jarvis() {
   const [agentOpen, setAgentOpen] = useState<AgentKey | null>(null)
   const [menu, setMenu] = useState(false)
   const [needsMic, setNeedsMic] = useState(false)
+  const needsMicRef = useRef(false)
+  needsMicRef.current = needsMic
+  const activateVoiceRef = useRef<(() => void) | null>(null)
   const voiceOn = useRef(false)
   const audioOk = useRef(false)
   const pendingSay = useRef('')
@@ -481,6 +484,7 @@ export default function Jarvis() {
     if (!MOBILE) openMicMeter()
     if (loadPrefs().wake) startWakeWord()
   }, [startWakeWord])
+  activateVoiceRef.current = activateVoice
 
   // No button to press: if the mic was allowed before, start listening for "Hey Jarvis" straight away
   useEffect(() => {
@@ -501,6 +505,9 @@ export default function Jarvis() {
     const unlock = () => {
       primeAudio(); primeSpeech()
       audioOk.current = true
+      // New computer or browser: the first click anywhere also switches the mic on, so
+      // "Hey Jarvis" works from then on without hunting for a button
+      if (needsMicRef.current) activateVoiceRef.current?.()
       const pending = pendingSay.current
       pendingSay.current = ''
       if (pending) { setNote(''); sayRef.current(pending) }
@@ -542,7 +549,7 @@ export default function Jarvis() {
     const t = `${heard} ${answer}`.toLowerCase()
     return (hud?.team || []).filter(a => new RegExp(`\\b${a.name.toLowerCase()}\\b`).test(t)).map(a => a.id)
   }, [heard, answer, hud])
-  const statusLabel = state === 'boot' ? 'Standing by' : state === 'armed' ? 'Listening, go ahead' : state === 'listening' ? 'Listening' : state === 'thinking' ? 'Checking the Command Center' : state === 'speaking' ? 'Speaking' : wakeOn ? 'Say "Hey Jarvis"' : 'Tap the mic or press space'
+  const statusLabel = state === 'boot' ? 'Standing by' : state === 'armed' ? 'Listening, go ahead' : state === 'listening' ? 'Listening' : state === 'thinking' ? 'Checking the Command Center' : state === 'speaking' ? 'Speaking' : needsMic ? 'Click anywhere to turn on voice' : wakeOn ? 'Say "Hey Jarvis"' : 'Tap the mic or press space'
   const parts = chunk.parts.length ? chunk.parts : answer ? [answer] : []
   const maxMonth = useMemo(() => Math.max(1, ...(hud?.monthly || []).map(m => m.collected)), [hud])
   const usedPct = vstatus?.limit ? Math.min(100, Math.round(((vstatus.used || 0) / vstatus.limit) * 100)) : null
@@ -619,7 +626,7 @@ export default function Jarvis() {
         <section className="jv-centre">
           <div className="jv-reactor-wrap">
             <Reactor state={state} level={level} />
-            <img className="jv-core-logo" src="/icons/gth-clear-512.png" alt="" aria-hidden="true" />
+            {!needsMic && <img className="jv-core-logo" src="/icons/gth-clear-512.png" alt="" aria-hidden="true" />}
             {needsMic && (
               <button className="jv-power" onClick={() => { primeAudio(); activateVoice() }}>
                 <span>Turn on voice</span>
