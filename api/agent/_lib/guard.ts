@@ -94,7 +94,7 @@ export function guardEmail(p: { to: string; cc?: string; subject: string; body?:
   // Only the message part: the signature is Omar's own HTML and stays out of these checks
   const messageHtml = String(p.html || '').split(/<div class="gmail_signature"|<table[^>]*>/i)[0]
   const seen = visibleText(messageHtml)
-  if (!seen.replace(/\s+/g, '').length && !(p.body || '').trim()) issues.push({ level: 'block', what: 'The email has no message.' })
+  if (!visibleText(p.html).replace(/\s+/g, '').length && !(p.body || '').trim()) issues.push({ level: 'block', what: 'The email has no message.' })
   const code = seen.match(RAW_CODE)
   if (code) issues.push({ level: 'block', what: `The reader would see raw code ("${code[0]}") in the email instead of formatting.` })
   const ph = (seen + '\n' + p.subject).match(PLACEHOLDER)
