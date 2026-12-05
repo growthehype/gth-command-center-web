@@ -26,7 +26,7 @@
       "maxDuration": 60
     },
     "api/voice.ts": {
-      "maxDuration": 120
+      "maxDuration": 300
     }
   },
   "headers": [

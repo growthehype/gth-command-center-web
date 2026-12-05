@@ -18,6 +18,12 @@ import { clientHealth } from './agent/_lib/health'
 import { irisReviewText, irisReviewPage } from './agent/_lib/quality'
 import { draftEmail, editDraft, findContact, listDrafts } from './agent/_lib/mail-smart'
 import { runSelfTest } from './agent/_lib/selftest'
+import { netlifyToken, listSites, checkSites, siteDeploys, siteForms, rollbackSite } from './agent/_lib/sites'
+import { metaToken, syncMeta, metaReport } from './agent/_lib/meta'
+import { adsInsights } from './agent/_lib/ads'
+import { contentPlan, writeContent, contentCalendar } from './agent/_lib/content'
+import { planDay } from './agent/_lib/planday'
+import { draftInvoiceReminders } from './agent/_lib/reminders'
 import { teach, forgetRule, noteDone, contextBlock } from './agent/_lib/jarvis-memory'
 import { screenAction, SCREEN_TOOL, type ScreenAction } from './agent/_lib/screen'
 const MUSIC_TOOL = {
@@ -70,6 +76,14 @@ const JARVIS = `You are JARVIS, the voice of Omar's Command Center at Grow The H
   - People: never guess or spell out an address you only heard. Pass names ("Sylvie") and the client, and the tool finds them in his Gmail and the CRM. To look someone up on their own, use find_contact. Never say there's no email on file without trying find_contact.
   - Changing a draft ("add Sylvie", "cc Lana", "make it Friday instead", "shorter"): edit_draft. With no draft named it changes the last one you made; otherwise pass find with words from the subject. Use list_drafts to read one back.
   - After drafting or editing, say who it's to by first name and the one-line gist, then that it's in his drafts. If a tool needs something from Omar, ask exactly that one thing.
+- Running the business (use the tool, then lead with what matters and the one action worth taking):
+  - "Plan my day" or "what should I work on": plan_day. Say the blocks in order with times and a few words on why. If he says book it, add each block with add_calendar_event.
+  - Websites: sites_status (up, slow, last deploys, failed deploys), site_deploys for one site, site_forms for form leads. A rollback needs his clear yes first, then rollback_site with confirmed true.
+  - Google Ads: ads_report for the numbers, ads_insights for what to change (wasted search terms as negative keywords, budget-limited campaigns, campaigns spending with no leads). Give the dollar amounts. Changes in Google Ads are made by Omar or in a Claude chat with the browser; say exactly what to change.
+  - Meta ads: meta_report. If it isn't connected, say so in one line and that the token goes in Jarvis settings, Connections.
+  - Content: content_plan for a month (Carlos plans, CK's shot list included, saved on the client's Files tab), write_content for one caption, reel script, post or newsletter (for Omar's own brand leave client out), content_calendar for what's coming up.
+  - Invoices: create_invoice_draft for new work, email_invoices to send or draft them, billing_check when money comes up, draft_invoice_reminders to chase what's past due (friendly, waits for his OK), update_invoice to mark paid.
+  - Tasks: add_task for every agreed next step (waiting=true when the client owes us), update_task to close what's done. Never leave a promise only in conversation.
 - Getting smarter:
   - When Omar corrects you, says something was wrong, or tells you how he wants something done from now on, fix it first, then save it with teach_jarvis as one short imperative rule ("Always cc Lana on Healthy Bedroom invoices."). Don't ask whether to save it. "Forget that rule" uses forget_rule.
   - The tool result is your only proof. If it says held, need_from_omar or failed, tell Omar exactly that and what you need; never say it's done.
@@ -164,6 +178,13 @@ const OPS_READ = [
   { name: 'briefing', description: 'The morning briefing or end-of-day wrap, written fresh. Read it out as is.', input_schema: { type: 'object', properties: { kind: { type: 'string', enum: ['morning', 'evening'] } } } },
   { name: 'find_contact', description: "Find someone's email address by name in Omar's Gmail (people he has emailed with) and the CRM, e.g. Sylvie at Healthy Bedroom. Also fixes misheard domains. Use before saying you don't have someone's email.", input_schema: { type: 'object', properties: { name: { type: 'string' }, client: { type: 'string' }, heard_email: { type: 'string', description: 'The address as heard, if Omar spelled one' } }, required: ['name'] } },
   { name: 'list_drafts', description: 'Omar\'s Gmail drafts, found by words from the subject or a person ("shoot dates", "Feizal"). One match comes back with its full text. Leave find empty for the latest drafts.', input_schema: { type: 'object', properties: { find: { type: 'string' } } } },
+  { name: 'plan_day', description: 'Plan Omar\'s day: the work that matters most in order (money, late promises, active clients first), fitted into the free time around his meetings, plus the quick approvals only he can give. Use for "plan my day", "what should I work on", "what\'s most important today".', input_schema: { type: 'object', properties: { date: { type: 'string', description: 'YYYY-MM-DD, default today' }, start: { type: 'string', description: 'HH:MM he wants to start, if he said' }, end: { type: 'string', description: 'HH:MM he wants to stop' } } } },
+  { name: 'sites_status', description: 'Client websites: is each one up and fast right now, and (with Netlify connected) the last deploy for every site, failed deploys and which client each belongs to. Use for "are all the sites up", "did the Jasper deploy go through", "how are the websites".', input_schema: { type: 'object', properties: {} } },
+  { name: 'site_deploys', description: 'Recent Netlify deploys for one site (by client name or domain), with errors.', input_schema: { type: 'object', properties: { site: { type: 'string' } }, required: ['site'] } },
+  { name: 'site_forms', description: 'Form submissions on the Netlify sites (contact forms, quote requests), newest first. Pass a site to narrow it.', input_schema: { type: 'object', properties: { site: { type: 'string' }, days: { type: 'number' } } } },
+  { name: 'ads_insights', description: 'Google Ads health check for one client or all: this week against last (spend, leads, cost per lead), campaigns spending with no leads, search terms costing money with no leads (negative keyword ideas), campaigns limited by budget, campaigns that stopped showing. Use for "how are the ads doing", "where are we wasting money", "what should I change in T&C\'s ads".', input_schema: { type: 'object', properties: { client: { type: 'string' } } } },
+  { name: 'meta_report', description: 'Meta (Facebook and Instagram) ads for a client: spend, results (leads, message chats, purchases), cost per result, this week against last, by campaign, and campaigns spending with no results.', input_schema: { type: 'object', properties: { client: { type: 'string' }, days: { type: 'number' } } } },
+  { name: 'content_calendar', description: 'Posts planned in the coming days for a client or everyone: date, format, platform, hook.', input_schema: { type: 'object', properties: { client: { type: 'string' }, days: { type: 'number' } } } },
   { name: 'system_check', description: 'Run Jarvis\'s self-check now: email formatting and the email guard, finding people, drafts in Gmail, follow-ups waiting, saying amounts aloud, Iris holding a bad email, billing contacts, calendar and the Google Ads feed. Use for "is everything working", "run a check", or after Omar reports something broke.', input_schema: { type: 'object', properties: {} } },
   { name: 'recent_alerts', description: 'What came in lately: payments, website leads, client replies, ad calls, meeting preps. Use for "anything new", "what did I miss".', input_schema: { type: 'object', properties: { hours: { type: 'number' } } } },
 ]
@@ -187,6 +208,10 @@ const OPS_WRITE = [
     to: { type: 'array', items: { type: 'string' }, description: 'Replace everyone in To' }, cc: { type: 'array', items: { type: 'string' }, description: 'Replace everyone in Cc' },
     subject: { type: 'string' }, change: { type: 'string', description: 'What to change in the wording, in Omar\'s words ("move it to Friday", "make it shorter")' }, body: { type: 'string', description: 'Only if Omar dictated the whole new wording' },
   } } },
+  { name: 'content_plan', description: 'Carlos plans a month of social content for a client: dated posts with hook, caption, format and what CK shoots, plus the shoot-day list. Iris checks it and it is saved on the client\'s Files tab. Takes about a minute.', input_schema: { type: 'object', properties: { client: { type: 'string' }, month: { type: 'string', description: 'YYYY-MM' }, posts_per_week: { type: 'number' }, platforms: { type: 'string' }, focus: { type: 'string', description: 'What Omar wants the month to push' }, shoot_date: { type: 'string' } }, required: ['client'] } },
+  { name: 'write_content', description: 'Nia writes one piece: a caption, reel script, post, newsletter or blog outline, for a client or for Omar\'s own brand (leave client out). Iris checks it. Read it back or say it is ready.', input_schema: { type: 'object', properties: { kind: { type: 'string' }, topic: { type: 'string' }, client: { type: 'string' }, platform: { type: 'string' } }, required: ['kind', 'topic'] } },
+  { name: 'draft_invoice_reminders', description: 'Amara drafts friendly reminders for invoices past due (in the invoice email thread, from the accounting address, billing cc included). Iris checks them; they wait for Omar\'s OK in follow_ups. Never sends.', input_schema: { type: 'object', properties: {} } },
+  { name: 'rollback_site', description: 'Put a client website back to its previous working deploy on Netlify. Only call with confirmed true after Omar clearly said yes to rolling back that site.', input_schema: { type: 'object', properties: { site: { type: 'string' }, deploy_id: { type: 'string' }, confirmed: { type: 'boolean' } }, required: ['site', 'confirmed'] } },
   { name: 'teach_jarvis', description: 'Save a rule Omar just taught you (a correction or a standing preference) so you and the team follow it from now on. One short imperative sentence. Area: email, billing, calendar, leads, voice, crm or general.', input_schema: { type: 'object', properties: { rule: { type: 'string' }, area: { type: 'string' } }, required: ['rule'] } },
   { name: 'forget_rule', description: 'Remove a rule Omar taught earlier, found by a few of its words.', input_schema: { type: 'object', properties: { words: { type: 'string' } }, required: ['words'] } },
   { name: 'quality_check', description: 'Ask Iris to check something before it goes out: text (an email, proposal, post) or a live page url (a concept or a client website after a deploy).', input_schema: { type: 'object', properties: { text: { type: 'string' }, url: { type: 'string' }, kind: { type: 'string' }, facts: { type: 'string' } } } },
@@ -204,6 +229,26 @@ async function opsTool(name: string, input: any, userId: string) {
   if (name === 'system_check') {
     const r = await runSelfTest(userId)
     return { passed: r.passed, failed: r.failed, checked: r.checks.map(c => c.name) }
+  }
+  if (name === 'plan_day') return planDay(userId, { date: input?.date, start: input?.start, end: input?.end })
+  if (name === 'sites_status') {
+    const [n, up] = await Promise.all([listSites(userId).catch((e: any) => ({ connected: false, error: String(e?.message || e) } as any)), checkSites(userId)])
+    return {
+      uptime: { checked: up.checked, all_good: up.ok, down: up.down.map(p => `${p.client || p.domain}: ${p.issue}`), slow: up.slow.map(p => `${p.client || p.domain}: ${p.issue}`) },
+      netlify: n.connected ? { sites: n.sites.length, failed_last_deploy: n.sites.filter((s: any) => s.last_deploy?.state === 'error').map((s: any) => `${s.client || s.domain}: ${s.last_deploy.error || 'failed'}`), recent: n.sites.filter((s: any) => s.published).sort((a: any, b: any) => String(b.published).localeCompare(String(a.published))).slice(0, 6).map((s: any) => `${s.client || s.domain} published ${s.published}`) } : { connected: false, note: (n as any).error || 'Netlify is not connected. Omar can paste a Netlify token in Jarvis settings, Connections.' },
+    }
+  }
+  if (name === 'site_deploys') return siteDeploys(userId, String(input?.site || ''))
+  if (name === 'site_forms') return siteForms(userId, String(input?.site || ''), Number(input?.days) || 7)
+  if (name === 'ads_insights') return adsInsights(userId, String(input?.client || ''))
+  if (name === 'meta_report') return metaReport(userId, String(input?.client || ''), Number(input?.days) || 7)
+  if (name === 'content_calendar') return contentCalendar(userId, String(input?.client || ''), Number(input?.days) || 14)
+  if (name === 'content_plan') return contentPlan(userId, input || {})
+  if (name === 'write_content') return writeContent(userId, { kind: String(input?.kind || 'caption'), topic: String(input?.topic || ''), client: input?.client ? String(input.client) : undefined, platform: input?.platform ? String(input.platform) : undefined })
+  if (name === 'draft_invoice_reminders') { const n = await draftInvoiceReminders(userId); return { drafted: n, next: n ? 'They are in follow_ups for Omar\'s OK.' : 'No invoices need a reminder right now (none past due, or one was sent in the last ten days).' } }
+  if (name === 'rollback_site') {
+    if (input?.confirmed !== true) return { done: false, need_from_omar: 'Ask Omar to confirm the rollback of that site first.' }
+    return rollbackSite(userId, String(input?.site || ''), input?.deploy_id ? String(input.deploy_id) : undefined)
   }
   if (name === 'teach_jarvis') return teach(userId, { rule: String(input?.rule || ''), area: String(input?.area || 'general') })
   if (name === 'forget_rule') return forgetRule(userId, String(input?.words || ''))
@@ -318,7 +363,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return res.status(200).json(await decideFollowUps(user.id, ids as any, b.decision === 'skip' ? 'skip' : 'send'))
       }
       // The ElevenLabs key is Omar's: only the account that owns the agency inbox may use or change it
-      const voiceModes = ['tts', 'voice_status', 'set_key', 'music_search', 'music_status', 'set_music_key']
+      const voiceModes = ['tts', 'voice_status', 'set_key', 'music_search', 'music_status', 'set_music_key', 'integrations_status', 'set_integration_key']
       if (voiceModes.includes(b.mode)) {
         const { data: owner } = await getAdminClient().from('integrations').select('user_id').eq('provider', 'gmail').limit(1).maybeSingle()
         if (!owner || owner.user_id !== user.id) return res.status(403).json({ error: 'not_owner' })
@@ -333,6 +378,27 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const q = String(b.q || '').replace(/\s+/g, ' ').trim().slice(0, 120)
         if (!q) return res.status(400).json({ error: 'Nothing to search' })
         return res.status(200).json(await musicSearch(q))
+      }
+      if (b.mode === 'integrations_status') {
+        const [n, m, ads] = await Promise.all([netlifyToken(), metaToken(), getAdminClient().from('ads_accounts').select('account_cid', { count: 'exact', head: true }).eq('user_id', user.id)])
+        return res.status(200).json({ netlify: !!n, meta: !!m, google_ads_accounts: ads.count || 0 })
+      }
+      if (b.mode === 'set_integration_key') {
+        const name = b.name === 'meta' ? 'meta_token' : b.name === 'netlify' ? 'netlify_token' : ''
+        if (!name) return res.status(400).json({ error: 'Unknown connection' })
+        const k = String(b.key || '').trim()
+        if (k) {
+          if (k.length < 20 || k.length > 600 || /\s/.test(k)) return res.status(400).json({ error: "That doesn't look like a token." })
+          // Try it before saving, so a bad paste never replaces a working token
+          const ok = name === 'netlify_token'
+            ? (await fetch('https://api.netlify.com/api/v1/user', { headers: { Authorization: `Bearer ${k}` } })).ok
+            : (await fetch(`https://graph.facebook.com/v23.0/me/adaccounts?fields=account_id&limit=1&access_token=${encodeURIComponent(k)}`)).ok
+          if (!ok) return res.status(400).json({ error: name === 'netlify_token' ? 'Netlify refused that token.' : 'Meta refused that token, or it has no ads_read access.' })
+        }
+        const { error } = await getAdminClient().rpc('integration_key_set', { n: name, k })
+        if (error) return res.status(500).json({ error: 'Could not save it.' })
+        if (k && name === 'meta_token') { try { await syncMeta(user.id) } catch { /* the hourly sync will retry */ } }
+        return res.status(200).json({ saved: !!k })
       }
       if (b.mode === 'music_status') return res.status(200).json({ configured: !!(await youtubeKey()) })
       if (b.mode === 'set_music_key') {

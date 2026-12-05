@@ -1,15 +1,29 @@
-// GTH Command Center: Google Ads feed
-// Sends this account's daily campaign numbers (last 30 days, including today) to the
-// CRM so Jarvis can answer "any new leads or calls?". Read-only in Google Ads: it
-// changes nothing in the account. Schedule it Hourly.
+// GTH Command Center: Google Ads feed (v2)
+// Sends daily campaign numbers, campaign budgets and the search terms that cost
+// money to the CRM so Jarvis can answer "any new leads?", "where's money being
+// wasted?" and "is anything limited by budget?". Read-only in Google Ads: it
+// changes nothing. Install it in one client account, or once in the manager (MCC)
+// account to cover every client account under it. Schedule it Hourly.
 var CRM_URL = 'https://app.growthehype.ca/api/voice';
 var CRM_TOKEN = '__TOKEN__';
 
 function main() {
+  var isManager = false;
+  try { isManager = typeof AdsManagerApp !== 'undefined' && AdsManagerApp.accounts().get().totalNumEntities() > 0; } catch (e) { isManager = false; }
+  if (!isManager) { sendAccount(); return; }
+  var it = AdsManagerApp.accounts().get();
+  while (it.hasNext()) {
+    var a = it.next();
+    try { AdsManagerApp.select(a); sendAccount(); } catch (e) { Logger.log('Skipped ' + a.getName() + ': ' + e); }
+  }
+}
+
+function sendAccount() {
   var acct = AdsApp.currentAccount();
   var tz = acct.getTimeZone();
   var today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
   var start = Utilities.formatDate(new Date(Date.now() - 30 * 86400000), tz, 'yyyy-MM-dd');
+  var start14 = Utilities.formatDate(new Date(Date.now() - 14 * 86400000), tz, 'yyyy-MM-dd');
   var range = "segments.date BETWEEN '" + start + "' AND '" + today + "'";
   var rows = {};
   var it = AdsApp.search(
@@ -35,11 +49,38 @@ function main() {
     var name = c.segments.conversionActionName;
     rows[k].by_action[name] = (rows[k].by_action[name] || 0) + Number(c.metrics.conversions || 0);
   }
+  // Campaign settings: status, daily budget, share of searches lost to budget or rank (last 14 days)
+  var campaigns = [];
+  try {
+    var ci = AdsApp.search(
+      'SELECT campaign.name, campaign.status, campaign.advertising_channel_type, campaign_budget.amount_micros, ' +
+      'metrics.search_budget_lost_impression_share, metrics.search_rank_lost_impression_share ' +
+      "FROM campaign WHERE segments.date BETWEEN '" + start14 + "' AND '" + today + "' AND campaign.status != 'REMOVED'");
+    while (ci.hasNext()) {
+      var x = ci.next();
+      campaigns.push({ campaign: x.campaign.name, status: x.campaign.status, channel: x.campaign.advertisingChannelType,
+        daily_budget: Number((x.campaignBudget && x.campaignBudget.amountMicros) || 0) / 1e6,
+        lost_is_budget: Number(x.metrics.searchBudgetLostImpressionShare || 0), lost_is_rank: Number(x.metrics.searchRankLostImpressionShare || 0) });
+    }
+  } catch (e) { Logger.log('Campaign settings skipped: ' + e); }
+  // The search terms that cost the most in the last 14 days
+  var terms = [];
+  try {
+    var ti = AdsApp.search(
+      'SELECT search_term_view.search_term, campaign.name, metrics.clicks, metrics.cost_micros, metrics.conversions ' +
+      "FROM search_term_view WHERE segments.date BETWEEN '" + start14 + "' AND '" + today + "' AND metrics.cost_micros > 0 " +
+      'ORDER BY metrics.cost_micros DESC LIMIT 150');
+    while (ti.hasNext()) {
+      var t = ti.next();
+      terms.push({ term: t.searchTermView.searchTerm, campaign: t.campaign.name, clicks: Number(t.metrics.clicks || 0),
+        cost: Number(t.metrics.costMicros || 0) / 1e6, conversions: Number(t.metrics.conversions || 0) });
+    }
+  } catch (e) { Logger.log('Search terms skipped: ' + e); }
   var list = Object.keys(rows).map(function (k) { return rows[k]; });
   var res = UrlFetchApp.fetch(CRM_URL, {
     method: 'post', contentType: 'application/json', muteHttpExceptions: true,
     headers: { 'x-ads-token': CRM_TOKEN },
-    payload: JSON.stringify({ account_cid: acct.getCustomerId(), account_name: acct.getName(), rows: list })
+    payload: JSON.stringify({ account_cid: acct.getCustomerId(), account_name: acct.getName(), rows: list, campaigns: campaigns, terms: terms, version: 2 })
   });
-  Logger.log('CRM answered ' + res.getResponseCode() + ': ' + res.getContentText());
+  Logger.log(acct.getName() + ': CRM answered ' + res.getResponseCode() + ': ' + res.getContentText());
 }

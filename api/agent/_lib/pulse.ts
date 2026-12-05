@@ -257,11 +257,11 @@ export async function draftFollowUps(userId: string, max = 5) {
 export async function listFollowUps(userId: string) {
   const sb = getAdminClient()
   const [{ data: msgs }, { data: steps }] = await Promise.all([
-    sb.from('pending_messages').select('id, client_id, to_email, subject, body, reason, status, qa, created_at, clients(name)').eq('user_id', userId).in('status', ['pending', 'held']).order('created_at').limit(20),
+    sb.from('pending_messages').select('id, kind, client_id, to_email, cc, subject, body, reason, status, qa, created_at, clients(name)').eq('user_id', userId).in('status', ['pending', 'held']).order('created_at').limit(20),
     sb.from('outreach_steps').select('id, subject, body, step_number, outreach_sequences!inner(lead_id, outreach_leads(name, email))').eq('user_id', userId).eq('status', 'pending').eq('approval_status', 'pending').order('created_at').limit(20),
   ])
   return {
-    clients: (msgs || []).map((m: any) => ({ id: m.id, kind: 'client', client: m.clients?.name, to: m.to_email, subject: m.subject, body: m.body, about: m.reason, held: m.status === 'held', iris: m.qa?.issues?.filter((i: any) => i.severity !== 'note').map((i: any) => i.what) || [] })),
+    clients: (msgs || []).map((m: any) => ({ id: m.id, kind: m.kind === 'invoice_reminder' ? 'invoice_reminder' : 'client', client: m.clients?.name, to: m.to_email, cc: m.cc || undefined, subject: m.subject, body: m.body, about: m.reason, held: m.status === 'held', iris: m.qa?.issues?.filter((i: any) => i.severity !== 'note').map((i: any) => i.what) || [] })),
     leads: (steps || []).map((s: any) => ({ id: s.id, kind: 'lead', lead: s.outreach_sequences?.outreach_leads?.name, to: s.outreach_sequences?.outreach_leads?.email, subject: s.subject, body: s.body, step: s.step_number })),
     note: 'Client follow-ups send straight from Gmail when approved. Lead emails go into Gmail Drafts when approved, as before.',
   }
@@ -278,7 +278,8 @@ export async function decideFollowUps(userId: string, ids: string[] | 'all', dec
     if (m.held) { out.push(`Held by Iris, not sent: ${m.client} (${m.iris.join('; ')})`); continue }
     const { data: row } = await sb.from('pending_messages').select('thread_id').eq('id', m.id).single()
     try {
-      await sendEmail(userId, { to: m.to, subject: m.subject, body: m.body, threadId: row?.thread_id || undefined })
+      // Invoice reminders go from the accounting address, with the billing cc, in the invoice's thread
+      await sendEmail(userId, { to: m.to, cc: (m as any).cc, subject: m.subject, body: m.body, threadId: row?.thread_id || undefined, ...(m.kind === 'invoice_reminder' ? { from: 'Grow The Hype Accounting <accounting@growthehype.ca>' } : {}) })
       await sb.from('pending_messages').update({ status: 'sent', decided_at: new Date().toISOString() }).eq('id', m.id)
       out.push(`Sent to ${m.client}`)
     } catch (e: any) { out.push(`Could not send to ${m.client}: ${String(e?.message || e).slice(0, 100)}`) }
@@ -301,7 +302,19 @@ export async function runPulse(userId: string) {
   const step = async (k: string, f: () => Promise<number>) => { try { results[k] = await f() } catch (e: any) { results[k] = `error: ${String(e?.message || e).slice(0, 80)}` } }
   await Promise.all([step('payments', () => scanPayments(userId)), step('leads', () => scanForms(userId)), step('replies', () => scanReplies(userId)), step('meetings', () => meetingPrep(userId))])
   await step('briefings', () => briefings(userId))
-  if (!/Sat|Sun/.test(weekday) && mins >= 9 * 60 && mins < 9 * 60 + 30) await step('follow_ups', () => draftFollowUps(userId))
+  if (!/Sat|Sun/.test(weekday) && mins >= 9 * 60 && mins < 9 * 60 + 30) {
+    await step('follow_ups', () => draftFollowUps(userId))
+    await step('invoice_reminders', async () => {
+      const { draftInvoiceReminders } = await import('./reminders')
+      const k = await draftInvoiceReminders(userId)
+      if (k) await addEvent(userId, { kind: 'follow_ups', source_id: `inv-rem:${localNow().date}`, title: `${k} invoice reminder${k === 1 ? '' : 's'} ready for your OK`, body: 'Amara drafted friendly reminders for invoices past due and Iris checked them. Nothing is sent until you say so.', push: false })
+      return k
+    })
+  }
+  // Meta ads, hourly (only once a token is saved)
+  if (mins % 60 < 5) await step('meta', async () => { const { syncMeta } = await import('./meta'); return syncMeta(userId) })
+  // Client websites: up and answering
+  await step('sites', async () => { const { monitorSites } = await import('./sites'); return monitorSites(userId, addEvent) })
   // Every morning Jarvis checks his own tools; a problem goes in the bell (no sound, no push)
   if (mins >= 6 * 60 + 30 && mins < 6 * 60 + 35) await step('self_check', async () => {
     const { runSelfTest } = await import('./selftest')

@@ -156,6 +156,10 @@ export default function Jarvis() {
   const [music, setMusic] = useState<MusicState | null>(null)
   const [mstatus, setMstatus] = useState<{ configured: boolean } | null>(null)
   const [ytInput, setYtInput] = useState('')
+  const [integ, setInteg] = useState<{ netlify: boolean; meta: boolean; google_ads_accounts: number } | null>(null)
+  const [nfInput, setNfInput] = useState('')
+  const [metaInput, setMetaInput] = useState('')
+  const [integMsg, setIntegMsg] = useState('')
   const [ytMsg, setYtMsg] = useState('')
   const musicRef = useRef<JarvisMusic | null>(null)
   const musicHost = useRef<HTMLDivElement | null>(null)
@@ -212,7 +216,7 @@ export default function Jarvis() {
     const fresh = evs.filter(e => !e.seen_at && Date.now() - Date.parse(e.created_at) < (e.kind.startsWith('briefing') ? 6 * 3600000 : 20 * 60000))
     if (fresh.length) {
       // Cards only for things worth a glance right now; everything lands in the bell
-      const card = fresh.filter(e => ['payment', 'lead', 'ads', 'meeting_prep'].includes(e.kind))
+      const card = fresh.filter(e => ['payment', 'lead', 'ads', 'meeting_prep', 'site_down'].includes(e.kind))
       if (card.length) setToasts(t => [...card, ...t].slice(0, 2))
       card.forEach(e => window.setTimeout(() => setToasts(t => t.filter(x => x.id !== e.id)), e.kind === 'meeting_prep' ? 45000 : 12000))
       // While the window is in the background, a desktop notification
@@ -288,7 +292,7 @@ export default function Jarvis() {
     try { await api({ mode: 'set_goal', monthly_revenue: n }); setGoalInput(''); loadHud() } catch (e: any) { setError(e.message) }
   }
   useEffect(() => { const t = setInterval(() => setClock(new Date()), 1000); return () => clearInterval(t) }, [])
-  useEffect(() => { api({ mode: 'voice_status' }).then(setVstatus).catch(() => setVstatus(null)); api({ mode: 'music_status' }).then(setMstatus).catch(() => setMstatus(null)) }, [])
+  useEffect(() => { api({ mode: 'voice_status' }).then(setVstatus).catch(() => setVstatus(null)); api({ mode: 'music_status' }).then(setMstatus).catch(() => setMstatus(null)); api({ mode: 'integrations_status' }).then(setInteg).catch(() => setInteg(null)) }, [])
   useEffect(() => {
     const m = new JarvisMusic(setMusic)
     musicRef.current = m
@@ -531,6 +535,16 @@ export default function Jarvis() {
       setYtInput(''); setYtMsg(j.saved ? 'Saved. Try "Hey Jarvis, play some Drake".' : 'Key removed.')
       api({ mode: 'music_status' }).then(setMstatus).catch(() => {})
     } catch (e: any) { setYtMsg(e.message) }
+  }
+
+  const saveIntegration = async (name: 'netlify' | 'meta', clear = false) => {
+    setIntegMsg('')
+    try {
+      const j = await api({ mode: 'set_integration_key', name, key: clear ? '' : (name === 'netlify' ? nfInput : metaInput).trim() })
+      if (name === 'netlify') setNfInput(''); else setMetaInput('')
+      setIntegMsg(j.saved ? `${name === 'netlify' ? 'Netlify' : 'Meta'} connected.` : 'Removed.')
+      api({ mode: 'integrations_status' }).then(setInteg).catch(() => {})
+    } catch (e: any) { setIntegMsg(e.message) }
   }
 
   const pushToTalkRef = useRef<((f?: boolean) => void) | null>(null)
@@ -1040,6 +1054,21 @@ export default function Jarvis() {
           </form>
           {mstatus?.configured && <button className="jv-link" onClick={() => saveYtKey(true)}>Remove key</button>}
           {ytMsg && <p className="jv-hint">{ytMsg}</p>}
+          <h4>Connections</h4>
+          <p className="jv-hint">Google Ads: {integ?.google_ads_accounts ? `${integ.google_ads_accounts} account${integ.google_ads_accounts === 1 ? '' : 's'} sending numbers.` : 'no accounts yet.'}</p>
+          <p className="jv-hint">Netlify {integ?.netlify ? 'connected: Jarvis sees deploys, failed builds and form leads.' : <>not connected. In Netlify, <a href="https://app.netlify.com/user/applications#personal-access-tokens" target="_blank" rel="noreferrer">User settings, Applications</a>, New access token, then paste it here.</>}</p>
+          <form className="jv-key" onSubmit={e => { e.preventDefault(); if (nfInput.trim()) saveIntegration('netlify') }}>
+            <input type="password" autoComplete="off" value={nfInput} onChange={e => setNfInput(e.target.value)} placeholder={integ?.netlify ? 'Replace Netlify token' : 'Netlify token'} aria-label="Netlify token" />
+            <button type="submit" disabled={!nfInput.trim()}>Save</button>
+          </form>
+          {integ?.netlify && <button className="jv-link" onClick={() => saveIntegration('netlify', true)}>Disconnect Netlify</button>}
+          <p className="jv-hint">Meta ads {integ?.meta ? 'connected: results sync every hour.' : <>not connected. In <a href="https://business.facebook.com/settings/system-users" target="_blank" rel="noreferrer">Business settings, System users</a>, generate a token with ads_read for your ad accounts, then paste it here. It can only read.</>}</p>
+          <form className="jv-key" onSubmit={e => { e.preventDefault(); if (metaInput.trim()) saveIntegration('meta') }}>
+            <input type="password" autoComplete="off" value={metaInput} onChange={e => setMetaInput(e.target.value)} placeholder={integ?.meta ? 'Replace Meta token' : 'Meta token'} aria-label="Meta token" />
+            <button type="submit" disabled={!metaInput.trim()}>Save</button>
+          </form>
+          {integ?.meta && <button className="jv-link" onClick={() => saveIntegration('meta', true)}>Disconnect Meta</button>}
+          {integMsg && <p className="jv-hint">{integMsg}</p>}
           <h4>Alerts</h4>
           <label className="jv-toggle"><input type="checkbox" checked={!!prefs.speakAlerts2} onChange={e => setPref('speakAlerts2', e.target.checked)} /><span>Say alerts out loud as they come in (off: Jarvis only talks when you ask)</span></label>
           <label className="jv-toggle"><input type="checkbox" checked={!!prefs.briefings} onChange={e => setPref('briefings', e.target.checked)} /><span>Read the morning briefing and end-of-day wrap out loud when they're ready (needs the setting above)</span></label>

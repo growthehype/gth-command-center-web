@@ -98,6 +98,35 @@ export async function runSelfTest(userId: string, opts: { iris?: boolean } = {})
       const stale = (data || []).filter(a => a.last_sync && Date.now() - new Date(a.last_sync).getTime() > 30 * 3600000).map(a => `${a.account_name || a.account_cid} (last ${String(a.last_sync).slice(0, 10)})`)
       return stale.length ? `Stopped updating: ${stale.join(', ')}` : true
     }),
+    run('Client websites up', 'sites', async () => {
+      const { checkSites } = await import('./sites')
+      const r = await checkSites(userId)
+      return r.down.length ? `Down: ${r.down.map(p => `${p.client || p.domain} (${p.issue})`).join(', ')}` : true
+    }),
+    run('Netlify connection', 'sites', async () => {
+      const { netlifyToken, listSites } = await import('./sites')
+      if (!(await netlifyToken())) return true // not connected yet is not a failure
+      const r = await listSites(userId)
+      const failed = r.sites.filter(s => s.last_deploy?.state === 'error')
+      return failed.length ? `Failed deploys: ${failed.map(s => s.client || s.domain).join(', ')}` : true
+    }),
+    run('Meta ads feed', 'ads', async () => {
+      const { metaToken } = await import('./meta')
+      if (!(await metaToken())) return true
+      const { data } = await sb.from('meta_accounts').select('account_name, last_sync').eq('user_id', userId)
+      const stale = (data || []).filter(a => !a.last_sync || Date.now() - new Date(a.last_sync).getTime() > 6 * 3600000).map(a => a.account_name)
+      return stale.length ? `Not syncing: ${stale.join(', ')}` : true
+    }),
+    run('Planning the day', 'tasks', async () => {
+      const { planDay } = await import('./planday')
+      const r = await planDay(userId)
+      return Array.isArray(r.plan) && Array.isArray(r.free_time) ? true : 'plan_day returned nothing usable'
+    }),
+    run('Ads insights', 'ads', async () => {
+      const { adsInsights } = await import('./ads')
+      const r: any = await adsInsights(userId)
+      return r.accounts ? true : String(r.error || 'no result')
+    }),
     ...(opts.iris !== false ? [run('Iris holds a wrong email', 'quality', async () => {
       const r = await irisReviewText(userId, { agent: 'selftest', kind: 'client_email', ref: 'Self-check (planted mistake)', to: 'feizal@araaminc.com', subject: 'Your invoice', text: 'Hey Sylvie, your invoice HB02 for $4,500 is attached. Thanks for the payment of $3,000 last week.', facts: 'Email is to Feizal (not Sylvie). Invoice HB02 is $2,520.00 including GST. No payment has been received.' })
       // Her test catches are not lessons for anyone
