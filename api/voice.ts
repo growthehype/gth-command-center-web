@@ -17,6 +17,8 @@ import { growthStatus, setGoal } from './agent/_lib/growth'
 import { clientHealth } from './agent/_lib/health'
 import { irisReviewText, irisReviewPage } from './agent/_lib/quality'
 import { draftEmail, editDraft, findContact, listDrafts } from './agent/_lib/mail-smart'
+import { runSelfTest } from './agent/_lib/selftest'
+import { teach, forgetRule, noteDone, contextBlock } from './agent/_lib/jarvis-memory'
 import { screenAction, SCREEN_TOOL, type ScreenAction } from './agent/_lib/screen'
 const MUSIC_TOOL = {
   name: 'music',
@@ -68,13 +70,17 @@ const JARVIS = `You are JARVIS, the voice of Omar's Command Center at Grow The H
   - People: never guess or spell out an address you only heard. Pass names ("Sylvie") and the client, and the tool finds them in his Gmail and the CRM. To look someone up on their own, use find_contact. Never say there's no email on file without trying find_contact.
   - Changing a draft ("add Sylvie", "cc Lana", "make it Friday instead", "shorter"): edit_draft. With no draft named it changes the last one you made; otherwise pass find with words from the subject. Use list_drafts to read one back.
   - After drafting or editing, say who it's to by first name and the one-line gist, then that it's in his drafts. If a tool needs something from Omar, ask exactly that one thing.
+- Getting smarter:
+  - When Omar corrects you, says something was wrong, or tells you how he wants something done from now on, fix it first, then save it with teach_jarvis as one short imperative rule ("Always cc Lana on Healthy Bedroom invoices."). Don't ask whether to save it. "Forget that rule" uses forget_rule.
+  - The tool result is your only proof. If it says held, need_from_omar or failed, tell Omar exactly that and what you need; never say it's done.
+  - If Omar says something isn't working or looks wrong, run system_check and tell him what failed in plain words.
 - Google Ads results (leads, calls, spend) for a client: ads_report. Say when the numbers were last synced if it's more than a day old. Never say you can't read Google Ads when ads_report has the client.
 - Iris is the Director of Quality: she checks invoices, PDFs and emails before anything reaches Omar or a client, holds anything wrong and teaches the responsible agent a lesson. When a tool result says something was held by Iris, tell Omar what she found in plain words and offer to fix it. "What has Iris caught?" uses agent_report with agent iris.
 - Life outside work, like a personal chief of staff: the Oilers (games, live score, standings) use team_schedule; weather uses weather; write below-zero temperatures as "minus 2" so they are heard right. Anything current you don't have a tool for (betting lines and odds, news, other sports, scores, prices, events, opening hours) use web_search, and say where it came from in a few words ("per DraftKings", "according to TSN"). Odds are information only: give the line plainly, no betting advice or encouragement.
 - "What's outstanding" or "what's on my plate": get_overview. "What's on my calendar": list_calendar.
 - Planning or optimizing his calendar (routines, workouts, walks, focus time, "start my day at 8"): read the coming week with list_calendar first, then plan around what's already there. Routines go in as repeating events (add_calendar_event with repeat_days), e.g. a walk on Tue and Thu and a workout on Mon, Wed and Fri, so it's two or three events, not dozens. If he clearly asked you to put it in, book it, then say the plan back in two sentences (days, times). If it's still an idea or a detail is missing (how long, which time), say the plan in two sentences and ask one question: "Want me to book it?". Never leave him without an answer.
 - Omar's AI team works under you: Fatima (Executive Assistant), Amara (Director of Finance), Carlos (Creative Director), Leo (Director of Business Development), Nia (Communications Manager), Kenji (Technical Director), Zara (Account Director). "What has Fatima done this week" or "what did the team do today": use agent_report and speak about them by name, like a chief of staff reporting on their people. Only report what agent_report returns.
-- Sound natural when spoken aloud: rounded amounts, the way a chief of staff would say them across a desk.`
+- Sound natural when spoken aloud, the way a chief of staff would across a desk. Invoice, payment and quote amounts are said exactly as written (dollars and cents); only big-picture totals may be rounded, and then say "about".`
 
 const YARD = `Voice style: you speak with a warm Jamaican flavour, fun and full of energy, never stiff or robotic. Open most answers with a short greeting like "Wah gwan, boss!", "Yes boss!" or "Bless up, boss." Sprinkle light patois where it fits naturally ("mi deh yah", "nuh worry", "everyting criss", "big tings", "respect"), at most two touches per answer. Keep client names, numbers, dates and amounts in plain, clear English so they are easy to follow. Facts and accuracy never change.`
 
@@ -158,6 +164,7 @@ const OPS_READ = [
   { name: 'briefing', description: 'The morning briefing or end-of-day wrap, written fresh. Read it out as is.', input_schema: { type: 'object', properties: { kind: { type: 'string', enum: ['morning', 'evening'] } } } },
   { name: 'find_contact', description: "Find someone's email address by name in Omar's Gmail (people he has emailed with) and the CRM, e.g. Sylvie at Healthy Bedroom. Also fixes misheard domains. Use before saying you don't have someone's email.", input_schema: { type: 'object', properties: { name: { type: 'string' }, client: { type: 'string' }, heard_email: { type: 'string', description: 'The address as heard, if Omar spelled one' } }, required: ['name'] } },
   { name: 'list_drafts', description: 'Omar\'s Gmail drafts, found by words from the subject or a person ("shoot dates", "Feizal"). One match comes back with its full text. Leave find empty for the latest drafts.', input_schema: { type: 'object', properties: { find: { type: 'string' } } } },
+  { name: 'system_check', description: 'Run Jarvis\'s self-check now: email formatting and the email guard, finding people, drafts in Gmail, follow-ups waiting, saying amounts aloud, Iris holding a bad email, billing contacts, calendar and the Google Ads feed. Use for "is everything working", "run a check", or after Omar reports something broke.', input_schema: { type: 'object', properties: {} } },
   { name: 'recent_alerts', description: 'What came in lately: payments, website leads, client replies, ad calls, meeting preps. Use for "anything new", "what did I miss".', input_schema: { type: 'object', properties: { hours: { type: 'number' } } } },
 ]
 const OPS_WRITE = [
@@ -180,6 +187,8 @@ const OPS_WRITE = [
     to: { type: 'array', items: { type: 'string' }, description: 'Replace everyone in To' }, cc: { type: 'array', items: { type: 'string' }, description: 'Replace everyone in Cc' },
     subject: { type: 'string' }, change: { type: 'string', description: 'What to change in the wording, in Omar\'s words ("move it to Friday", "make it shorter")' }, body: { type: 'string', description: 'Only if Omar dictated the whole new wording' },
   } } },
+  { name: 'teach_jarvis', description: 'Save a rule Omar just taught you (a correction or a standing preference) so you and the team follow it from now on. One short imperative sentence. Area: email, billing, calendar, leads, voice, crm or general.', input_schema: { type: 'object', properties: { rule: { type: 'string' }, area: { type: 'string' } }, required: ['rule'] } },
+  { name: 'forget_rule', description: 'Remove a rule Omar taught earlier, found by a few of its words.', input_schema: { type: 'object', properties: { words: { type: 'string' } }, required: ['words'] } },
   { name: 'quality_check', description: 'Ask Iris to check something before it goes out: text (an email, proposal, post) or a live page url (a concept or a client website after a deploy).', input_schema: { type: 'object', properties: { text: { type: 'string' }, url: { type: 'string' }, kind: { type: 'string' }, facts: { type: 'string' } } } },
 ]
 async function opsTool(name: string, input: any, userId: string) {
@@ -192,6 +201,12 @@ async function opsTool(name: string, input: any, userId: string) {
     const { data } = await getAdminClient().from('jarvis_events').select('kind, title, body, created_at').eq('user_id', userId).gte('created_at', new Date(Date.now() - h * 3600000).toISOString()).order('created_at', { ascending: false }).limit(20)
     return { alerts: data || [] }
   }
+  if (name === 'system_check') {
+    const r = await runSelfTest(userId)
+    return { passed: r.passed, failed: r.failed, checked: r.checks.map(c => c.name) }
+  }
+  if (name === 'teach_jarvis') return teach(userId, { rule: String(input?.rule || ''), area: String(input?.area || 'general') })
+  if (name === 'forget_rule') return forgetRule(userId, String(input?.words || ''))
   if (name === 'set_goal') return setGoal(userId, { monthly_revenue: input?.monthly_revenue, mrr: input?.mrr })
   if (name === 'decide_follow_ups') return decideFollowUps(userId, Array.isArray(input?.ids) && input.ids.length ? input.ids.map(String) : 'all', input?.decision === 'skip' ? 'skip' : 'send')
   if (name === 'draft_follow_ups') return { drafted: await draftFollowUps(userId, 5), next: 'Use follow_ups to read them.' }
@@ -257,6 +272,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (!limit.allowed) return res.status(429).json({ error: 'Daily voice limit reached.' })
   }
   // The server's own scheduler: look for payments, leads, replies, meetings, briefings, follow-ups
+  if (b.mode === 'guard_probe') {
+    try { const { probeSent } = await import('./agent/_lib/selftest'); return res.status(200).json(await probeSent(user.id)) } catch (e: any) { return res.status(500).json({ error: String(e?.message || e).slice(0, 200) }) }
+  }
+  if (b.mode === 'selftest') {
+    try { return res.status(200).json(await runSelfTest(user.id, { iris: b.iris !== false })) } catch (e: any) { return res.status(500).json({ error: String(e?.message || e).slice(0, 200) }) }
+  }
   if (agentToken && b.mode === 'pulse') {
     try { return res.status(200).json(await runPulse(user.id)) } catch (e: any) { return res.status(500).json({ error: String(e?.message || e).slice(0, 200) }) }
   }
@@ -358,6 +379,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const roster = (cl || []).map(c => `${c.name}${c.status === 'prospect' ? ' (prospect)' : ''}`).join('; ')
   const names = roster ? `\n\nOmar's clients: ${roster}.\nHe is speaking, so names arrive spelled by sound ("Tets Powell" is Tetz Powell, "TNC" is T&C LLP, "Jasper Cairo" is Jasper Chiropractic). Always use the closest real name from this list without asking or pointing out the spelling. Ask only if two names are equally close.` : ''
   const system = `${SYSTEM}${names}${(b.persona === 'claudia' || b.persona === 'jarvis') ? `\n\n${JARVIS}` : ''}${b.style === 'yard' ? `\n\n${YARD}` : ''}\n\nRight now it is ${now} for Omar (Edmonton). Today's date is ${new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Edmonton' }).format(new Date())}.\nUse list_calendar for meetings and add_calendar_event to book things in his Google Calendar.${b.music ? `\nMusic player: ${b.music.active ? `${b.music.playing ? 'playing' : 'paused'} "${String(b.music.title || '').slice(0, 120)}"` : 'nothing loaded'}.` : ''}${events ? `\nCRM calendar items:\n${events}` : ''}`
+  const memory = await contextBlock(user.id).catch(() => '')
+  const systemFull = memory ? `${system}\n\n${memory}` : system
   const messages: any[] = [...history, { role: 'user', content: question }]
   const changed: string[] = []
 
@@ -375,14 +398,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (last?.role === 'assistant') messages.push({ role: 'user', content: `(${why}) Tell Omar in two or three spoken sentences what you did and what is left, if anything.` })
       else if (Array.isArray(last?.content)) last.content.push({ type: 'text', text: `(${why}) Tell Omar in two or three spoken sentences what you did and what is left, if anything.` })
       try {
-        const w = await askClaude({ systemPrompt: system, messages, tools: toolsNow(), maxTokens: 600, tier: 'write' })
+        const w = await askClaude({ systemPrompt: systemFull, messages, tools: toolsNow(), maxTokens: 600, tier: 'write' })
         return (w.content || []).filter((c: any) => c.type === 'text').map((c: any) => c.text).join('').replace(/\s+/g, ' ').trim()
       } catch { return '' }
     }
     for (let i = 0; i < 16; i++) {
       if (Date.now() - began > 85000) break
       let r: any
-      try { r = await askClaude({ systemPrompt: system, messages, tools: toolsNow(), maxTokens: 4000, tier: 'write' }) }
+      try { r = await askClaude({ systemPrompt: systemFull, messages, tools: toolsNow(), maxTokens: 4000, tier: 'write' }) }
       catch (e: any) {
         // Web search not switched on for this API account: carry on without it
         if (webOk && /web_search|server tool|tool type/i.test(String(e?.message || e))) { webOk = false; i--; continue }
@@ -416,7 +439,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           if ([...OPS_READ, ...OPS_WRITE].some(t => t.name === u.name)) {
             if (agentToken && OPS_WRITE.some(t => t.name === u.name)) throw new ToolError('Read only')
             const out = await opsTool(u.name, u.input || {}, user.id)
-            if (['set_goal', 'decide_follow_ups', 'draft_email', 'edit_draft'].includes(u.name)) changed.push(u.name)
+            if (OPS_WRITE.some(t => t.name === u.name)) { changed.push(u.name); await noteDone(user.id, u.name, u.input, out).catch(() => {}) }
             results.push({ type: 'tool_result', tool_use_id: u.id, content: JSON.stringify(out).slice(0, 12000) })
             continue
           }
@@ -427,10 +450,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           }
           if (agentToken && !READ_ONLY.has(u.name)) throw new ToolError('Read only')
           const out = await callTool(user.id, u.name, u.input || {})
-          if (!/^(get_|find_|list_|time_summary|business_recap|revenue_stats|agent_report|billing_check|revenue_by_month|project_balances)/.test(u.name)) changed.push(u.name)
+          if (!/^(get_|find_|list_|time_summary|business_recap|revenue_stats|agent_report|billing_check|revenue_by_month|project_balances)/.test(u.name)) { changed.push(u.name); if (!agentToken) await noteDone(user.id, u.name, u.input, out).catch(() => {}) }
           results.push({ type: 'tool_result', tool_use_id: u.id, content: JSON.stringify(out).slice(0, 12000) })
         } catch (e: any) {
-          results.push({ type: 'tool_result', tool_use_id: u.id, is_error: true, content: e instanceof ToolError ? e.message : 'That lookup failed.' })
+          // Give Jarvis the real reason so he can fix it or tell Omar exactly what's wrong
+          results.push({ type: 'tool_result', tool_use_id: u.id, is_error: true, content: e instanceof ToolError ? e.message : `${u.name} failed: ${String(e?.message || e).replace(/\s+/g, ' ').slice(0, 300)}` })
         }
       }
       messages.push({ role: 'user', content: results })

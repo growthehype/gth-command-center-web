@@ -73,7 +73,7 @@ export async function irisReviewInvoices(userId: string, a: { ref: string; pdfs:
 export async function irisReport(userId: string, sinceIso: string) {
   const sb = getAdminClient()
   const [{ data: reviews }, { data: lessons }] = await Promise.all([
-    sb.from('qa_reviews').select('agent, kind, ref, passed, issues, created_at').eq('user_id', userId).gte('created_at', sinceIso).order('created_at', { ascending: false }).limit(200),
+    sb.from('qa_reviews').select('agent, kind, ref, passed, issues, created_at').eq('user_id', userId).neq('agent', 'selftest').gte('created_at', sinceIso).order('created_at', { ascending: false }).limit(200),
     sb.from('qa_lessons').select('agent, lesson, created_at').eq('user_id', userId).eq('active', true).order('created_at', { ascending: false }).limit(20),
   ])
   const all = reviews || []

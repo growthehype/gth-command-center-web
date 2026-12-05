@@ -302,5 +302,12 @@ export async function runPulse(userId: string) {
   await Promise.all([step('payments', () => scanPayments(userId)), step('leads', () => scanForms(userId)), step('replies', () => scanReplies(userId)), step('meetings', () => meetingPrep(userId))])
   await step('briefings', () => briefings(userId))
   if (!/Sat|Sun/.test(weekday) && mins >= 9 * 60 && mins < 9 * 60 + 30) await step('follow_ups', () => draftFollowUps(userId))
+  // Every morning Jarvis checks his own tools; a problem goes in the bell (no sound, no push)
+  if (mins >= 6 * 60 + 30 && mins < 6 * 60 + 35) await step('self_check', async () => {
+    const { runSelfTest } = await import('./selftest')
+    const r = await runSelfTest(userId)
+    if (!r.passed) await addEvent(userId, { kind: 'health', title: `Jarvis self-check: ${r.failed.length} problem${r.failed.length === 1 ? '' : 's'}`, body: r.failed.join('\n'), source_id: `selftest-${new Date().toISOString().slice(0, 10)}`, push: false })
+    return r.failed.length
+  })
   return results
 }

@@ -1,6 +1,7 @@
 // Turns written text into something a voice reads cleanly: money, percentages,
 // plain numbers and invoice-style codes become words, so "$2,598.75" is read
-// "two thousand five hundred ninety-nine dollars" and never "dollar two comma".
+// "two thousand five hundred ninety-eight dollars and seventy-five cents" and never
+// "dollar two comma". Amounts are never rounded into a number that isn't real.
 const ONES = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen']
 const TENS = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety']
 
@@ -27,11 +28,13 @@ function moneyWords(raw: string, suffix?: string): string {
   if (!isFinite(num)) return raw
   const mult = suffix ? ({ k: 1e3, m: 1e6 } as Record<string, number>)[suffix.toLowerCase()] || 1 : 1
   let v = num * mult
-  // Under a hundred dollars, cents matter; above that, the dollar is enough to hear.
+  // Exact dollars and cents, so an invoice amount is heard as it is written. Only very
+  // large amounts are rounded, and then they're said as "about".
   let dollars = Math.floor(v), cents = Math.round((v - dollars) * 100)
   if (cents === 100) { dollars += 1; cents = 0 }
-  if (v >= 100 && cents) { dollars = Math.round(v); cents = 0 }
-  const d = `${numberWords(dollars)} ${dollars === 1 ? 'dollar' : 'dollars'}`
+  let about = ''
+  if (v >= 10000 && cents) { dollars = Math.round(v); cents = 0; about = 'about ' }
+  const d = `${about}${numberWords(dollars)} ${dollars === 1 ? 'dollar' : 'dollars'}`
   return cents ? `${d} and ${numberWords(cents)} ${cents === 1 ? 'cent' : 'cents'}` : d
 }
 

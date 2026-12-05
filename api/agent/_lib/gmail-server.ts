@@ -1,5 +1,6 @@
 // Server-side Gmail operations using stored refresh tokens
 import { getGmailRefreshToken, getAdminClient } from './supabase-admin'
+import { guardEmail, GuardError } from './guard'
 
 const GOOGLE_CLIENT_ID = '272925349594-4dtb910g2m3jp2433na7r9eac297hoot.apps.googleusercontent.com'
 
@@ -68,9 +69,25 @@ interface SendEmailParams {
 }
 
 /** Build the raw MIME message: HTML body with signature, plus optional attachments. */
-function buildMime(params: SendEmailParams, signature = GTH_EMAIL_SIGNATURE): string {
+/** The email body exactly as the reader will see it, signature included. */
+export function renderHtml(params: SendEmailParams, signature = GTH_EMAIL_SIGNATURE): string {
+  if (params.rawHtml) return params.rawHtml
   const htmlBody = linkify(escapeHtml(params.body)).replace(/\n/g, '<br>')
-  const html = params.rawHtml ? params.rawHtml : `<html><body style="font-family: Arial, sans-serif; font-size: 14px; line-height: 1.5; color: #222;">${htmlBody}${signature}${params.footerHtml || ''}</body></html>`
+  return `<html><body style="font-family: Arial, sans-serif; font-size: 14px; line-height: 1.5; color: #222;">${htmlBody}${signature}${params.footerHtml || ''}</body></html>`
+}
+
+/** Last gate: check the finished email and refuse to put a broken one in Gmail. */
+async function preflight(userId: string, params: SendEmailParams, signature: string) {
+  const issues = guardEmail({ to: params.to, cc: params.cc, subject: params.subject, body: params.body, html: renderHtml(params, signature) })
+  if (!issues.some(i => i.level === 'block')) return
+  try {
+    await getAdminClient().from('qa_reviews').insert({ user_id: userId, agent: 'system', kind: 'email_guard', ref: String(params.subject || '(no subject)').slice(0, 160), passed: false, issues: issues.map(i => ({ severity: i.level === 'block' ? 'block' : 'note', agent: 'system', what: i.what })) })
+  } catch { /* the hold still stands */ }
+  throw new GuardError(issues)
+}
+
+function buildMime(params: SendEmailParams, signature = GTH_EMAIL_SIGNATURE): string {
+  const html = renderHtml(params, signature)
   const headers = [
     ...(params.from ? [`From: ${encodeHeader(params.from)}`] : []),
     `To: ${params.to}`,
@@ -137,7 +154,9 @@ export async function gmailSignature(token: string, from?: string): Promise<stri
 
 export async function sendEmail(userId: string, params: SendEmailParams): Promise<{ id: string; threadId: string; rfcMessageId: string | null }> {
   const token = await getAccessToken(userId)
-  const mimeMessage = buildMime(params, await gmailSignature(token, params.from))
+  const signature = await gmailSignature(token, params.from)
+  await preflight(userId, params, signature)
+  const mimeMessage = buildMime(params, signature)
 
   const encoded = Buffer.from(mimeMessage, 'utf-8').toString('base64url')
 
@@ -179,7 +198,9 @@ export async function sendEmail(userId: string, params: SendEmailParams): Promis
 /** Put a ready-to-send email into Omar's Gmail Drafts, with his signature. */
 export async function createDraft(userId: string, params: SendEmailParams): Promise<{ draftId: string; messageId: string; threadId: string }> {
   const token = await getAccessToken(userId)
-  const mime = buildMime(params, await gmailSignature(token, params.from))
+  const signature = await gmailSignature(token, params.from)
+  await preflight(userId, params, signature)
+  const mime = buildMime(params, signature)
   const message: any = { raw: Buffer.from(mime, 'utf-8').toString('base64url') }
   if (params.threadId) message.threadId = params.threadId
 
@@ -199,7 +220,9 @@ export async function createDraft(userId: string, params: SendEmailParams): Prom
 /** Replace the content of a draft that is still in Omar's Drafts. Returns null if the draft is gone. */
 export async function updateDraft(userId: string, draftId: string, params: SendEmailParams): Promise<{ draftId: string; messageId: string; threadId: string } | null> {
   const token = await getAccessToken(userId)
-  const message: any = { raw: Buffer.from(buildMime(params, await gmailSignature(token, params.from)), 'utf-8').toString('base64url') }
+  const signature = await gmailSignature(token, params.from)
+  await preflight(userId, params, signature)
+  const message: any = { raw: Buffer.from(buildMime(params, signature), 'utf-8').toString('base64url') }
   if (params.threadId) message.threadId = params.threadId
   const res = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/drafts/${draftId}`, {
     method: 'PUT',
@@ -476,7 +499,7 @@ export interface DraftFull {
 }
 
 /** One draft in full: recipients, subject, text and HTML, and its attachments (so an edit can keep them). */
-export async function getDraftFull(userId: string, draftId: string): Promise<DraftFull | null> {
+export async function getDraftFull(userId: string, draftId: string, withAttachments = true): Promise<DraftFull | null> {
   const token = await getAccessToken(userId)
   const r = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/drafts/${draftId}?format=full`, { headers: { Authorization: `Bearer ${token}` } })
   if (!r.ok) return null
@@ -498,7 +521,7 @@ export async function getDraftFull(userId: string, draftId: string): Promise<Dra
   walk(m.payload)
   const attachments = await Promise.all(atts.map(async a => {
     let b64url = a.data || ''
-    if (!b64url && a.attachmentId) {
+    if (!b64url && a.attachmentId && withAttachments) {
       const ar = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${m.id}/attachments/${a.attachmentId}`, { headers: { Authorization: `Bearer ${token}` } })
       if (ar.ok) b64url = (await ar.json()).data || ''
     }
