@@ -63,12 +63,14 @@ interface SendEmailParams {
   footerHtml?: string
   /** Files to attach, e.g. screenshots of the prospect's site */
   attachments?: { filename: string; contentType: string; base64: string }[]
+  /** Use this exact HTML (already has its signature) instead of building it from body. For editing recipients on an existing draft. */
+  rawHtml?: string
 }
 
 /** Build the raw MIME message: HTML body with signature, plus optional attachments. */
 function buildMime(params: SendEmailParams, signature = GTH_EMAIL_SIGNATURE): string {
   const htmlBody = linkify(escapeHtml(params.body)).replace(/\n/g, '<br>')
-  const html = `<html><body style="font-family: Arial, sans-serif; font-size: 14px; line-height: 1.5; color: #222;">${htmlBody}${signature}${params.footerHtml || ''}</body></html>`
+  const html = params.rawHtml ? params.rawHtml : `<html><body style="font-family: Arial, sans-serif; font-size: 14px; line-height: 1.5; color: #222;">${htmlBody}${signature}${params.footerHtml || ''}</body></html>`
   const headers = [
     ...(params.from ? [`From: ${encodeHeader(params.from)}`] : []),
     `To: ${params.to}`,
@@ -458,3 +460,67 @@ const GTH_EMAIL_SIGNATURE = `
     </td>
   </tr>
 </table>`
+
+
+export interface DraftFull {
+  draftId: string
+  messageId: string
+  threadId: string
+  to: string
+  cc: string
+  subject: string
+  text: string
+  html: string
+  inReplyTo: string | null
+  attachments: { filename: string; contentType: string; base64: string }[]
+}
+
+/** One draft in full: recipients, subject, text and HTML, and its attachments (so an edit can keep them). */
+export async function getDraftFull(userId: string, draftId: string): Promise<DraftFull | null> {
+  const token = await getAccessToken(userId)
+  const r = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/drafts/${draftId}?format=full`, { headers: { Authorization: `Bearer ${token}` } })
+  if (!r.ok) return null
+  const d = await r.json()
+  const m = d.message || {}
+  const h = (n: string) => (m.payload?.headers || []).find((x: any) => String(x.name).toLowerCase() === n)?.value || ''
+  let text = '', html = ''
+  const atts: { filename: string; contentType: string; attachmentId?: string; data?: string }[] = []
+  const walk = (p: any) => {
+    if (!p) return
+    if (p.filename) atts.push({ filename: p.filename, contentType: p.mimeType || 'application/octet-stream', attachmentId: p.body?.attachmentId, data: p.body?.data })
+    else if (p.body?.data) {
+      const s = Buffer.from(p.body.data, 'base64url').toString('utf-8')
+      if (p.mimeType === 'text/plain' && !text) text = s
+      if (p.mimeType === 'text/html' && !html) html = s
+    }
+    ;(p.parts || []).forEach(walk)
+  }
+  walk(m.payload)
+  const attachments = await Promise.all(atts.map(async a => {
+    let b64url = a.data || ''
+    if (!b64url && a.attachmentId) {
+      const ar = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${m.id}/attachments/${a.attachmentId}`, { headers: { Authorization: `Bearer ${token}` } })
+      if (ar.ok) b64url = (await ar.json()).data || ''
+    }
+    return { filename: a.filename, contentType: a.contentType, base64: Buffer.from(b64url, 'base64url').toString('base64') }
+  }))
+  if (!text && html) text = html.replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div)>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\n{3,}/g, '\n\n').trim()
+  return { draftId: d.id, messageId: m.id, threadId: m.threadId, to: h('to'), cc: h('cc'), subject: h('subject'), text, html, inReplyTo: h('in-reply-to') || null, attachments: attachments.filter(a => a.base64) }
+}
+
+/** Drafts matching a Gmail search (newest first), headers and a preview. */
+export async function listDraftsMeta(userId: string, q = '', max = 10): Promise<{ draftId: string; threadId: string; to: string; cc: string; subject: string; preview: string; date: string }[]> {
+  const token = await getAccessToken(userId)
+  const r = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/drafts?maxResults=${Math.min(25, max)}${q ? `&q=${encodeURIComponent(q)}` : ''}`, { headers: { Authorization: `Bearer ${token}` } })
+  if (!r.ok) throw new Error(`Gmail drafts failed (${r.status})`)
+  const ids: string[] = ((await r.json()).drafts || []).map((x: any) => x.id)
+  const out = await Promise.all(ids.map(async id => {
+    const dr = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/drafts/${id}?format=metadata`, { headers: { Authorization: `Bearer ${token}` } })
+    if (!dr.ok) return null
+    const d = await dr.json()
+    const m = d.message || {}
+    const h = (n: string) => (m.payload?.headers || []).find((x: any) => String(x.name).toLowerCase() === n)?.value || ''
+    return { draftId: d.id, threadId: m.threadId, to: h('to'), cc: h('cc'), subject: h('subject'), preview: String(m.snippet || '').replace(/&lt;br&gt;/g, ' ').replace(/&#39;/g, "'").replace(/&amp;/g, '&').slice(0, 220), date: new Date(Number(m.internalDate) || Date.now()).toISOString() }
+  }))
+  return out.filter(Boolean) as any
+}

@@ -278,7 +278,7 @@ export async function decideFollowUps(userId: string, ids: string[] | 'all', dec
     if (m.held) { out.push(`Held by Iris, not sent: ${m.client} (${m.iris.join('; ')})`); continue }
     const { data: row } = await sb.from('pending_messages').select('thread_id').eq('id', m.id).single()
     try {
-      await sendEmail(userId, { to: m.to, subject: m.subject, body: m.body.replace(/\n/g, '<br>'), threadId: row?.thread_id || undefined })
+      await sendEmail(userId, { to: m.to, subject: m.subject, body: m.body, threadId: row?.thread_id || undefined })
       await sb.from('pending_messages').update({ status: 'sent', decided_at: new Date().toISOString() }).eq('id', m.id)
       out.push(`Sent to ${m.client}`)
     } catch (e: any) { out.push(`Could not send to ${m.client}: ${String(e?.message || e).slice(0, 100)}`) }

@@ -16,7 +16,7 @@ import { runPulse, pushPublicKey, composeBriefing, listFollowUps, decideFollowUp
 import { growthStatus, setGoal } from './agent/_lib/growth'
 import { clientHealth } from './agent/_lib/health'
 import { irisReviewText, irisReviewPage } from './agent/_lib/quality'
-import { createDraft } from './agent/_lib/gmail-server'
+import { draftEmail, editDraft, findContact, listDrafts } from './agent/_lib/mail-smart'
 import { screenAction, SCREEN_TOOL, type ScreenAction } from './agent/_lib/screen'
 const MUSIC_TOOL = {
   name: 'music',
@@ -62,7 +62,12 @@ const JARVIS = `You are JARVIS, the voice of Omar's Command Center at Grow The H
   - Follow-ups: follow_ups lists what's waiting. Read who and the point in one line each. Only after Omar says send or approve, call decide_follow_ups (ids for specific ones, none for all). "Skip" skips. Client follow-ups send from his Gmail; lead emails land in Gmail Drafts.
   - Payments: if an alert said a payment matches an invoice and Omar says "mark it paid", use update_invoice to mark that invoice paid on today's date.
   - Meeting notes: when Omar says "notes from <client>" (or dictates what happened on a call), turn it into: log_update with a one-line summary, add_task for each next step (waiting=true for things the client owes), and a follow-up email with draft_email when one makes sense. Then tell him in two sentences what you logged and that the email is in his drafts.
-  - Before anything client-facing leaves (an email you write, a proposal, a page), Iris checks it: draft_email does this for you; for anything else use quality_check.
+  - Before anything client-facing leaves (an email you write, a proposal, a page), Iris checks it: draft_email and edit_draft do this for you; for anything else use quality_check.
+- Email desk (you draft, Omar sends):
+  - Writing: draft_email with Omar's points as brief (every date, time, price and name he gave). Nia writes it in his voice. Put every person in to (or cc) by name or address; several people go in the same email.
+  - People: never guess or spell out an address you only heard. Pass names ("Sylvie") and the client, and the tool finds them in his Gmail and the CRM. To look someone up on their own, use find_contact. Never say there's no email on file without trying find_contact.
+  - Changing a draft ("add Sylvie", "cc Lana", "make it Friday instead", "shorter"): edit_draft. With no draft named it changes the last one you made; otherwise pass find with words from the subject. Use list_drafts to read one back.
+  - After drafting or editing, say who it's to by first name and the one-line gist, then that it's in his drafts. If a tool needs something from Omar, ask exactly that one thing.
 - Google Ads results (leads, calls, spend) for a client: ads_report. Say when the numbers were last synced if it's more than a day old. Never say you can't read Google Ads when ads_report has the client.
 - Iris is the Director of Quality: she checks invoices, PDFs and emails before anything reaches Omar or a client, holds anything wrong and teaches the responsible agent a lesson. When a tool result says something was held by Iris, tell Omar what she found in plain words and offer to fix it. "What has Iris caught?" uses agent_report with agent iris.
 - Life outside work, like a personal chief of staff: the Oilers (games, live score, standings) use team_schedule; weather uses weather; write below-zero temperatures as "minus 2" so they are heard right. Anything current you don't have a tool for (betting lines and odds, news, other sports, scores, prices, events, opening hours) use web_search, and say where it came from in a few words ("per DraftKings", "according to TSN"). Odds are information only: give the line plainly, no betting advice or encouragement.
@@ -151,13 +156,30 @@ const OPS_READ = [
   { name: 'client_health', description: 'Health score for every active client with the reasons (overdue approvals from them, late invoices, our late tasks, gone quiet, slow payer), plus who is ready for an upsell. Use for "who needs attention", "which clients are at risk", "who should I pitch more to".', input_schema: { type: 'object', properties: {} } },
   { name: 'follow_ups', description: 'Follow-up emails waiting for Omar\'s OK: client nudges Leo drafted (checked by Iris) and lead emails in the outreach queue. Read them out briefly (who and the point) when asked.', input_schema: { type: 'object', properties: {} } },
   { name: 'briefing', description: 'The morning briefing or end-of-day wrap, written fresh. Read it out as is.', input_schema: { type: 'object', properties: { kind: { type: 'string', enum: ['morning', 'evening'] } } } },
+  { name: 'find_contact', description: "Find someone's email address by name in Omar's Gmail (people he has emailed with) and the CRM, e.g. Sylvie at Healthy Bedroom. Also fixes misheard domains. Use before saying you don't have someone's email.", input_schema: { type: 'object', properties: { name: { type: 'string' }, client: { type: 'string' }, heard_email: { type: 'string', description: 'The address as heard, if Omar spelled one' } }, required: ['name'] } },
+  { name: 'list_drafts', description: 'Omar\'s Gmail drafts, found by words from the subject or a person ("shoot dates", "Feizal"). One match comes back with its full text. Leave find empty for the latest drafts.', input_schema: { type: 'object', properties: { find: { type: 'string' } } } },
   { name: 'recent_alerts', description: 'What came in lately: payments, website leads, client replies, ad calls, meeting preps. Use for "anything new", "what did I miss".', input_schema: { type: 'object', properties: { hours: { type: 'number' } } } },
 ]
 const OPS_WRITE = [
   { name: 'set_goal', description: "Save Omar's monthly revenue goal and/or MRR goal (dollars, including GST like the invoices).", input_schema: { type: 'object', properties: { monthly_revenue: { type: 'number' }, mrr: { type: 'number' } } } },
   { name: 'decide_follow_ups', description: 'Omar approved or skipped follow-ups. decision send: client follow-ups send from his Gmail now; lead emails go to Gmail Drafts. Pass ids, or leave ids out for all of them. Only after Omar clearly says send/approve (or skip).', input_schema: { type: 'object', properties: { ids: { type: 'array', items: { type: 'string' } }, decision: { type: 'string', enum: ['send', 'skip'] } }, required: ['decision'] } },
   { name: 'draft_follow_ups', description: 'Have Leo look now for clients we are waiting on past the due date and draft a friendly nudge for each (Iris checks them). Nothing is sent.', input_schema: { type: 'object', properties: {} } },
-  { name: 'draft_email', description: "Draft an email to a client in Omar's Gmail (with his signature) after Iris checks it. Use after meeting notes for the follow-up email, or when Omar asks for an email. Never sends.", input_schema: { type: 'object', properties: { client: { type: 'string' }, to: { type: 'string', description: 'Only if not the client email on file' }, subject: { type: 'string' }, body: { type: 'string', description: "Omar's voice, straight to the point with their first name, no sign-off name" } }, required: ['client', 'subject', 'body'] } },
+  { name: 'draft_email', description: "Write an email in Omar's voice and leave it in his Gmail Drafts (with his signature). Nia writes it from the brief and Iris checks it. Never sends. Use for meeting follow-ups or whenever he asks for an email. Pass Omar's points as brief; only pass body when he dictated the exact words.", input_schema: { type: 'object', properties: {
+    client: { type: 'string', description: 'Client or lead it is about (helps find the right people)' },
+    to: { type: 'array', items: { type: 'string' }, description: 'Each person: an email address or just their name as Omar said it ("Sylvie", "Feizal"). Names are looked up in his Gmail and the CRM. Leave out to use the client contact on file.' },
+    cc: { type: 'array', items: { type: 'string' } },
+    subject: { type: 'string' },
+    brief: { type: 'string', description: "Everything the email must say, in Omar's words: dates, times, prices, names, the ask" },
+    body: { type: 'string', description: 'Only if Omar dictated the exact wording. Plain text, blank line between paragraphs.' },
+    reply_in_thread: { type: 'boolean', description: 'Reply in the latest email conversation with these people instead of a new email' },
+  }, required: ['subject'] } },
+  { name: 'edit_draft', description: 'Change a draft already in Gmail: add or remove people, change the subject, or reword it. With no draft_id or find, it edits the last draft Jarvis made. Keeps the thread and attachments. Never sends.', input_schema: { type: 'object', properties: {
+    draft_id: { type: 'string' }, find: { type: 'string', description: 'Words from the subject or a recipient to find the draft, e.g. "shoot dates"' }, client: { type: 'string' },
+    add_to: { type: 'array', items: { type: 'string' }, description: 'Names or addresses to add' }, add_cc: { type: 'array', items: { type: 'string' } },
+    remove: { type: 'array', items: { type: 'string' }, description: 'Names or addresses to take off' },
+    to: { type: 'array', items: { type: 'string' }, description: 'Replace everyone in To' }, cc: { type: 'array', items: { type: 'string' }, description: 'Replace everyone in Cc' },
+    subject: { type: 'string' }, change: { type: 'string', description: 'What to change in the wording, in Omar\'s words ("move it to Friday", "make it shorter")' }, body: { type: 'string', description: 'Only if Omar dictated the whole new wording' },
+  } } },
   { name: 'quality_check', description: 'Ask Iris to check something before it goes out: text (an email, proposal, post) or a live page url (a concept or a client website after a deploy).', input_schema: { type: 'object', properties: { text: { type: 'string' }, url: { type: 'string' }, kind: { type: 'string' }, facts: { type: 'string' } } } },
 ]
 async function opsTool(name: string, input: any, userId: string) {
@@ -178,17 +200,13 @@ async function opsTool(name: string, input: any, userId: string) {
     return r
   }
   if (name === 'draft_email') {
-    const info: any = await callTool(userId, 'find_client', { query: String(input?.client || '') })
-    const c = info?.client
-    if (!c) throw new ToolError('No client by that name.')
-    const to = String(input?.to || c.email || '').trim()
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) throw new ToolError(`No email on file for ${c.name}. Ask Omar for it.`)
-    const subject = String(input?.subject || '').slice(0, 160), body = String(input?.body || '').trim()
-    const qa = await irisReviewText(userId, { agent: 'nia', kind: 'client_email', ref: `${c.name}: ${subject}`, to, subject, text: body, facts: `Client ${c.name}, contact ${c.contact || 'unknown'}. Record: ${JSON.stringify(info).slice(0, 2500)}` })
-    if (!qa.passed) return { drafted: false, held_by: 'Iris', issues: qa.issues.map(i => i.what), note: 'Fix and try again.' }
-    const d = await createDraft(userId, { to, subject, body: body.replace(/\n/g, '<br>') })
-    return { drafted: true, to, subject, gmail_draft_id: d.draftId, iris: qa.summary, note: 'In Gmail Drafts with his signature. Not sent.' }
+    let info: any = null
+    if (input?.client) { try { info = await callTool(userId, 'find_client', { query: String(input.client) }) } catch { info = null } }
+    return draftEmail(userId, input, info)
   }
+  if (name === 'edit_draft') return editDraft(userId, input || {})
+  if (name === 'find_contact') return findContact(userId, { name: String(input?.name || ''), client: input?.client ? String(input.client) : undefined, heard_email: input?.heard_email ? String(input.heard_email) : undefined })
+  if (name === 'list_drafts') return listDrafts(userId, String(input?.find || ''))
   return null
 }
 
@@ -398,7 +416,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           if ([...OPS_READ, ...OPS_WRITE].some(t => t.name === u.name)) {
             if (agentToken && OPS_WRITE.some(t => t.name === u.name)) throw new ToolError('Read only')
             const out = await opsTool(u.name, u.input || {}, user.id)
-            if (['set_goal', 'decide_follow_ups', 'draft_email'].includes(u.name)) changed.push(u.name)
+            if (['set_goal', 'decide_follow_ups', 'draft_email', 'edit_draft'].includes(u.name)) changed.push(u.name)
             results.push({ type: 'tool_result', tool_use_id: u.id, content: JSON.stringify(out).slice(0, 12000) })
             continue
           }
