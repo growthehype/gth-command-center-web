@@ -207,3 +207,17 @@ export async function waiverIdeas(position = '') {
     how_to_read: 'Suggest two or three adds for his thinnest spots or players rising fast (owned_change). The league is 12-team full PPR with no kicker. He makes the claims in Yahoo.',
   }
 }
+
+
+/** Which Yahoo calls work: status codes only, nothing secret. */
+export async function yahooDiagnose() {
+  const token = await accessToken()
+  const out: Record<string, string> = {}
+  for (const path of ['game/nfl', 'users;use_login=1', 'users;use_login=1/games', 'users;use_login=1/games;game_keys=nfl/teams', 'users;use_login=1/games;game_codes=nfl/teams']) {
+    const r = await fetch(`${API}/${path}?format=json`, { headers: { Authorization: `Bearer ${token}` } })
+    out[path] = `${r.status} ${r.ok ? '' : (await r.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 120)}`
+  }
+  const info = await fetch('https://api.login.yahoo.com/openid/v1/userinfo', { headers: { Authorization: `Bearer ${token}` } })
+  out.userinfo = String(info.status)
+  return out
+}

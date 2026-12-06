@@ -355,6 +355,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (!limit.allowed) return res.status(429).json({ error: 'Daily voice limit reached.' })
   }
   // The server's own scheduler: look for payments, leads, replies, meetings, briefings, follow-ups
+  if (b.mode === 'yahoo_diag') {
+    try { const { yahooDiagnose } = await import('./agent/_lib/fantasy'); return res.status(200).json(await yahooDiagnose()) } catch (e: any) { return res.status(200).json({ error: String(e?.message || e).slice(0, 200) }) }
+  }
   if (b.mode === 'guard_probe') {
     try { const { probeSent } = await import('./agent/_lib/selftest'); return res.status(200).json(await probeSent(user.id)) } catch (e: any) { return res.status(500).json({ error: String(e?.message || e).slice(0, 200) }) }
   }
