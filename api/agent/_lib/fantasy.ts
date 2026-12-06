@@ -102,7 +102,7 @@ async function y(path: string): Promise<any> {
   const token = await accessToken()
   const r = await fetch(`${API}/${path}${path.includes('?') ? '&' : '?'}format=json`, { headers: { Authorization: `Bearer ${token}` } })
   if (r.status === 401) { accessCache = null; throw new Error('Yahoo sign-in expired; try again in a moment.') }
-  if (!r.ok) throw new Error(`Yahoo ${r.status}`)
+  if (!r.ok) throw new Error(`Yahoo ${r.status} on ${path.split('/')[0]}: ${(await r.text().catch(() => '')).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240)}`)
   return (await r.json())?.fantasy_content
 }
 
