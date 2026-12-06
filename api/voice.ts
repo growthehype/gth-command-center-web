@@ -314,7 +314,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method === 'GET' && req.query.code && req.query.state) {
     const { yahooCallback } = await import('./agent/_lib/fantasy')
     const ok = await yahooCallback(String(req.query.code), String(req.query.state)).catch(() => false)
-    res.setHeader('Location', `/jarvis?yahoo=${ok ? 'connected' : 'failed'}`)
+    res.setHeader('Location', `/?yahoo=${ok ? 'connected' : 'failed'}`)
     return res.status(302).end()
   }
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' })
