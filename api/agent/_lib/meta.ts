@@ -86,9 +86,9 @@ export async function metaReport(userId: string, clientName = '', days = 7) {
     out.push({
       client: a.clients?.name || a.account_name, synced: a.last_sync, period_days: d,
       totals: sum(dayAgo(d - 1), today()), this_week: sum(dayAgo(6), today()), last_week: sum(dayAgo(13), dayAgo(7)),
-      by_campaign: [...byCamp].map(([campaign, v]) => ({ campaign, spend: r2(v.spend), results: v.results, link_clicks: v.link_clicks, cost_per_result: v.results ? r2(v.spend / v.results) : null })).sort((x, y) => y.spend - x.spend),
-      spending_with_no_results: [...byCamp].filter(([, v]) => v.spend >= 50 && !v.results).map(([c, v]) => `${c} ($${r2(v.spend)})`),
+      by_campaign: [...byCamp].map(([campaign, v]) => ({ campaign, spend: r2(v.spend), results: v.results, link_clicks: v.link_clicks, cost_per_result: v.results ? r2(v.spend / v.results) : null, cost_per_link_click: v.link_clicks ? r2(v.spend / v.link_clicks) : null, goal: /traffic/i.test(campaign) || (!v.results && v.link_clicks) ? 'traffic (judge by clicks to the site, not leads)' : 'results' })).sort((x, y) => y.spend - x.spend),
+      spending_with_no_results: [...byCamp].filter(([, v]) => v.spend >= 50 && !v.results && !v.link_clicks).map(([c, v]) => `${c} ($${r2(v.spend)})`),
     })
   }
-  return { accounts: out, note: 'Results are leads, message chats and purchases as Meta counts them. Meta data runs a few hours behind.' }
+  return { accounts: out, note: 'Results are leads, message chats and purchases as Meta counts them. Traffic campaigns are judged by link clicks and cost per click; their leads show up in the client\'s forms, not here. Meta data runs a few hours behind.' }
 }
