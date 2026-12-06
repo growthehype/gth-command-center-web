@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { GameBoard, GameDayChips, type NflBoard, type UfcCard } from '../components/jarvis/GameBoard'
 import { createPortal } from 'react-dom'
 import { Mic, X, Settings2, Square, ArrowUp, Check, KeyRound, Radio, LayoutGrid, ArrowUpRight, Building2, Kanban, CheckSquare, Calendar, Inbox, Send, Bot, Receipt, Server, TrendingUp, Clock, HardDrive, Settings as Cog, Home, Music2, Play, Pause, SkipForward, SkipBack, Heart, ListMusic, Trash2, Sun, Moon, Cloud, CloudSun, CloudMoon, CloudFog, CloudRain, CloudSnow, CloudDrizzle, CloudLightning, Wind, Bell, Sunrise, Target, HeartPulse } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
@@ -156,10 +157,12 @@ export default function Jarvis() {
   const [music, setMusic] = useState<MusicState | null>(null)
   const [mstatus, setMstatus] = useState<{ configured: boolean } | null>(null)
   const [ytInput, setYtInput] = useState('')
-  const [integ, setInteg] = useState<{ netlify: boolean; meta: boolean; google_ads_accounts: number } | null>(null)
+  const [integ, setInteg] = useState<{ netlify: boolean; meta: boolean; google_ads_accounts: number; yahoo_app?: boolean; yahoo?: boolean } | null>(null)
   const [nfInput, setNfInput] = useState('')
   const [metaInput, setMetaInput] = useState('')
   const [integMsg, setIntegMsg] = useState('')
+  const [yhId, setYhId] = useState('')
+  const [yhSecret, setYhSecret] = useState('')
   const [ytMsg, setYtMsg] = useState('')
   const musicRef = useRef<JarvisMusic | null>(null)
   const musicHost = useRef<HTMLDivElement | null>(null)
@@ -171,6 +174,9 @@ export default function Jarvis() {
   const [links, setLinks] = useState<{ url: string; label: string }[]>([])
   const [live, setLive] = useState<Hud['oilers'] | null>(null)
   const [gameOpen, setGameOpen] = useState(false)
+  const [nfl, setNfl] = useState<NflBoard | null>(null)
+  const [ufc, setUfc] = useState<UfcCard | null>(null)
+  const [boardTab, setBoardTab] = useState<'nfl' | 'fantasy' | 'ufc' | null>(null)
   const [wxOpen, setWxOpen] = useState(false)
   const [alerts, setAlerts] = useState<JEvent[]>([])
   const [bellOpen, setBellOpen] = useState(false)
@@ -293,6 +299,36 @@ export default function Jarvis() {
   }
   useEffect(() => { const t = setInterval(() => setClock(new Date()), 1000); return () => clearInterval(t) }, [])
   useEffect(() => { api({ mode: 'voice_status' }).then(setVstatus).catch(() => setVstatus(null)); api({ mode: 'music_status' }).then(setMstatus).catch(() => setMstatus(null)); api({ mode: 'integrations_status' }).then(setInteg).catch(() => setInteg(null)) }, [])
+  // Game days: NFL every 30 seconds while games are on (or the board is open), otherwise every 5 minutes; UFC every 2 minutes during a card
+  useEffect(() => {
+    let alive = true, t = 0
+    const tick = async () => {
+      const j = await api({ mode: 'nfl' }).catch(() => null)
+      if (!alive) return
+      if (j) setNfl(j)
+      t = window.setTimeout(tick, (j?.live || boardTab) ? 30000 : 300000)
+    }
+    tick()
+    return () => { alive = false; clearTimeout(t) }
+  }, [boardTab])
+  useEffect(() => {
+    let alive = true, t = 0
+    const tick = async () => {
+      const j = await api({ mode: 'ufc' }).catch(() => null)
+      if (!alive) return
+      if (j) setUfc(j)
+      t = window.setTimeout(tick, j?.event?.state === 'in' ? 120000 : 900000)
+    }
+    tick()
+    return () => { alive = false; clearTimeout(t) }
+  }, [])
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search).get('yahoo')
+    if (!q) return
+    setSettings(true)
+    setIntegMsg(q === 'connected' ? 'Yahoo Fantasy connected. Ask "how\'s my team doing?"' : 'Yahoo sign-in did not finish. Try Connect again.')
+    window.history.replaceState({}, '', window.location.pathname)
+  }, [])
   useEffect(() => {
     const m = new JarvisMusic(setMusic)
     musicRef.current = m
@@ -450,7 +486,8 @@ export default function Jarvis() {
         try { w = window.open(a.url, '_blank'); if (w) w.opener = null } catch { w = null }
         if (!w) blocked.push({ url: a.url, label: a.label })
       } else if (a.kind === 'client') { setCard(a.data); setLists(false); setMenu(false); setSettings(false) }
-      else if (a.kind === 'close') setCard(null)
+      else if (a.kind === 'close') { setCard(null); setBoardTab(null) }
+      else if (a.kind === 'board') { setWxOpen(false); setGameOpen(false); setBoardTab(a.which) }
       else if (a.kind === 'music') {
         const act = a.action as string, qy = String(a.query || '')
         const cmd: any = act === 'play' ? { kind: 'play', query: qy || 'feel good hits' } : act === 'save' ? { kind: 'save', playlist: qy || 'Saved' } : act === 'playlist' ? { kind: 'playlist', playlist: qy || 'Saved' } : { kind: act }
@@ -545,6 +582,16 @@ export default function Jarvis() {
       setIntegMsg(j.saved ? `${name === 'netlify' ? 'Netlify' : 'Meta'} connected.` : 'Removed.')
       api({ mode: 'integrations_status' }).then(setInteg).catch(() => {})
     } catch (e: any) { setIntegMsg(e.message) }
+  }
+
+  const saveYahoo = async () => {
+    setIntegMsg('')
+    try { await api({ mode: 'yahoo_app', id: yhId.trim(), secret: yhSecret.trim() }); setYhId(''); setYhSecret(''); setIntegMsg('Yahoo app saved. Now press Connect Yahoo Fantasy.'); api({ mode: 'integrations_status' }).then(setInteg).catch(() => {}) }
+    catch (e: any) { setIntegMsg(e.message) }
+  }
+  const connectYahoo = async () => {
+    setIntegMsg('')
+    try { const j = await api({ mode: 'yahoo_auth' }); window.location.href = j.url } catch (e: any) { setIntegMsg(e.message) }
   }
 
   const pushToTalkRef = useRef<((f?: boolean) => void) | null>(null)
@@ -644,7 +691,7 @@ export default function Jarvis() {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA') return
-      if (e.key === 'Escape') { if (bellOpen) setBellOpen(false); else if (wxOpen) setWxOpen(false); else if (gameOpen) setGameOpen(false); else if (card) setCard(null); else if (menu) setMenu(false); else if (agentOpen) setAgentOpen(null); else if (settings) setSettings(false); else if (stateRef.current === 'idle' || stateRef.current === 'boot') close(); else halt() }
+      if (e.key === 'Escape') { if (boardTab) setBoardTab(null); else if (bellOpen) setBellOpen(false); else if (wxOpen) setWxOpen(false); else if (gameOpen) setGameOpen(false); else if (card) setCard(null); else if (menu) setMenu(false); else if (agentOpen) setAgentOpen(null); else if (settings) setSettings(false); else if (stateRef.current === 'idle' || stateRef.current === 'boot') close(); else halt() }
       if (e.code === 'Space' && stateRef.current !== 'boot') { e.preventDefault(); pushToTalk() }
     }
     window.addEventListener('keydown', onKey)
@@ -691,6 +738,7 @@ export default function Jarvis() {
         <div className="jv-topr">
           {hud?.weather && <WeatherChip w={hud.weather} open={wxOpen} onToggle={() => { setGameOpen(false); setWxOpen(v => !v) }} />}
           {sports && <GameStrip o={sports} onOpen={() => { setWxOpen(false); setGameOpen(v => !v) }} />}
+          <GameDayChips nfl={nfl} ufc={ufc} onOpen={tab => { setWxOpen(false); setGameOpen(false); setBoardTab(b => b === tab ? null : tab) }} />
           <span className={`jv-chip ${vstatus?.configured && vstatus.ok !== false ? 'is-ok' : ''}`}><i />Voice · {vstatus?.configured && vstatus.ok !== false ? voiceName : 'Device'}</span>
           <span className={`jv-chip ${wakeOn ? 'is-ok' : ''}`}><i />Wake word · {wakeOn ? 'On' : 'Off'}</span>
           <button className="jv-icon" onClick={() => playBriefing()} aria-label="Play my briefing" title="Briefing"><Sunrise size={16} /></button>
@@ -975,6 +1023,7 @@ export default function Jarvis() {
         </div>
       )}
       {wxOpen && hud?.weather && <WeatherSheet w={hud.weather} onClose={() => setWxOpen(false)} onAsk={q => { setWxOpen(false); primeAudio(); ask(q) }} />}
+      {boardTab && <GameBoard tab={boardTab} nfl={nfl} ufc={ufc} api={api} onClose={() => setBoardTab(null)} onAsk={q => { primeAudio(); ask(q) }} />}
       {gameOpen && sports && <GameSheet o={sports} now={clock} onClose={() => setGameOpen(false)} onAsk={q => { setGameOpen(false); primeAudio(); ask(q) }} />}
 
       {card && (() => {
@@ -1068,6 +1117,16 @@ export default function Jarvis() {
             <button type="submit" disabled={!metaInput.trim()}>Save</button>
           </form>
           {integ?.meta && <button className="jv-link" onClick={() => saveIntegration('meta', true)}>Disconnect Meta</button>}
+          <p className="jv-hint">Yahoo Fantasy {integ?.yahoo ? 'connected: ask "how\'s my team doing?"' : integ?.yahoo_app ? 'app saved. Press Connect and sign in to Yahoo.' : <>not connected. At <a href="https://developer.yahoo.com/apps/create/" target="_blank" rel="noreferrer">Yahoo Developer, Create an App</a>: type Web Application, redirect URI <code>https://app.growthehype.ca/api/voice</code>, API permissions Fantasy Sports Read. Paste the Client ID and Client Secret here.</>}</p>
+          {!integ?.yahoo && (
+            <form className="jv-key jv-key-2" onSubmit={e => { e.preventDefault(); saveYahoo() }}>
+              <input type="password" autoComplete="off" value={yhId} onChange={e => setYhId(e.target.value)} placeholder={integ?.yahoo_app ? 'Replace Client ID' : 'Client ID'} aria-label="Yahoo Client ID" />
+              <input type="password" autoComplete="off" value={yhSecret} onChange={e => setYhSecret(e.target.value)} placeholder="Client Secret" aria-label="Yahoo Client Secret" />
+              <button type="submit" disabled={!yhId.trim() || !yhSecret.trim()}>Save</button>
+            </form>
+          )}
+          {integ?.yahoo_app && !integ?.yahoo && <button className="jv-link" onClick={connectYahoo}>Connect Yahoo Fantasy</button>}
+          {integ?.yahoo && <button className="jv-link" onClick={async () => { await api({ mode: 'yahoo_app', id: '', secret: '' }).catch(() => {}); api({ mode: 'integrations_status' }).then(setInteg).catch(() => {}) }}>Disconnect Yahoo</button>}
           {integMsg && <p className="jv-hint">{integMsg}</p>}
           <h4>Alerts</h4>
           <label className="jv-toggle"><input type="checkbox" checked={!!prefs.speakAlerts2} onChange={e => setPref('speakAlerts2', e.target.checked)} /><span>Say alerts out loud as they come in (off: Jarvis only talks when you ask)</span></label>

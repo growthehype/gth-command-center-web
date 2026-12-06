@@ -47,6 +47,7 @@ export type ScreenAction =
   | { kind: 'client'; data: any }
   | { kind: 'section'; page: string; client_id?: string }
   | { kind: 'close' }
+  | { kind: 'board'; which: 'nfl' | 'ufc' | 'fantasy' }
 
 const web = (u: string) => { const s = String(u || '').trim(); if (!s) return ''; return /^https?:\/\//i.test(s) ? s.replace(/^http:/i, 'https:') : `https://${s.replace(/^\/+/, '')}` }
 
@@ -54,6 +55,15 @@ export async function screenAction(userId: string, input: any): Promise<{ action
   const action = String(input?.action || '')
   const target = String(input?.target || '').trim()
   const key = target.toLowerCase().replace(/[.!?]+$/, '').replace(/^(the|my|our)\s+/, '').trim()
+  if (action === 'show_board') {
+    const which = /ufc|fight|mma/.test(key) ? 'ufc' : /fantasy|yahoo|my team/.test(key) ? 'fantasy' : 'nfl'
+    return { action: { kind: 'board', which }, result: { shown: `${which} board` } }
+  }
+  if (action === 'open_app' && /^(nfl )?red ?zone$/.test(key)) {
+    const { getSportsPrefs } = await import('./gameday')
+    const url = (await getSportsPrefs(userId)).redzone_url
+    return { action: { kind: 'open', url, label: 'RedZone' }, result: { opened: url } }
+  }
   if (action === 'open_app') {
     const hit = APPS.find(([re]) => re.test(key))
     if (!hit) return { result: { error: `No shortcut for "${target}". Use search with the site name, or open_url if you have the address.` } }
@@ -101,9 +111,11 @@ export const SCREEN_TOOL = {
 - open_crm_section: a CRM section (clients, projects, tasks, calendar, gmail, outreach, agents, invoices, hosting, financials, profitability, drive, settings).
 - search: search Google (default), YouTube or Maps (where) for target.
 - open_url: open an exact https address you know or found with web_search.
+- show_board: the live game board on the Jarvis screen. target = nfl (all NFL games, red zone, scores), fantasy (his Yahoo matchup) or ufc (the fight card and his picks).
+- open_app with target "redzone" opens NFL RedZone where he watches it.
 - close: close the card on screen.`,
   input_schema: { type: 'object', properties: {
-    action: { type: 'string', enum: ['open_app', 'show_client', 'open_client_site', 'open_client_in_crm', 'open_crm_section', 'search', 'open_url', 'close'] },
+    action: { type: 'string', enum: ['open_app', 'show_board', 'show_client', 'open_client_site', 'open_client_in_crm', 'open_crm_section', 'search', 'open_url', 'close'] },
     target: { type: 'string' },
     where: { type: 'string', enum: ['google', 'youtube', 'maps'] },
   }, required: ['action'] },

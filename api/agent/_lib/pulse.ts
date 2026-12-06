@@ -50,7 +50,13 @@ export async function addEvent(userId: string, ev: JEvent) {
   const sb = getAdminClient()
   const { data, error } = await sb.from('jarvis_events').insert({ user_id: userId, kind: ev.kind, title: ev.title.slice(0, 200), body: ev.body?.slice(0, 4000) || null, data: ev.data || {}, source_id: ev.source_id, client_id: ev.client_id || null }).select('id').maybeSingle()
   if (error || !data) return false // already known
-  if (ev.push !== false) await pushAll(userId, ev.title, ev.body || '', ev.kind).catch(() => {})
+  // Game time: only money, new business, a site down and his fantasy lineup reach his phone; the rest waits in the bell
+  let push = ev.push !== false
+  if (push && !['payment', 'lead', 'ads', 'site_down', 'fantasy'].includes(ev.kind)) {
+    const { nflLiveNow } = await import('./gameday')
+    if (await nflLiveNow()) push = false
+  }
+  if (push) await pushAll(userId, ev.title, ev.body || '', ev.kind).catch(() => {})
   return true
 }
 
@@ -313,6 +319,27 @@ export async function runPulse(userId: string) {
   }
   // Meta ads, hourly (only once a token is saved)
   if (mins % 60 < 5) await step('meta', async () => { const { syncMeta } = await import('./meta'); return syncMeta(userId) })
+  // Fantasy: lineup check before kickoff (Sunday 9:30 and Thursday 4:30) and waiver ideas Tuesday morning
+  const fantasyStep = async (what: 'lineup' | 'waivers') => {
+    const f = await import('./fantasy')
+    if (!(await f.yahooStatus()).connected) return 0
+    if (what === 'lineup') {
+      const { nflBoard } = await import('./gameday')
+      const b = await nflBoard(userId).catch(() => null)
+      const r = await f.lineupCheck(b?.byes || [])
+      if (r.all_clear) return 0
+      await addEvent(userId, { kind: 'fantasy', source_id: `lineup:${localNow().date}:${r.issues.map(i => i.player).join(',')}`.slice(0, 200), title: `Fantasy lineup: ${r.issues.length} starter${r.issues.length === 1 ? '' : 's'} to look at`, body: r.issues.map(i => `${i.player} (${i.slot}) is ${i.problem}${i.bench_options.length ? `. Bench option: ${i.bench_options.slice(0, 2).join(' or ')}` : ''}`).join('\n') })
+      return r.issues.length
+    }
+    const w = await f.waiverIdeas()
+    const top = w.available.slice(0, 5).map(p => `${p.name} (${p.pos}, ${p.team}, ${p.owned_pct}% owned)`)
+    if (top.length) await addEvent(userId, { kind: 'fantasy', source_id: `waivers:${localNow().date}`, title: 'Waiver ideas for this week', body: top.join('\n'), push: false })
+    return top.length
+  }
+  if (/Sun/.test(weekday) && mins >= 9 * 60 + 30 && mins < 9 * 60 + 35) await step('fantasy_lineup', () => fantasyStep('lineup'))
+  if (/Thu/.test(weekday) && mins >= 16 * 60 + 30 && mins < 16 * 60 + 35) await step('fantasy_lineup', () => fantasyStep('lineup'))
+  if (/Mon/.test(weekday) && mins >= 15 * 60 && mins < 15 * 60 + 5) await step('fantasy_lineup', () => fantasyStep('lineup'))
+  if (/Tue/.test(weekday) && mins >= 9 * 60 && mins < 9 * 60 + 5) await step('fantasy_waivers', () => fantasyStep('waivers'))
   // Client websites: up and answering
   await step('sites', async () => { const { monitorSites } = await import('./sites'); return monitorSites(userId, addEvent) })
   // Every morning Jarvis checks his own tools; a problem goes in the bell (no sound, no push)

@@ -117,6 +117,17 @@ export async function runSelfTest(userId: string, opts: { iris?: boolean } = {})
       const stale = (data || []).filter(a => !a.last_sync || Date.now() - new Date(a.last_sync).getTime() > 6 * 3600000).map(a => a.account_name)
       return stale.length ? `Not syncing: ${stale.join(', ')}` : true
     }),
+    run('NFL and UFC feeds', 'life', async () => {
+      const { nflBoard, ufcCard } = await import('./gameday')
+      const [n, u] = await Promise.all([nflBoard(userId), ufcCard(userId)])
+      return n.games.length && u.event ? true : `NFL games: ${n.games.length}, UFC card: ${u.event ? 'yes' : 'none found'}`
+    }),
+    run('Yahoo Fantasy', 'life', async () => {
+      const f = await import('./fantasy')
+      if (!(await f.yahooStatus()).connected) return true // not connected yet is not a failure
+      await f.lineupCheck()
+      return true
+    }),
     run('Planning the day', 'tasks', async () => {
       const { planDay } = await import('./planday')
       const r = await planDay(userId)

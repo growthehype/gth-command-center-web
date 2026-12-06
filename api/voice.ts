@@ -18,6 +18,8 @@ import { clientHealth } from './agent/_lib/health'
 import { irisReviewText, irisReviewPage } from './agent/_lib/quality'
 import { draftEmail, editDraft, findContact, listDrafts } from './agent/_lib/mail-smart'
 import { runSelfTest } from './agent/_lib/selftest'
+import { nflBoard, ufcCard, makePick, pickRecord, setSportsPrefs } from './agent/_lib/gameday'
+import { fantasyStatus, lineupCheck, waiverIdeas } from './agent/_lib/fantasy'
 import { netlifyToken, listSites, checkSites, siteDeploys, siteForms, rollbackSite } from './agent/_lib/sites'
 import { metaToken, syncMeta, metaReport } from './agent/_lib/meta'
 import { adsInsights } from './agent/_lib/ads'
@@ -84,6 +86,11 @@ const JARVIS = `You are JARVIS, the voice of Omar's Command Center at Grow The H
   - Content: content_plan for a month (Carlos plans, CK's shot list included, saved on the client's Files tab), write_content for one caption, reel script, post or newsletter (for Omar's own brand leave client out), content_calendar for what's coming up.
   - Invoices: create_invoice_draft for new work, email_invoices to send or draft them, billing_check when money comes up, draft_invoice_reminders to chase what's past due (friendly, waits for his OK), update_invoice to mark paid.
   - Tasks: add_task for every agreed next step (waiting=true when the client owes us), update_task to close what's done. Never leave a promise only in conversation.
+- Game days (Omar is a big NFL, UFC and fantasy football fan):
+  - Scores and games: nfl_scores. Lead with his teams and anything in the red zone. "Throw on RedZone": screen_action open_app target redzone. "Show me the scores" or "pull up the games": screen_action show_board target nfl.
+  - Fantasy (Yahoo, 12-team full PPR, no kicker): fantasy_team for "how's my team doing" (score vs opponent, who's left), fantasy_lineup_check before games, fantasy_waivers for pickups. You suggest; he makes moves in Yahoo. If Yahoo isn't connected, say it goes in Jarvis settings, Connections.
+  - UFC: ufc_card for the card and results; ufc_pick when he calls a fight; show_board target ufc to put it on screen. Keep score of his picks honestly.
+  - Have fun with it: a little energy on a big play or a win, but stay short and accurate.
 - Getting smarter:
   - When Omar corrects you, says something was wrong, or tells you how he wants something done from now on, fix it first, then save it with teach_jarvis as one short imperative rule ("Always cc Lana on Healthy Bedroom invoices."). Don't ask whether to save it. "Forget that rule" uses forget_rule.
   - The tool result is your only proof. If it says held, need_from_omar or failed, tell Omar exactly that and what you need; never say it's done.
@@ -185,6 +192,11 @@ const OPS_READ = [
   { name: 'ads_insights', description: 'Google Ads health check for one client or all: this week against last (spend, leads, cost per lead), campaigns spending with no leads, search terms costing money with no leads (negative keyword ideas), campaigns limited by budget, campaigns that stopped showing. Use for "how are the ads doing", "where are we wasting money", "what should I change in T&C\'s ads".', input_schema: { type: 'object', properties: { client: { type: 'string' } } } },
   { name: 'meta_report', description: 'Meta (Facebook and Instagram) ads for a client: spend, results (leads, message chats, purchases), cost per result, this week against last, by campaign, and campaigns spending with no results.', input_schema: { type: 'object', properties: { client: { type: 'string' }, days: { type: 'number' } } } },
   { name: 'content_calendar', description: 'Posts planned in the coming days for a client or everyone: date, format, platform, hook.', input_schema: { type: 'object', properties: { client: { type: 'string' }, days: { type: 'number' } } } },
+  { name: 'nfl_scores', description: 'Live NFL: every game this week with score, quarter and clock, who has the ball, red zone, last play, TV, spread and win odds; byes; and his teams first. Use for "what\'s the Bills score", "who\'s winning the late games", "any red zone action".', input_schema: { type: 'object', properties: {} } },
+  { name: 'fantasy_team', description: 'His Yahoo Fantasy football matchup right now: his score against his opponent, projections, win odds, who is playing now and who is still to play, his top scorers. Use for "how\'s my team doing".', input_schema: { type: 'object', properties: {} } },
+  { name: 'fantasy_lineup_check', description: 'Starters in his Yahoo lineup who are out, doubtful, on bye or questionable, with bench players who can take the slot. Jarvis suggests; Omar swaps in Yahoo.', input_schema: { type: 'object', properties: {} } },
+  { name: 'fantasy_waivers', description: 'Best free agents in his Yahoo league by points last week and how fast they are being added, plus his roster depth. Optional position (QB, RB, WR, TE, DEF).', input_schema: { type: 'object', properties: { position: { type: 'string' } } } },
+  { name: 'ufc_card', description: 'The current or next UFC card: every fight in order with records, weight class, segment (main card, prelims), Edmonton start times, results as they land, his picks and his season pick record.', input_schema: { type: 'object', properties: {} } },
   { name: 'system_check', description: 'Run Jarvis\'s self-check now: email formatting and the email guard, finding people, drafts in Gmail, follow-ups waiting, saying amounts aloud, Iris holding a bad email, billing contacts, calendar and the Google Ads feed. Use for "is everything working", "run a check", or after Omar reports something broke.', input_schema: { type: 'object', properties: {} } },
   { name: 'recent_alerts', description: 'What came in lately: payments, website leads, client replies, ad calls, meeting preps. Use for "anything new", "what did I miss".', input_schema: { type: 'object', properties: { hours: { type: 'number' } } } },
 ]
@@ -212,6 +224,8 @@ const OPS_WRITE = [
   { name: 'write_content', description: 'Nia writes one piece: a caption, reel script, post, newsletter or blog outline, for a client or for Omar\'s own brand (leave client out). Iris checks it. Read it back or say it is ready.', input_schema: { type: 'object', properties: { kind: { type: 'string' }, topic: { type: 'string' }, client: { type: 'string' }, platform: { type: 'string' } }, required: ['kind', 'topic'] } },
   { name: 'draft_invoice_reminders', description: 'Amara drafts friendly reminders for invoices past due (in the invoice email thread, from the accounting address, billing cc included). Iris checks them; they wait for Omar\'s OK in follow_ups. Never sends.', input_schema: { type: 'object', properties: {} } },
   { name: 'rollback_site', description: 'Put a client website back to its previous working deploy on Netlify. Only call with confirmed true after Omar clearly said yes to rolling back that site.', input_schema: { type: 'object', properties: { site: { type: 'string' }, deploy_id: { type: 'string' }, confirmed: { type: 'boolean' } }, required: ['site', 'confirmed'] } },
+  { name: 'ufc_pick', description: 'Save Omar\'s pick for a fight on the current or next UFC card ("I\'ve got Pereira by KO"). One call per fight.', input_schema: { type: 'object', properties: { fighter: { type: 'string' }, method: { type: 'string', description: 'KO, submission or decision, if he said' } }, required: ['fighter'] } },
+  { name: 'sports_settings', description: 'Save his NFL teams (pinned first on the board) or the link he watches RedZone on.', input_schema: { type: 'object', properties: { nfl_teams: { type: 'array', items: { type: 'string', description: 'Team code like BUF, KC, DAL' } }, redzone_url: { type: 'string' } } } },
   { name: 'teach_jarvis', description: 'Save a rule Omar just taught you (a correction or a standing preference) so you and the team follow it from now on. One short imperative sentence. Area: email, billing, calendar, leads, voice, crm or general.', input_schema: { type: 'object', properties: { rule: { type: 'string' }, area: { type: 'string' } }, required: ['rule'] } },
   { name: 'forget_rule', description: 'Remove a rule Omar taught earlier, found by a few of its words.', input_schema: { type: 'object', properties: { words: { type: 'string' } }, required: ['words'] } },
   { name: 'quality_check', description: 'Ask Iris to check something before it goes out: text (an email, proposal, post) or a live page url (a concept or a client website after a deploy).', input_schema: { type: 'object', properties: { text: { type: 'string' }, url: { type: 'string' }, kind: { type: 'string' }, facts: { type: 'string' } } } },
@@ -250,6 +264,16 @@ async function opsTool(name: string, input: any, userId: string) {
     if (input?.confirmed !== true) return { done: false, need_from_omar: 'Ask Omar to confirm the rollback of that site first.' }
     return rollbackSite(userId, String(input?.site || ''), input?.deploy_id ? String(input.deploy_id) : undefined)
   }
+  if (name === 'nfl_scores') {
+    const b = await nflBoard(userId)
+    return { week: b.week, live: b.live, red_zone_now: b.red_zone, my_teams: b.my_teams, byes: b.byes, games: b.games.map(g => ({ matchup: `${g.away.abbr} ${g.away.score ?? ''} @ ${g.home.abbr} ${g.home.score ?? ''}`.replace(/\s+/g, ' '), status: g.state === 'pre' ? `${g.day} ${g.kickoff}` : g.status, ball: g.possession, down: g.down, red_zone: g.red_zone || undefined, last_play: g.last_play || undefined, tv: g.tv || undefined, spread: g.spread || undefined, home_win_pct: g.home_win_pct ?? undefined, mine: g.mine || undefined })) }
+  }
+  if (name === 'fantasy_team') { const b = await nflBoard(userId).catch(() => null); return fantasyStatus(liveMap(b)) }
+  if (name === 'fantasy_lineup_check') { const b = await nflBoard(userId).catch(() => null); return lineupCheck(b?.byes || []) }
+  if (name === 'fantasy_waivers') return waiverIdeas(String(input?.position || ''))
+  if (name === 'ufc_card') return ufcCard(userId)
+  if (name === 'ufc_pick') { const r = await makePick(userId, { fighter: String(input?.fighter || ''), method: input?.method ? String(input.method) : undefined }); return { ...r, record: await pickRecord(userId) } }
+  if (name === 'sports_settings') return setSportsPrefs(userId, { nfl_teams: input?.nfl_teams, redzone_url: input?.redzone_url })
   if (name === 'teach_jarvis') return teach(userId, { rule: String(input?.rule || ''), area: String(input?.area || 'general') })
   if (name === 'forget_rule') return forgetRule(userId, String(input?.words || ''))
   if (name === 'set_goal') return setGoal(userId, { monthly_revenue: input?.monthly_revenue, mrr: input?.mrr })
@@ -270,6 +294,13 @@ async function opsTool(name: string, input: any, userId: string) {
   return null
 }
 
+/** Team code to game state, so fantasy knows who has played. */
+function liveMap(b: any): Record<string, 'pre' | 'in' | 'post'> {
+  const m: Record<string, 'pre' | 'in' | 'post'> = {}
+  for (const g of b?.games || []) { m[g.away.abbr] = g.state; m[g.home.abbr] = g.state }
+  return m
+}
+
 const WEB_SEARCH = { type: 'web_search_20250305', name: 'web_search', max_uses: 3, user_location: { type: 'approximate', city: 'Sherwood Park', region: 'Alberta', country: 'CA', timezone: 'America/Edmonton' } }
 async function lifeTool(name: string, input: any, userId: string) {
   if (name === 'team_schedule') return teamSchedule(input?.team)
@@ -279,6 +310,13 @@ async function lifeTool(name: string, input: any, userId: string) {
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  // Yahoo Fantasy sends Omar back here after he signs in
+  if (req.method === 'GET' && req.query.code && req.query.state) {
+    const { yahooCallback } = await import('./agent/_lib/fantasy')
+    const ok = await yahooCallback(String(req.query.code), String(req.query.state)).catch(() => false)
+    res.setHeader('Location', `/jarvis?yahoo=${ok ? 'connected' : 'failed'}`)
+    return res.status(302).end()
+  }
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' })
   // Google Ads scripts post their daily numbers here with a write-only token
   const adsToken = String(req.headers['x-ads-token'] || '')
@@ -311,7 +349,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   const b = (typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body) || {}
   // Screen refreshes, alerts and voice audio don't count against the daily question limit
-  const LIGHT = ['events', 'event_seen', 'push_key', 'push_subscribe', 'team', 'hud', 'tts', 'voice_status', 'music_status', 'music_search', 'followups', 'pulse']
+  const LIGHT = ['events', 'event_seen', 'push_key', 'push_subscribe', 'team', 'hud', 'nfl', 'ufc', 'fantasy', 'integrations_status', 'tts', 'voice_status', 'music_status', 'music_search', 'followups', 'pulse']
   if (!LIGHT.includes(b.mode)) {
     const limit = await checkRateLimit(user.id, 'voice', 300)
     if (!limit.allowed) return res.status(429).json({ error: 'Daily voice limit reached.' })
@@ -329,6 +367,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!agentToken) {
     try {
       // Light refresh for the game strip while a game is on
+      if (b.mode === 'nfl') return res.status(200).json(await nflBoard(user.id).catch(() => null))
+      if (b.mode === 'ufc') return res.status(200).json(await ufcCard(user.id).catch(() => null))
+      if (b.mode === 'fantasy') {
+        try { const board = await nflBoard(user.id).catch(() => null); return res.status(200).json(await fantasyStatus(liveMap(board))) }
+        catch (e: any) { return res.status(200).json({ error: String(e?.message || e).slice(0, 200) }) }
+      }
       if (b.mode === 'team') return res.status(200).json(await teamSchedule(String(b.team || 'EDM')).catch(() => null))
       if (b.mode === 'hud') {
         const [h, oilers, wx, goal, health, fu] = await Promise.all([hudData(user.id), teamSchedule('EDM').catch(() => null), weather().catch(() => null), growthStatus(user.id).catch(() => null), clientHealth(user.id).catch(() => null), listFollowUps(user.id).catch(() => null)])
@@ -363,7 +407,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return res.status(200).json(await decideFollowUps(user.id, ids as any, b.decision === 'skip' ? 'skip' : 'send'))
       }
       // The ElevenLabs key is Omar's: only the account that owns the agency inbox may use or change it
-      const voiceModes = ['tts', 'voice_status', 'set_key', 'music_search', 'music_status', 'set_music_key', 'integrations_status', 'set_integration_key']
+      const voiceModes = ['tts', 'voice_status', 'set_key', 'music_search', 'music_status', 'set_music_key', 'integrations_status', 'set_integration_key', 'yahoo_app', 'yahoo_auth']
       if (voiceModes.includes(b.mode)) {
         const { data: owner } = await getAdminClient().from('integrations').select('user_id').eq('provider', 'gmail').limit(1).maybeSingle()
         if (!owner || owner.user_id !== user.id) return res.status(403).json({ error: 'not_owner' })
@@ -381,7 +425,17 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
       if (b.mode === 'integrations_status') {
         const [n, m, ads] = await Promise.all([netlifyToken(), metaToken(), getAdminClient().from('ads_accounts').select('account_cid', { count: 'exact', head: true }).eq('user_id', user.id)])
-        return res.status(200).json({ netlify: !!n, meta: !!m, google_ads_accounts: ads.count || 0 })
+        const { yahooStatus } = await import('./agent/_lib/fantasy')
+        const yh = await yahooStatus().catch(() => ({ app: false, connected: false }))
+        return res.status(200).json({ netlify: !!n, meta: !!m, google_ads_accounts: ads.count || 0, yahoo_app: yh.app, yahoo: yh.connected })
+      }
+      if (b.mode === 'yahoo_app') {
+        try { const { saveYahooApp } = await import('./agent/_lib/fantasy'); return res.status(200).json(await saveYahooApp(String(b.id || ''), String(b.secret || ''))) }
+        catch (e: any) { return res.status(400).json({ error: String(e?.message || e).slice(0, 160) }) }
+      }
+      if (b.mode === 'yahoo_auth') {
+        try { const { yahooAuthUrl } = await import('./agent/_lib/fantasy'); return res.status(200).json({ url: await yahooAuthUrl(user.id) }) }
+        catch (e: any) { return res.status(400).json({ error: String(e?.message || e).slice(0, 160) }) }
       }
       if (b.mode === 'set_integration_key') {
         const name = b.name === 'meta' ? 'meta_token' : b.name === 'netlify' ? 'netlify_token' : ''
