@@ -322,15 +322,18 @@ export async function runPulse(userId: string) {
   // Fantasy: lineup check before kickoff (Sunday 9:30 and Thursday 4:30) and waiver ideas Tuesday morning
   const fantasyStep = async (what: 'lineup' | 'waivers') => {
     const f = await import('./fantasy')
-    if (!(await f.yahooStatus()).connected) return 0
+    const m = await import('./fantasy-manual')
+    const manual = await m.hasManual(userId)
+    if (!manual && !(await f.yahooStatus()).connected) return 0
     if (what === 'lineup') {
       const { nflBoard } = await import('./gameday')
       const b = await nflBoard(userId).catch(() => null)
-      const r = await f.lineupCheck(b?.byes || [])
-      if (r.all_clear) return 0
-      await addEvent(userId, { kind: 'fantasy', source_id: `lineup:${localNow().date}:${r.issues.map(i => i.player).join(',')}`.slice(0, 200), title: `Fantasy lineup: ${r.issues.length} starter${r.issues.length === 1 ? '' : 's'} to look at`, body: r.issues.map(i => `${i.player} (${i.slot}) is ${i.problem}${i.bench_options.length ? `. Bench option: ${i.bench_options.slice(0, 2).join(' or ')}` : ''}`).join('\n') })
+      const r: any = manual ? await m.manualLineupCheck(userId, b?.byes || []) : await f.lineupCheck(b?.byes || [])
+      if (r.error || r.all_clear) return 0
+      await addEvent(userId, { kind: 'fantasy', source_id: `lineup:${localNow().date}:${r.issues.map((i: any) => i.player).join(',')}`.slice(0, 200), title: `Fantasy lineup: ${r.issues.length} starter${r.issues.length === 1 ? '' : 's'} to look at`, body: r.issues.map((i: any) => `${i.player} (${i.slot}) is ${i.problem}${i.bench_options.length ? `. Bench option: ${i.bench_options.slice(0, 2).join(' or ')}` : ''}`).join('\n') })
       return r.issues.length
     }
+    if (manual && !(await f.yahooStatus()).connected) return 0
     const w = await f.waiverIdeas()
     const top = w.available.slice(0, 5).map(p => `${p.name} (${p.pos}, ${p.team}, ${p.owned_pct}% owned)`)
     if (top.length) await addEvent(userId, { kind: 'fantasy', source_id: `waivers:${localNow().date}`, title: 'Waiver ideas for this week', body: top.join('\n'), push: false })

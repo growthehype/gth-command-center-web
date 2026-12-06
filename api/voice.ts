@@ -193,7 +193,7 @@ const OPS_READ = [
   { name: 'meta_report', description: 'Meta (Facebook and Instagram) ads for a client: spend, results (leads, message chats, purchases), cost per result, this week against last, by campaign, and campaigns spending with no results.', input_schema: { type: 'object', properties: { client: { type: 'string' }, days: { type: 'number' } } } },
   { name: 'content_calendar', description: 'Posts planned in the coming days for a client or everyone: date, format, platform, hook.', input_schema: { type: 'object', properties: { client: { type: 'string' }, days: { type: 'number' } } } },
   { name: 'nfl_scores', description: 'Live NFL: every game this week with score, quarter and clock, who has the ball, red zone, last play, TV, spread and win odds; byes; and his teams first. Use for "what\'s the Bills score", "who\'s winning the late games", "any red zone action".', input_schema: { type: 'object', properties: {} } },
-  { name: 'fantasy_team', description: 'His Yahoo Fantasy football matchup right now: his score against his opponent, projections, win odds, who is playing now and who is still to play, his top scorers. Use for "how\'s my team doing".', input_schema: { type: 'object', properties: {} } },
+  { name: 'fantasy_team', description: 'His fantasy football matchup right now (from the Yahoo screenshot he saved, scored live from the NFL box scores): his score against his opponent, projections, win odds, who is playing now and who is still to play, his top scorers. Use for "how\'s my team doing".', input_schema: { type: 'object', properties: {} } },
   { name: 'fantasy_lineup_check', description: 'Starters in his Yahoo lineup who are out, doubtful, on bye or questionable, with bench players who can take the slot. Jarvis suggests; Omar swaps in Yahoo.', input_schema: { type: 'object', properties: {} } },
   { name: 'fantasy_waivers', description: 'Best free agents in his Yahoo league by points last week and how fast they are being added, plus his roster depth. Optional position (QB, RB, WR, TE, DEF).', input_schema: { type: 'object', properties: { position: { type: 'string' } } } },
   { name: 'ufc_card', description: 'The current or next UFC card: every fight in order with records, weight class, segment (main card, prelims), Edmonton start times, results as they land, his picks and his season pick record.', input_schema: { type: 'object', properties: {} } },
@@ -268,8 +268,12 @@ async function opsTool(name: string, input: any, userId: string) {
     const b = await nflBoard(userId)
     return { week: b.week, live: b.live, red_zone_now: b.red_zone, my_teams: b.my_teams, byes: b.byes, games: b.games.map(g => ({ matchup: `${g.away.abbr} ${g.away.score ?? ''} @ ${g.home.abbr} ${g.home.score ?? ''}`.replace(/\s+/g, ' '), status: g.state === 'pre' ? `${g.day} ${g.kickoff}` : g.status, ball: g.possession, down: g.down, red_zone: g.red_zone || undefined, last_play: g.last_play || undefined, tv: g.tv || undefined, spread: g.spread || undefined, home_win_pct: g.home_win_pct ?? undefined, mine: g.mine || undefined })) }
   }
-  if (name === 'fantasy_team') { const b = await nflBoard(userId).catch(() => null); return fantasyStatus(liveMap(b)) }
-  if (name === 'fantasy_lineup_check') { const b = await nflBoard(userId).catch(() => null); return lineupCheck(b?.byes || []) }
+  if (name === 'fantasy_team') return fantasyAny(userId)
+  if (name === 'fantasy_lineup_check') {
+    const b = await nflBoard(userId).catch(() => null)
+    const { hasManual, manualLineupCheck } = await import('./agent/_lib/fantasy-manual')
+    return (await hasManual(userId)) ? manualLineupCheck(userId, b?.byes || []) : lineupCheck(b?.byes || [])
+  }
   if (name === 'fantasy_waivers') return waiverIdeas(String(input?.position || ''))
   if (name === 'ufc_card') return ufcCard(userId)
   if (name === 'ufc_pick') { const r = await makePick(userId, { fighter: String(input?.fighter || ''), method: input?.method ? String(input.method) : undefined }); return { ...r, record: await pickRecord(userId) } }
@@ -292,6 +296,14 @@ async function opsTool(name: string, input: any, userId: string) {
   if (name === 'find_contact') return findContact(userId, { name: String(input?.name || ''), client: input?.client ? String(input.client) : undefined, heard_email: input?.heard_email ? String(input.heard_email) : undefined })
   if (name === 'list_drafts') return listDrafts(userId, String(input?.find || ''))
   return null
+}
+
+/** Fantasy from the saved screenshot (scored live) when there is one, else Yahoo's API. */
+async function fantasyAny(userId: string) {
+  const { hasManual, manualStatus } = await import('./agent/_lib/fantasy-manual')
+  if (await hasManual(userId)) return manualStatus(userId)
+  const b = await nflBoard(userId).catch(() => null)
+  return fantasyStatus(liveMap(b))
 }
 
 /** Team code to game state, so fantasy knows who has played. */
@@ -373,8 +385,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (b.mode === 'nfl') return res.status(200).json(await nflBoard(user.id).catch(() => null))
       if (b.mode === 'ufc') return res.status(200).json(await ufcCard(user.id).catch(() => null))
       if (b.mode === 'fantasy') {
-        try { const board = await nflBoard(user.id).catch(() => null); return res.status(200).json(await fantasyStatus(liveMap(board))) }
+        try { return res.status(200).json(await fantasyAny(user.id)) }
         catch (e: any) { return res.status(200).json({ error: String(e?.message || e).slice(0, 200) }) }
+      }
+      if (b.mode === 'fantasy_import') {
+        try {
+          const imgs = (Array.isArray(b.images) ? b.images : []).filter((i: any) => /^image\/(png|jpe?g|webp)$/.test(String(i?.media_type)) && typeof i?.data === 'string' && i.data.length < 3_500_000).slice(0, 3)
+          const { importScreenshot } = await import('./agent/_lib/fantasy-manual')
+          return res.status(200).json(await importScreenshot(user.id, imgs, Number(b.week) || undefined))
+        } catch (e: any) { return res.status(400).json({ error: String(e?.message || e).slice(0, 200) }) }
       }
       if (b.mode === 'team') return res.status(200).json(await teamSchedule(String(b.team || 'EDM')).catch(() => null))
       if (b.mode === 'hud') {

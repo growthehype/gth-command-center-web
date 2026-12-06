@@ -11,7 +11,33 @@ type Fighter = { name: string; record: string; country: string; winner: boolean 
 type Fight = { id: string; weight: string; segment: 'main' | 'prelims' | 'early'; a: Fighter; b: Fighter; state: string; result: string | null; title: boolean; pick?: string | null; pick_right?: boolean | null }
 export type UfcCard = { event: { name: string; date: string; state: string; main_card: string | null; prelims: string | null; venue: string } | null; fights: Fight[]; record: { wins: number; losses: number; pending: number; pct: number | null } | null }
 type FSide = { name: string; manager: string; points: number; projected: number; win_pct: number | null }
-type Fantasy = { error?: string; team?: string; league?: string; week?: number; me?: FSide; them?: FSide | null; playing_now?: string[]; still_to_play?: string[]; lineup?: { slot: string; name: string; team: string; points: number | null; status: string | null }[] }
+type LP = { slot: string; name: string; team: string; points: number | null; status: string | null; state?: string; game?: string; proj?: number }
+type Fantasy = { error?: string; source?: string; team?: string; league?: string; week?: number; me?: FSide; them?: FSide | null; playing_now?: string[]; still_to_play?: string[]; lineup?: LP[]; them_lineup?: LP[]; bench_notes?: string[] }
+
+/** Shrink a screenshot to a sensible size before sending it. */
+async function toJpeg(file: File): Promise<{ media_type: string; data: string }> {
+  const url = URL.createObjectURL(file)
+  try {
+    const img = await new Promise<HTMLImageElement>((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = bad; i.src = url })
+    const scale = Math.min(1, 1800 / Math.max(img.width, img.height))
+    const c = document.createElement('canvas'); c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale)
+    c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height)
+    return { media_type: 'image/jpeg', data: c.toDataURL('image/jpeg', 0.88).split(',')[1] }
+  } finally { URL.revokeObjectURL(url) }
+}
+
+function Lineup({ rows, side }: { rows: LP[]; side: 'me' | 'them' }) {
+  return (
+    <ul className={`jv-gd-lineup is-${side}`}>{rows.map(p => (
+      <li key={p.slot + p.name} className={`${['BN', 'IR', 'IR-R'].includes(p.slot) ? 'is-bench' : ''} is-${p.state || 'pre'}`}>
+        <em>{p.slot}</em>
+        <b>{p.name}{p.status ? <i className="jv-gd-inj">{p.status}</i> : null}</b>
+        <span>{p.state === 'in' ? <><i className="jv-live-dot" />{p.game}</> : p.state === 'pre' ? (p.game || p.team) : p.state === 'bye' ? 'Bye' : p.team}</span>
+        <strong>{p.points == null ? <small>{p.proj ?? ''}</small> : p.points.toFixed(2)}</strong>
+      </li>
+    ))}</ul>
+  )
+}
 
 const todayKey = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Edmonton' })
 
@@ -82,6 +108,18 @@ function Tile({ g, flash }: { g: NflGame; flash: boolean }) {
 export function GameBoard({ tab: tab0, nfl, ufc, api, onClose, onAsk }: { tab: 'nfl' | 'fantasy' | 'ufc'; nfl: NflBoard | null; ufc: UfcCard | null; api: (b: any) => Promise<any>; onClose: () => void; onAsk: (q: string) => void }) {
   const [tab, setTab] = useState(tab0)
   const [fan, setFan] = useState<Fantasy | null>(null)
+  const [upl, setUpl] = useState('')
+  const fileRef = useRef<HTMLInputElement>(null)
+  const upload = async (files: FileList | null) => {
+    if (!files?.length) return
+    setUpl('Reading your matchup…')
+    try {
+      const images = await Promise.all([...files].slice(0, 3).map(toJpeg))
+      const j = await api({ mode: 'fantasy_import', images })
+      setUpl(`Saved week ${j.week}: ${j.me} vs ${j.them}.`)
+      setFan(await api({ mode: 'fantasy' }))
+    } catch (e: any) { setUpl(e.message) }
+  }
   const [ticker, setTicker] = useState<{ id: string; text: string; at: number }[]>([])
   const [flash, setFlash] = useState<Record<string, number>>({})
   const prev = useRef<Record<string, string>>({})
@@ -158,22 +196,28 @@ export function GameBoard({ tab: tab0, nfl, ufc, api, onClose, onAsk }: { tab: '
 
       {tab === 'fantasy' && (
         <div className="jv-gd-body">
+          <div className="jv-gd-upl" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); upload(e.dataTransfer.files) }}>
+            <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={e => upload(e.target.files)} />
+            <button className="jv-gd-btn is-blue" onClick={() => fileRef.current?.click()}>Add this week's Yahoo screenshot</button>
+            <span>{upl || 'Drop the matchup page (both lineups). Jarvis scores it live from the games.'}</span>
+          </div>
           {!fan ? <p className="jv-gd-hint">Loading your matchup…</p> : fan.error ? (
-            <div className="jv-gd-empty"><b>Yahoo Fantasy isn't connected</b><p>{/not connected|reconnect|Client ID/i.test(fan.error) ? 'Connect it once in Jarvis settings, under Connections, and your matchup shows up here.' : fan.error}</p></div>
+            <div className="jv-gd-empty"><b>No matchup for this week yet</b><p>{fan.error}</p></div>
           ) : fan.me && (
             <>
               <div className="jv-gd-match">
-                <div className="jv-gd-side is-me"><em>You</em><b>{fan.me.name}</b><strong>{fan.me.points.toFixed(1)}</strong><span>Projected {fan.me.projected.toFixed(1)}</span></div>
+                <div className="jv-gd-side is-me"><em>You</em><b>{fan.me.name}</b><strong>{fan.me.points.toFixed(2)}</strong><span>Projected {fan.me.projected.toFixed(1)}</span></div>
                 <div className="jv-gd-vs"><span>Week {fan.week}</span>{fan.me.win_pct != null && <><i className="jv-gd-wp is-big"><i style={{ width: `${fan.me.win_pct}%` }} /></i><em>{fan.me.win_pct}% to win</em></>}</div>
-                {fan.them && <div className="jv-gd-side"><em>{fan.them.manager || 'Opponent'}</em><b>{fan.them.name}</b><strong>{fan.them.points.toFixed(1)}</strong><span>Projected {fan.them.projected.toFixed(1)}</span></div>}
+                {fan.them && <div className="jv-gd-side"><em>{fan.them.manager || 'Opponent'}</em><b>{fan.them.name}</b><strong>{fan.them.points.toFixed(2)}</strong><span>Projected {fan.them.projected.toFixed(1)}</span></div>}
               </div>
-              {!!fan.playing_now?.length && <><h4>Playing now</h4><div className="jv-gd-pills">{fan.playing_now.map(p => <span key={p} className="is-live">{p}</span>)}</div></>}
-              {!!fan.still_to_play?.length && <><h4>Still to play</h4><div className="jv-gd-pills">{fan.still_to_play.map(p => <span key={p}>{p}</span>)}</div></>}
-              <h4>Lineup</h4>
-              <ul className="jv-gd-lineup">{(fan.lineup || []).map(p => <li key={p.slot + p.name}><em>{p.slot}</em><b>{p.name}{p.status ? <i className="jv-gd-inj">{p.status}</i> : null}</b><span>{p.team}</span><strong>{p.points ?? 0}</strong></li>)}</ul>
+              {!!fan.bench_notes?.length && <p className="jv-gd-hint">{fan.bench_notes.join(' · ')}</p>}
+              <div className="jv-gd-lineups">
+                <div><h4>Your lineup</h4><Lineup rows={fan.lineup || []} side="me" /></div>
+                {!!fan.them_lineup?.length && <div><h4>{fan.them?.name}</h4><Lineup rows={fan.them_lineup} side="them" /></div>}
+              </div>
               <div className="jv-card-acts">
                 <button onClick={() => onAsk('Check my fantasy lineup for anyone out or on bye')}>Lineup check</button>
-                <button onClick={() => onAsk('Who should I pick up on waivers this week?')}>Waiver ideas</button>
+                <button onClick={() => onAsk("How's my fantasy team doing?")}>Ask Jarvis</button>
               </div>
             </>
           )}

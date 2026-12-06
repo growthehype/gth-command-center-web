@@ -5089,3 +5089,14 @@ button.brf-goal:hover { border-color: var(--color-border-hard); }
 }
 @media (prefers-reduced-motion: reduce) { .jv-gd, .jv-gd-tile.is-flash, .jv-rz-dot, .jv-gd-ticker span { animation: none; } }
 @media (max-width: 900px) { .jv-game.jv-gd-chip { display: inline-flex; } }
+.jv-gd-upl { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 12px; margin-bottom: 6px; border: 1px dashed var(--jv-line-2); border-radius: 12px; }
+.jv-gd-upl span { font-size: 12px; color: var(--jv-dim); }
+.jv-gd-btn.is-blue { border-color: rgba(90,170,255,.5); color: var(--jv-cyan); background: none; cursor: pointer; font: inherit; font-size: 12px; font-weight: 600; }
+.jv-gd-btn.is-blue:hover { background: var(--jv-blue-soft); }
+.jv-gd-lineups { display: grid; grid-template-columns: 1fr 1fr; gap: 0 28px; }
+.jv-gd-lineups .jv-gd-lineup { grid-template-columns: 1fr; }
+.jv-gd-lineup li.is-bench { opacity: .55; }
+.jv-gd-lineup li.is-in strong { color: var(--jv-cyan); }
+.jv-gd-lineup li span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.jv-gd-lineup small { font-size: 11px; color: var(--jv-faint); font-weight: 500; }
+@media (max-width: 800px) { .jv-gd-lineups { grid-template-columns: 1fr; } }
