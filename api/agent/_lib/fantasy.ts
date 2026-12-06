@@ -77,14 +77,15 @@ export async function yahooCallback(code: string, state: string): Promise<boolea
   if (!j.refresh_token) return fail('Yahoo sent no refresh token.')
   await setKey('yahoo_refresh', j.refresh_token)
   await sb.from('settings').delete().eq('id', hit.id)
-  accessCache = { token: j.access_token, exp: Date.now() + (Number(j.expires_in || 3600) - 120) * 1000 }
+  accessCache = { token: j.access_token, exp: Date.now() + (Number(j.expires_in || 3600) - 120) * 1000, refresh: j.refresh_token }
   return true
 }
 
-let accessCache: { token: string; exp: number } | null = null
+let accessCache: { token: string; exp: number; refresh?: string } | null = null
 async function accessToken(): Promise<string> {
-  if (accessCache && accessCache.exp > Date.now()) return accessCache.token
   const [c, refresh] = await Promise.all([client(), key('yahoo_refresh')])
+  // A reconnect brings a new refresh token: never reuse an access token from the old sign-in
+  if (accessCache && accessCache.exp > Date.now() && accessCache.refresh === refresh) return accessCache.token
   if (!c || !refresh) throw new Error('Yahoo Fantasy is not connected yet. Omar can connect it in Jarvis settings, Connections.')
   const r = await fetch(`${AUTH}/get_token`, {
     method: 'POST',
@@ -93,8 +94,9 @@ async function accessToken(): Promise<string> {
   })
   if (!r.ok) throw new Error('Yahoo turned down the saved sign-in. Omar needs to reconnect Yahoo in Jarvis settings.')
   const j: any = await r.json()
-  if (j.refresh_token && j.refresh_token !== refresh) await setKey('yahoo_refresh', j.refresh_token)
-  accessCache = { token: j.access_token, exp: Date.now() + (Number(j.expires_in || 3600) - 120) * 1000 }
+  const nextRefresh = j.refresh_token || refresh
+  if (nextRefresh !== refresh) await setKey('yahoo_refresh', nextRefresh)
+  accessCache = { token: j.access_token, exp: Date.now() + (Number(j.expires_in || 3600) - 120) * 1000, refresh: nextRefresh }
   return j.access_token
 }
 
