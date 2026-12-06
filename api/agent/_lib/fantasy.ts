@@ -54,19 +54,29 @@ export async function yahooCallback(code: string, state: string): Promise<boolea
   const sb = getAdminClient()
   const { data: rows } = await sb.from('settings').select('id, user_id, value').eq('key', 'yahoo_oauth_state')
   const hit = (rows || []).find(r => { try { const v = JSON.parse(String(r.value)); return v.state && crypto.timingSafeEqual(Buffer.from(v.state), Buffer.from(String(state).padEnd(v.state.length).slice(0, v.state.length))) && v.exp > Date.now() } catch { return false } })
-  if (!hit) return false
-  await sb.from('settings').delete().eq('id', hit.id)
+  const fail = async (why: string) => {
+    const uid = hit?.user_id || (rows || [])[0]?.user_id
+    if (uid) {
+      const { data: row } = await sb.from('settings').select('id').eq('user_id', uid).eq('key', 'yahoo_last_error').maybeSingle()
+      const value = JSON.stringify({ why: why.slice(0, 300), at: new Date().toISOString() })
+      if (row) await sb.from('settings').update({ value }).eq('id', row.id)
+      else await sb.from('settings').insert({ user_id: uid, key: 'yahoo_last_error', value })
+    }
+    return false
+  }
+  if (!hit) return fail((rows || []).length ? 'Sign-in link expired or did not match. Press Connect again.' : 'No sign-in was started from Jarvis.')
   const c = await client()
-  if (!c) return false
+  if (!c) return fail('Yahoo app keys are missing.')
   const r = await fetch(`${AUTH}/get_token`, {
     method: 'POST',
     headers: { Authorization: `Basic ${Buffer.from(`${c.id}:${c.secret}`).toString('base64')}`, 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ grant_type: 'authorization_code', redirect_uri: YAHOO_REDIRECT, code: String(code) }),
   })
-  if (!r.ok) return false
+  if (!r.ok) return fail(`Yahoo token step ${r.status}: ${(await r.text().catch(() => '')).slice(0, 200)}`)
   const j: any = await r.json()
-  if (!j.refresh_token) return false
+  if (!j.refresh_token) return fail('Yahoo sent no refresh token.')
   await setKey('yahoo_refresh', j.refresh_token)
+  await sb.from('settings').delete().eq('id', hit.id)
   accessCache = { token: j.access_token, exp: Date.now() + (Number(j.expires_in || 3600) - 120) * 1000 }
   return true
 }
