@@ -60,7 +60,7 @@ function sendAccount() {
       var x = ci.next();
       campaigns.push({ campaign: x.campaign.name, status: x.campaign.status, channel: x.campaign.advertisingChannelType,
         daily_budget: Number((x.campaignBudget && x.campaignBudget.amountMicros) || 0) / 1e6,
-        lost_is_budget: Number(x.metrics.searchBudgetLostImpressionShare || 0), lost_is_rank: Number(x.metrics.searchRankLostImpressionShare || 0) });
+        lost_is_budget: Number((x.metrics || {}).searchBudgetLostImpressionShare || 0), lost_is_rank: Number((x.metrics || {}).searchRankLostImpressionShare || 0) });
     }
   } catch (e) { Logger.log('Campaign settings skipped: ' + e); }
   // The search terms that cost the most in the last 14 days
