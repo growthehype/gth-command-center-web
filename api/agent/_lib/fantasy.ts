@@ -45,7 +45,7 @@ export async function yahooAuthUrl(userId: string) {
   const { data: row } = await sb.from('settings').select('id').eq('user_id', userId).eq('key', 'yahoo_oauth_state').maybeSingle()
   if (row) await sb.from('settings').update({ value }).eq('id', row.id)
   else await sb.from('settings').insert({ user_id: userId, key: 'yahoo_oauth_state', value })
-  const q = new URLSearchParams({ client_id: c.id, redirect_uri: YAHOO_REDIRECT, response_type: 'code', state, language: 'en-us' })
+  const q = new URLSearchParams({ client_id: c.id, redirect_uri: YAHOO_REDIRECT, response_type: 'code', scope: 'fspt-r', state, language: 'en-us' })
   return `${AUTH}/request_auth?${q}`
 }
 
