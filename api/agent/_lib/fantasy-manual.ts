@@ -104,7 +104,8 @@ async function gameStats(eventId: string, state: string): Promise<GameStat> {
       const keys: string[] = cat.keys || []
       for (const a of cat.athletes || []) {
         const name = norm(a.athlete?.displayName)
-        const v = (k: string) => { const i = keys.indexOf(k); return i < 0 ? 0 : Number(String(a.stats?.[i] ?? '0').split(/[/-]/)[0]) || 0 }
+        // First number in the cell, sign kept: "-4" is -4, "19/25" is 19, "1-10" is 1
+        const v = (k: string) => { const i = keys.indexOf(k); if (i < 0) return 0; const m = String(a.stats?.[i] ?? '').match(/^\s*-?\d+(?:\.\d+)?/); return m ? Number(m[0]) : 0 }
         const e = players.get(name) || { team, line: zero() }
         if (cat.name === 'passing') { e.line.passYds += v('passingYards'); e.line.passTd += v('passingTouchdowns'); e.line.int += v('interceptions') }
         if (cat.name === 'rushing') { e.line.rushYds += v('rushingYards'); e.line.rushTd += v('rushingTouchdowns') }
@@ -180,7 +181,10 @@ const starters = (l: Scored[]) => l.filter(p => !['BN', 'IR', 'IR-R', 'IR+'].inc
 function winChance(me: Scored[], them: Scored[]) {
   const a = starters(me), b = starters(them)
   const diff = a.reduce((s, p) => s + p.live_proj, 0) - b.reduce((s, p) => s + p.live_proj, 0)
-  const varOf = (l: Scored[]) => l.reduce((s, p) => s + (p.state === 'post' || p.state === 'bye' ? 0 : Math.pow(0.5 * p.proj * (p.state === 'in' ? 0.6 : 1), 2)), 0)
+  // Spread per player still to play is 0.75 x projection, shrinking with time left.
+  // Calibrated on week 13: 8 points up with Lamb vs Darnold left, Yahoo said 65%, this says 65%.
+  const left = (p: Scored) => p.state === 'pre' ? 1 : p.state === 'in' ? Math.max(0, (p.live_proj - p.points) / (p.proj || 1)) : 0
+  const varOf = (l: Scored[]) => l.reduce((s, p) => s + Math.pow(0.75 * p.proj, 2) * left(p), 0)
   const sd = Math.sqrt(varOf(a) + varOf(b))
   if (sd < 0.5) return diff > 0 ? 100 : diff < 0 ? 0 : 50
   const z = diff / sd
@@ -206,16 +210,77 @@ export async function manualStatus(userId: string, weekWanted?: number) {
   const benchBetter = starters(me).length ? me.filter(p => p.slot === 'BN' && p.state !== 'pre' && p.state !== 'bye').filter(b => starters(me).some(s => s.pos === b.pos && s.state === 'post' && s.points < b.points)).map(b => `${b.name} scored ${b.points} on your bench`) : []
   return {
     source: 'screenshot', week, team: w.me.team, league: 'Yahoo league',
-    me: { name: w.me.team, manager: w.me.manager || 'omar', points: total(me), projected: proj(me), win_pct: pct },
-    them: { name: w.them.team, manager: w.them.manager || '', points: total(them), projected: proj(them), win_pct: 100 - pct },
+    me: { name: w.me.team, manager: w.me.manager || 'omar', record: w.me.record || '', points: total(me), projected: proj(me), jarvis_win_pct: pct },
+    them: { name: w.them.team, manager: w.them.manager || '', record: w.them.record || '', points: total(them), projected: proj(them), jarvis_win_pct: 100 - pct },
+    lineup_saved: new Date(w.saved_at).toLocaleString('en-CA', { timeZone: TZ, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }),
+    lead: Math.round((total(me) - total(them)) * 100) / 100,
     leading: total(me) >= total(them),
     playing_now: starters(me).filter(p => p.state === 'in').map(p => `${p.name} ${p.points}`),
     still_to_play: starters(me).filter(p => p.state === 'pre').map(p => `${p.name} (${p.slot})`),
     them_still_to_play: starters(them).filter(p => p.state === 'pre').map(p => `${p.name} (${p.slot})`),
     top: [...starters(me)].sort((a, b) => b.points - a.points).slice(0, 3).map(p => `${p.name} ${p.points}`),
     lineup: lineup(me), them_lineup: lineup(them), bench_notes: benchBetter,
-    note: 'Live from NFL box scores with full PPR Yahoo scoring. Yahoo may differ by a point on rare plays (stat corrections, blocked kicks).',
+    them_playing_now: starters(them).filter(p => p.state === 'in').map(p => `${p.name} ${p.points}`),
+    them_top: [...starters(them)].sort((a, b) => b.points - a.points).slice(0, 3).map(p => `${p.name} ${p.points}`),
+    flops: [...starters(me), ...starters(them)].filter(p => p.state === 'post' && p.proj >= 8 && p.points < p.proj * 0.5).map(p => `${p.name} ${p.points} (projected ${p.proj})`),
+    note: 'Scored live from NFL box scores with his league\'s full PPR scoring, using the lineup saved at lineup_saved. jarvis_win_pct is Jarvis\'s own estimate, not Yahoo\'s. If Omar changed his lineup after that, his Yahoo total will differ: fix it with fantasy_lineup_change.',
   }
+}
+
+const DEF_TEAM = (name: string, nfl: string) => DEF_NAMES[norm(name).split(' ').slice(-1)[0]] || fixTeam(nfl)
+function findPlayer(list: MPlayer[], name: string) {
+  const n = norm(name); if (!n) return -1
+  const last = n.split(' ').slice(-1)[0]
+  let i = list.findIndex(p => norm(p.name) === n)
+  if (i < 0) i = list.findIndex(p => norm(p.name).endsWith(` ${last}`) || norm(p.name) === last)
+  if (i < 0) i = list.findIndex(p => p.pos === 'DEF' && DEF_TEAM(p.name, p.nfl) === (DEF_NAMES[last] || fixTeam(last)))
+  return i
+}
+
+/**
+ * Omar changed his lineup after the screenshot ("I started the Steelers D over the Texans").
+ * Swaps a bench player in, or adds a new player (a pickup) into the slot, and moves or drops the one going out.
+ */
+export async function changeLineup(userId: string, input: { week?: number; side?: 'me' | 'them'; out?: string; in: string; team?: string; pos?: string; proj?: number; dropped?: boolean }) {
+  const all = await getAll(userId)
+  const weeks = Object.keys(all).map(Number).sort((a, b) => a - b)
+  if (!weeks.length) throw new Error('No matchup saved yet. Drop the Yahoo screenshot on the My fantasy tab first.')
+  let week = Number(input.week) || 0
+  if (!week) {
+    const board: any = await (await fetch(`${ESPN}/scoreboard`)).json().catch(() => ({}))
+    week = Number(board?.week?.number || 0)
+    if (!all[String(week)]) week = weeks[weeks.length - 1]
+  }
+  const w = all[String(week)]
+  if (!w) throw new Error(`No week ${week} matchup saved (saved weeks: ${weeks.join(', ')}).`)
+  const side = input.side === 'them' ? w.them : w.me
+  const list = side.players
+  const inName = String(input.in || '').trim()
+  if (!inName) throw new Error('Who is going into the lineup?')
+  let iIn = findPlayer(list, inName)
+  let iOut = input.out ? findPlayer(list, input.out) : -1
+  if (input.out && iOut < 0) throw new Error(`${input.out} isn't on the saved ${side.team} roster for week ${week}.`)
+  if (iIn >= 0 && iOut < 0) throw new Error(`Who does ${list[iIn].name} replace?`)
+  if (iIn < 0) {
+    const pos = String(input.pos || (DEF_NAMES[norm(inName).split(' ').slice(-1)[0]] ? 'DEF' : '')).toUpperCase()
+    const team = pos === 'DEF' ? DEF_TEAM(inName, input.team || '') : fixTeam(input.team || '')
+    if (!pos || !team) throw new Error(`What position and NFL team is ${inName}?`)
+    const name = pos === 'DEF' ? (Object.keys(DEF_NAMES).find(k => DEF_NAMES[k] === team && k !== 'niners' && k !== 'bucs') || inName).replace(/^./, c => c.toUpperCase()) : inName
+    list.push({ name, nfl: team, pos, slot: 'BN', proj: Number(input.proj) || 0 })
+    iIn = list.length - 1
+  }
+  const pIn = list[iIn]
+  if (iOut >= 0) {
+    const pOut = list[iOut]
+    const slotIn = pIn.slot
+    pIn.slot = pOut.slot
+    if (input.dropped) list.splice(iOut, 1)
+    else pOut.slot = slotIn === pOut.slot ? 'BN' : slotIn
+  }
+  w.saved_at = new Date().toISOString()
+  all[String(week)] = w
+  await putAll(userId, all)
+  return { saved: true, week, team: side.team, now_starting: `${pIn.name} (${pIn.slot})`, out: iOut >= 0 && !input.dropped ? `${input.out} to the bench` : input.dropped ? `${input.out} dropped` : null }
 }
 
 /** Lineup check from the saved roster: injury tags from the screenshot and teams on bye. */

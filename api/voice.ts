@@ -88,9 +88,12 @@ const JARVIS = `You are JARVIS, the voice of Omar's Command Center at Grow The H
   - Tasks: add_task for every agreed next step (waiting=true when the client owes us), update_task to close what's done. Never leave a promise only in conversation.
 - Game days (Omar is a big NFL, UFC and fantasy football fan):
   - Scores and games: nfl_scores. Lead with his teams and anything in the red zone. "Throw on RedZone": screen_action open_app target redzone. "Show me the scores" or "pull up the games": screen_action show_board target nfl.
-  - Fantasy (Yahoo, 12-team full PPR, no kicker): fantasy_team for "how's my team doing" (score vs opponent, who's left), fantasy_lineup_check before games, fantasy_waivers for pickups. You suggest; he makes moves in Yahoo. If Yahoo isn't connected, say it goes in Jarvis settings, Connections.
+  - Fantasy (Yahoo, 12-team full PPR, no kicker): fantasy_team for "how's my team doing" (score vs opponent, who's left), fantasy_lineup_check before games, fantasy_waivers for pickups. You suggest; he makes moves in Yahoo.
+  - Fantasy accuracy: say the points exactly as fantasy_team gives them (128.2, not "about 128"). jarvis_win_pct is your own estimate: say "I've got you at 65%", never that Yahoo said it. The lineup comes from the screenshot saved at lineup_saved; if Omar says he started someone else, or his Yahoo total doesn't match yours, ask who he swapped and fix it with fantasy_lineup_change, then give the new score. His opponents (Asif, Shahzaan and the rest of the league) are fantasy managers, never CRM contacts: don't look them up.
+  - Game-day personality: this is the fun part of his week, so loosen up. Talk trash about the opponent by first name and team name, and roast Omar's own calls too (a stud on his bench, a starter who laid an egg, from flops and bench_notes). When he asks for a clip, a roast or hype ("roast Asif", "give me something for TikTok", "hype me up"), give a tight 15 to 25 second bit he can record: a hook, two or three jabs built on the real numbers, and one punchline to end on. Keep it about football and fantasy, never about anyone's looks, family or background; PG-13, and a curse word only if he asks for it spicy.
+  - Kick back: on a game night with nothing left on his calendar (calendar_rest_of_today is empty), you can tell him to sit back, crack a cold one or roll one up and enjoy the game. One line, now and then, never when he still has work or a meeting left.
   - UFC: ufc_card for the card and results; ufc_pick when he calls a fight; show_board target ufc to put it on screen. Keep score of his picks honestly.
-  - Have fun with it: a little energy on a big play or a win, but stay short and accurate.
+  - Have fun with it: real energy on a big play or a win, short, and the numbers always right.
 - Getting smarter:
   - When Omar corrects you, says something was wrong, or tells you how he wants something done from now on, fix it first, then save it with teach_jarvis as one short imperative rule ("Always cc Lana on Healthy Bedroom invoices."). Don't ask whether to save it. "Forget that rule" uses forget_rule.
   - The tool result is your only proof. If it says held, need_from_omar or failed, tell Omar exactly that and what you need; never say it's done.
@@ -225,6 +228,7 @@ const OPS_WRITE = [
   { name: 'draft_invoice_reminders', description: 'Amara drafts friendly reminders for invoices past due (in the invoice email thread, from the accounting address, billing cc included). Iris checks them; they wait for Omar\'s OK in follow_ups. Never sends.', input_schema: { type: 'object', properties: {} } },
   { name: 'rollback_site', description: 'Put a client website back to its previous working deploy on Netlify. Only call with confirmed true after Omar clearly said yes to rolling back that site.', input_schema: { type: 'object', properties: { site: { type: 'string' }, deploy_id: { type: 'string' }, confirmed: { type: 'boolean' } }, required: ['site', 'confirmed'] } },
   { name: 'ufc_pick', description: 'Save Omar\'s pick for a fight on the current or next UFC card ("I\'ve got Pereira by KO"). One call per fight.', input_schema: { type: 'object', properties: { fighter: { type: 'string' }, method: { type: 'string', description: 'KO, submission or decision, if he said' } }, required: ['fighter'] } },
+  { name: 'fantasy_lineup_change', description: "Omar changed his fantasy lineup after the saved screenshot (\"I started the Steelers D over the Texans\", \"Hampton's in for Warren\", \"I picked up X and dropped Y\"). Updates the saved matchup so the score matches Yahoo. in is who starts now; out is who they replaced. For a pickup not on the roster give team (NFL code) and pos (QB, RB, WR, TE, DEF). dropped true if the out player was dropped. side them for the opponent's lineup.", input_schema: { type: 'object', properties: { in: { type: 'string' }, out: { type: 'string' }, team: { type: 'string' }, pos: { type: 'string' }, proj: { type: 'number' }, dropped: { type: 'boolean' }, side: { type: 'string', enum: ['me', 'them'] }, week: { type: 'number' } }, required: ['in'] } },
   { name: 'sports_settings', description: 'Save his NFL teams (pinned first on the board) or the link he watches RedZone on.', input_schema: { type: 'object', properties: { nfl_teams: { type: 'array', items: { type: 'string', description: 'Team code like BUF, KC, DAL' } }, redzone_url: { type: 'string' } } } },
   { name: 'teach_jarvis', description: 'Save a rule Omar just taught you (a correction or a standing preference) so you and the team follow it from now on. One short imperative sentence. Area: email, billing, calendar, leads, voice, crm or general.', input_schema: { type: 'object', properties: { rule: { type: 'string' }, area: { type: 'string' } }, required: ['rule'] } },
   { name: 'forget_rule', description: 'Remove a rule Omar taught earlier, found by a few of its words.', input_schema: { type: 'object', properties: { words: { type: 'string' } }, required: ['words'] } },
@@ -277,6 +281,11 @@ async function opsTool(name: string, input: any, userId: string) {
   if (name === 'fantasy_waivers') return waiverIdeas(String(input?.position || ''))
   if (name === 'ufc_card') return ufcCard(userId)
   if (name === 'ufc_pick') { const r = await makePick(userId, { fighter: String(input?.fighter || ''), method: input?.method ? String(input.method) : undefined }); return { ...r, record: await pickRecord(userId) } }
+  if (name === 'fantasy_lineup_change') {
+    const { changeLineup } = await import('./agent/_lib/fantasy-manual')
+    const r = await changeLineup(userId, { in: String(input?.in || ''), out: input?.out ? String(input.out) : undefined, team: input?.team ? String(input.team) : undefined, pos: input?.pos ? String(input.pos) : undefined, proj: Number(input?.proj) || undefined, dropped: !!input?.dropped, side: input?.side === 'them' ? 'them' : 'me', week: Number(input?.week) || undefined })
+    return { ...r, now: await fantasyAny(userId).catch(() => null) }
+  }
   if (name === 'sports_settings') return setSportsPrefs(userId, { nfl_teams: input?.nfl_teams, redzone_url: input?.redzone_url })
   if (name === 'teach_jarvis') return teach(userId, { rule: String(input?.rule || ''), area: String(input?.area || 'general') })
   if (name === 'forget_rule') return forgetRule(userId, String(input?.words || ''))
@@ -301,9 +310,23 @@ async function opsTool(name: string, input: any, userId: string) {
 /** Fantasy from the saved screenshot (scored live) when there is one, else Yahoo's API. */
 async function fantasyAny(userId: string) {
   const { hasManual, manualStatus } = await import('./agent/_lib/fantasy-manual')
-  if (await hasManual(userId)) return manualStatus(userId)
+  if (await hasManual(userId)) {
+    const [st, rest] = await Promise.all([manualStatus(userId), restOfToday(userId)])
+    return { ...st, calendar_rest_of_today: rest }
+  }
   const b = await nflBoard(userId).catch(() => null)
   return fantasyStatus(liveMap(b))
+}
+
+/** What is still on his calendar today (the dogs' reminders left out), for game-night banter. */
+async function restOfToday(userId: string): Promise<string[] | null> {
+  try {
+    const { listEvents } = await import('./agent/_lib/calendar-server')
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Edmonton' })
+    const ev = await listEvents(userId, today, today)
+    const now = Date.now()
+    return ev.filter((e: any) => e.start && new Date(e.end || e.start).getTime() > now && !/snax|opie/i.test(e.title)).map((e: any) => `${e.title} (${e.when})`)
+  } catch { return null }
 }
 
 /** Team code to game state, so fantasy knows who has played. */
