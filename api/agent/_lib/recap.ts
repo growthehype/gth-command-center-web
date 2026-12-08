@@ -149,7 +149,7 @@ export async function businessRecap(userId: string, period: Period = 'today') {
         const amount = Number(hit[1].replace(/,/g, '')), from = hit[2].trim()
         const c = (cl || []).find(x => payerMatches(from, payerKeys(x)))
         const inv = (paid || []).find(i => Math.abs(Number(i.amount) - amount) < 0.01 && (!c || i.client_id === c.id))
-        etransfers.push({ date: dayOf(new Date(Number(m.internalDate))), amount: money(amount), from, client: c?.name || null, invoice_marked_paid: inv?.num || null })
+        etransfers.push({ date: dayOf(new Date(Number(m.internalDate) || Date.parse(m.internalDate))), amount: money(amount), from, client: c?.name || null, invoice_marked_paid: inv?.num || null })
       }
     } catch { etransfers = [] }
   }

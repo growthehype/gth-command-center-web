@@ -72,8 +72,9 @@ export async function etransfersFrom(userId: string, clientName: string, extra: 
 /** When Omar sent an invoice himself from Gmail, the CRM still shows it as a draft. Find it in his sent mail. */
 async function sentInGmail(userId: string, num: string): Promise<string | null> {
   const msgs = await searchMessageMeta(userId, `in:sent "${num}" newer_than:18m`, 5).catch(() => [])
-  const first = msgs.sort((a, b) => Number(a.internalDate) - Number(b.internalDate))[0]
-  return first ? dayOf(new Date(Number(first.internalDate))) : null
+  const t = (x: string) => { const n = Number(x); return Number.isFinite(n) && n > 0 ? n : Date.parse(x) }
+  const first = msgs.sort((a, b) => t(a.internalDate) - t(b.internalDate))[0]
+  return first ? dayOf(new Date(t(first.internalDate))) : null
 }
 
 /** A client's invoices next to the payments in Gmail, with what doesn't line up. */
