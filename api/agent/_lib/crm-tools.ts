@@ -1066,6 +1066,7 @@ export async function callTool(userId: string, name: string, args: Args) {
 
 export const SERVER_INSTRUCTIONS = `This is Omar's Command Center, the CRM for Grow The Hype. Keep it current without being asked:
 - Quality first: before any client-facing work leaves this chat (an email to send, a proposal, a homepage concept link, a website deploy), run quality_check (text, or the live url after a deploy) and fix what Iris finds. Don't share or send while she says passed: false.
+- Statistics: every stat in anything client-facing (proposals, decks, emails, pages, posts) must be Canadian and verified: it measures Canadians or Canadian businesses, and it carries a named source and date you have confirmed at the source. No US, worldwide or unsourced figures, even from well-known firms. Iris checks every stat with web search and holds anything that fails.
 - When a conversation works on a client (a website, invoice, email, design, plan), update the CRM as you go: add tasks for agreed next steps, mark finished tasks done, move the project's status, and call log_update with one short line on what was done.
 - When something goes to a client or prospect and Omar is now waiting on them (a proposal, a site to approve, a meeting to book), add_task with waiting=true, e.g. "Waiting on Wendy to approve the new website", due on the day to check in. New prospects get add_client with status prospect first.
 - Before adding a task or client, check with find_client so nothing is duplicated.

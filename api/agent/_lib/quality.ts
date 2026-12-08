@@ -11,7 +11,8 @@ export type QaResult = { passed: boolean; issues: QaIssue[]; summary: string; re
 
 /** Lessons Iris has taught an agent, newest first, to put in that agent's instructions. */
 export async function lessonsFor(userId: string, agent: string, limit = 12): Promise<string[]> {
-  const { data } = await getAdminClient().from('qa_lessons').select('lesson').eq('user_id', userId).eq('agent', agent).eq('active', true).order('created_at', { ascending: false }).limit(limit)
+  // Lessons for everyone ('all') apply to every agent too
+  const { data } = await getAdminClient().from('qa_lessons').select('lesson').eq('user_id', userId).in('agent', agent === 'all' ? ['all'] : [agent, 'all']).eq('active', true).order('created_at', { ascending: false }).limit(limit)
   return (data || []).map(r => r.lesson)
 }
 
@@ -92,8 +93,15 @@ Check the CONTENT against the FACTS:
 - Omar's voice: warm, human, short, caring, never pushy (no "just following up again", no pressure, no guilt). Clients: open straight with their first name and the point, no "hope you're having a great week". Cold leads: "Hi there, hope you're having a great day" opener is his style.
 - Writing: Canadian spelling ("practice" with a c), no AI phrasing or clichés, no dashes used as punctuation (no "—" or " - "), no placeholder text like [Name] or {company}, no typos, no broken sentences.
 - Web pages: no placeholder or lorem ipsum, no leftover template content from another business, no obvious broken sections or wrong business details.
-Severity: "block" = would embarrass Omar or mislead someone (wrong name, invented fact, placeholder, pushy tone, wrong recipient). "fix" = should be improved. "note" = worth knowing.
+- Statistics (Omar's standing rule, no exceptions): every statistic, percentage, survey result, user count or market figure must be CANADIAN and VERIFIED.
+  - Canadian means it measures Canadians or Canadian businesses (Statistics Canada, CIRA, Leger, Angus Reid, Abacus Data, Ipsos Canada, Environics, Canadian Internet Use Survey, or a global study's Canadian figure). A US figure ("US adults", "Americans"), a worldwide figure, or a survey of another country is a block, even when it's from a well-known firm.
+  - Verified means a named source and the month or year are shown with it, and you have confirmed with web_search that the source exists and says that number about Canadians. A figure you cannot confirm, a mismatched number or date, or a stat with no source is a block.
+  - In "what", say which stat failed and why, and when your search found a verified Canadian figure that could replace it, give it with its source and date.
+Severity: "block" = would embarrass Omar or mislead someone (wrong name, invented fact, US, worldwide or unverified statistic, placeholder, pushy tone, wrong recipient). "fix" = should be improved. "note" = worth knowing.
 For each block or fix, name the responsible agent and give a one-sentence lesson in the imperative. Report with the report_review tool.`
+
+const STAT_RE = /\d+(?:\.\d+)?\s?%|\b\d+(?:\.\d+)?\s?(?:million|billion|M\+?|B\+?)\b|\b\d+\s+(?:in|out of)\s+\d+\b/i
+const IRIS_SEARCH = { type: 'web_search_20250305', name: 'web_search', max_uses: 6, user_location: { type: 'approximate', city: 'Edmonton', region: 'Alberta', country: 'CA', timezone: 'America/Edmonton' } }
 
 /** Iris checks any client-facing text (emails, follow-ups, proposals, page copy). */
 export async function irisReviewText(userId: string, a: { agent: string; kind: string; ref: string; to?: string; subject?: string; text: string; facts?: string }): Promise<QaResult> {
@@ -102,14 +110,22 @@ export async function irisReviewText(userId: string, a: { agent: string; kind: s
     issues: { type: 'array', items: { type: 'object', properties: { severity: { type: 'string', enum: ['block', 'fix', 'note'] }, agent: { type: 'string' }, what: { type: 'string' }, lesson: { type: 'string' } }, required: ['severity', 'agent', 'what'] } },
   }, required: ['passed', 'summary', 'issues'] } }
   const lessons = await lessonsFor(userId, a.agent, 8).catch(() => [])
+  // Anything with figures in it gets web search so Iris can check each stat at its source
+  const hasStats = STAT_RE.test(a.text)
   let result: QaResult
   try {
-    const r = await askClaude({
-      systemPrompt: IRIS_TEXT + (lessons.length ? `\nLessons already taught to ${a.agent}: ${lessons.join(' | ')}` : ''),
-      messages: [{ role: 'user', content: `KIND: ${a.kind} (written by ${a.agent})\nFACTS:\n${a.facts || '(none given)'}\n\n${a.to ? `TO: ${a.to}\n` : ''}${a.subject ? `SUBJECT: ${a.subject}\n` : ''}CONTENT:\n${a.text.slice(0, 12000)}` }],
-      tools: [tool], maxTokens: 1500, tier: 'write', temperature: 0,
-    })
-    const j: any = (r.content || []).find((c: any) => c.type === 'tool_use')?.input || {}
+    const messages: any[] = [{ role: 'user', content: `KIND: ${a.kind} (written by ${a.agent})\nFACTS:\n${a.facts || '(none given)'}\n\n${a.to ? `TO: ${a.to}\n` : ''}${a.subject ? `SUBJECT: ${a.subject}\n` : ''}CONTENT:\n${a.text.slice(0, 12000)}` }]
+    const system = IRIS_TEXT + (lessons.length ? `\nLessons already taught to ${a.agent}: ${lessons.join(' | ')}` : '')
+      + (hasStats ? '\n\nThis content has figures in it. Check every statistic with web_search before you report, then answer by calling the report_review tool. Do not reply with plain text.' : '')
+    let j: any = null
+    for (let round = 0; round < 3 && !j; round++) {
+      const r = await askClaude({ systemPrompt: system, messages, tools: hasStats ? [IRIS_SEARCH, tool] : [tool], maxTokens: hasStats ? 4000 : 1500, tier: 'write', temperature: 0 })
+      j = (r.content || []).find((c: any) => c.type === 'tool_use' && c.name === 'report_review')?.input || null
+      // A long search can pause the turn; hand it back so Iris finishes
+      if (!j && r.stop_reason === 'pause_turn') { messages.push({ role: 'assistant', content: r.content }); continue }
+      if (!j) break
+    }
+    if (!j) throw new Error('no review returned')
     const issues: QaIssue[] = (Array.isArray(j.issues) ? j.issues : []).map((i: any) => ({ severity: ['block', 'fix', 'note'].includes(i.severity) ? i.severity : 'fix', agent: String(i.agent || a.agent).toLowerCase(), what: String(i.what || '').slice(0, 400), lesson: i.lesson ? String(i.lesson).slice(0, 400) : undefined }))
     result = { passed: !issues.some(i => i.severity === 'block'), issues, summary: String(j.summary || '').slice(0, 240) }
   } catch (e: any) {
