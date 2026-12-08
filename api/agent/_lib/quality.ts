@@ -126,7 +126,7 @@ export async function irisReviewText(userId: string, a: { agent: string; kind: s
       if (!j) break
     }
     if (!j) throw new Error('no review returned')
-    const issues: QaIssue[] = (Array.isArray(j.issues) ? j.issues : []).map((i: any) => ({ severity: ['block', 'fix', 'note'].includes(i.severity) ? i.severity : 'fix', agent: String(i.agent || a.agent).toLowerCase(), what: String(i.what || '').slice(0, 400), lesson: i.lesson ? String(i.lesson).slice(0, 400) : undefined }))
+    const issues: QaIssue[] = (Array.isArray(j.issues) ? j.issues : []).map((i: any) => ({ severity: ['block', 'fix', 'note'].includes(i.severity) ? i.severity : 'fix', agent: String(i.agent || a.agent).toLowerCase(), what: String(i.what || '').slice(0, 900), lesson: i.lesson ? String(i.lesson).slice(0, 400) : undefined }))
     result = { passed: !issues.some(i => i.severity === 'block'), issues, summary: String(j.summary || '').slice(0, 240) }
   } catch (e: any) {
     result = { passed: false, issues: [{ severity: 'block', agent: 'system', what: `Iris could not review this (${String(e?.message || e).slice(0, 120)}). Held until she can.` }], summary: 'Not reviewed, so held.' }
