@@ -67,7 +67,7 @@ async function scanPayments(userId: string) {
   const msgs = await searchMessageMeta(userId, 'from:notify@payments.interac.ca newer_than:2d', 20).catch(() => [])
   if (!msgs.length) return 0
   const [{ data: clients }, { data: open }] = await Promise.all([
-    sb.from('clients').select('id, name, contact').eq('user_id', userId),
+    sb.from('clients').select('id, name, contact, email, billing_email').eq('user_id', userId),
     sb.from('invoices').select('num, amount, status, client_id, paid_at').eq('user_id', userId).or(`status.in.(sent,overdue,draft),paid_at.gte.${new Date(Date.now() - 10 * 86400000).toISOString()}`),
   ])
   let n = 0
@@ -78,7 +78,9 @@ async function scanPayments(userId: string) {
     const amount = Number(amt[1].replace(/,/g, ''))
     const from = (text.match(/received \$[\d,.]+ from (.+?)(?: and|\.|$)/i)?.[1] || text.match(/:\s*(.+?) sent you/i)?.[1] || text.match(/from (.+?) (?:has|and)\b/i)?.[1] || 'someone').trim().slice(0, 80)
     const words = from.toLowerCase().split(/\s+/).filter(w => w.length > 2)
+    const { payerKeys, payerMatches } = await import('./billing')
     const client = (clients || []).find(c => words.some(w => `${c.name} ${c.contact || ''}`.toLowerCase().includes(w)))
+      || (clients || []).find(c => payerMatches(from, payerKeys(c).slice(1)))
     const same = (open || []).filter(i => Math.abs(Number(i.amount) - amount) < 0.01 && (!client || i.client_id === client.id))
     const already = same.find(i => i.status === 'paid')
     const matches = same.filter(i => i.status !== 'paid')

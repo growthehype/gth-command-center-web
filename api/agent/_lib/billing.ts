@@ -22,31 +22,68 @@ const DEFAULT_FROM = { from_name: 'Grow The Hype Inc.', from_email: 'omar@growth
 
 export type Payment = { date: string; amount: number; from: string; message_id: string }
 
+const FREE_MAIL = /^(gmail|hotmail|outlook|live|yahoo|icloud|me|msn|shaw|telus|rogers|sympatico|bell|aol|protonmail|proton)$/i
+/**
+ * Names a client might pay under: the first words of the client name, plus their email domain
+ * (Healthy Bedroom pays as ARAAM INC., and bills go to @araaminc.com).
+ */
+export function payerKeys(c: { name: string; email?: string | null; billing_email?: string | null }): string[] {
+  const keys: string[] = []
+  const words = c.name.replace(/[^A-Za-z0-9 ]/g, ' ').split(/\s+/).filter(w => w.length > 2 && !/^(the|and|inc|ltd|llp|corp)$/i.test(w))
+  if (words.length) keys.push(words.slice(0, 2).join(' '))
+  for (const e of [c.email, c.billing_email]) {
+    for (const addr of String(e || '').split(/[,;\s]+/)) {
+      const stem = (addr.split('@')[1] || '').split('.')[0].toLowerCase()
+      if (!stem || FREE_MAIL.test(stem)) continue
+      const core = stem.replace(/(inc|ltd|corp|co|llp|group)$/i, '')
+      for (const k of [stem, core]) if (k.length > 3 && !keys.some(x => x.toLowerCase() === k)) keys.push(k)
+    }
+  }
+  return keys.slice(0, 4)
+}
+/** Does an e-Transfer sender name belong to this client? */
+export function payerMatches(sender: string, keys: string[]) {
+  const s = sender.toLowerCase().replace(/[^a-z0-9 ]/g, ' ')
+  const squash = s.replace(/\s+/g, '')
+  return keys.some(k => { const kk = k.toLowerCase(); const first = kk.split(' ')[0]; return s.includes(first) || squash.includes(kk.replace(/\s+/g, '')) })
+}
+
 /** Interac e-Transfers from this client found in Omar's Gmail (last 18 months). */
-export async function etransfersFrom(userId: string, clientName: string): Promise<Payment[]> {
-  const words = clientName.replace(/[^A-Za-z0-9 ]/g, ' ').split(/\s+/).filter(w => w.length > 2 && !/^(the|and|inc|ltd|llp|corp)$/i.test(w))
-  if (!words.length) return []
-  const key = words.slice(0, 2).join(' ')
-  const msgs = await searchMessageMeta(userId, `from:notify@payments.interac.ca "${key}" newer_than:18m`, 80).catch(() => [])
+export async function etransfersFrom(userId: string, clientName: string, extra: { email?: string | null; billing_email?: string | null } = {}): Promise<Payment[]> {
+  const keys = payerKeys({ name: clientName, ...extra })
+  if (!keys.length) return []
+  const seen = new Set<string>()
   const out: Payment[] = []
-  for (const m of msgs) {
-    const hit = m.subject.match(/received \$([\d,]+\.\d{2}) from (.+?) and/i)
-    if (!hit) continue
-    const sender = hit[2].trim()
-    if (!sender.toLowerCase().includes(words[0].toLowerCase())) continue
-    out.push({ date: dayOf(new Date(m.internalDate)), amount: Number(hit[1].replace(/,/g, '')), from: sender, message_id: m.id })
+  for (const key of keys) {
+    const msgs = await searchMessageMeta(userId, `from:notify@payments.interac.ca "${key}" newer_than:18m`, 80).catch(() => [])
+    for (const m of msgs) {
+      if (seen.has(m.id)) continue
+      const hit = m.subject.match(/received \$([\d,]+\.\d{2}) from (.+?) and/i)
+      if (!hit) continue
+      const sender = hit[2].trim()
+      if (!payerMatches(sender, keys)) continue
+      seen.add(m.id)
+      out.push({ date: dayOf(new Date(m.internalDate)), amount: Number(hit[1].replace(/,/g, '')), from: sender, message_id: m.id })
+    }
   }
   return out.sort((a, b) => a.date.localeCompare(b.date))
+}
+
+/** When Omar sent an invoice himself from Gmail, the CRM still shows it as a draft. Find it in his sent mail. */
+async function sentInGmail(userId: string, num: string): Promise<string | null> {
+  const msgs = await searchMessageMeta(userId, `in:sent "${num}" newer_than:18m`, 5).catch(() => [])
+  const first = msgs.sort((a, b) => Number(a.internalDate) - Number(b.internalDate))[0]
+  return first ? dayOf(new Date(Number(first.internalDate))) : null
 }
 
 /** A client's invoices next to the payments in Gmail, with what doesn't line up. */
 export async function billingCheck(userId: string, client: { id: string; name: string; email?: string | null; contact?: string | null }) {
   const sb = getAdminClient()
-  const [{ data: invs }, { data: plan }, payments, { data: bill }] = await Promise.all([
+  const { data: bill } = await sb.from('clients').select('email, billing_email, billing_cc').eq('id', client.id).maybeSingle()
+  const [{ data: invs }, { data: plan }, payments] = await Promise.all([
     sb.from('invoices').select('id, num, amount, status, sent_date, due_date, paid_at, notes').eq('user_id', userId).eq('client_id', client.id).order('sent_date'),
     sb.from('hosting_plans').select('cadence, amount, tax_rate, description, next_date, send_to, cc, contact_name, status').eq('user_id', userId).eq('client_id', client.id).eq('status', 'active').maybeSingle(),
-    etransfersFrom(userId, client.name),
-    sb.from('clients').select('billing_email, billing_cc').eq('id', client.id).maybeSingle(),
+    etransfersFrom(userId, client.name, { email: client.email || bill?.email, billing_email: bill?.billing_email }),
   ])
   const invoices = (invs || []).map(i => ({ ...i, amount: Number(i.amount) }))
   const used = new Set<string>()
@@ -71,6 +108,14 @@ export async function billingCheck(userId: string, client: { id: string; name: s
   const suggestions: string[] = []
   if (paidButNotMarked.length) suggestions.push(`Mark ${paidButNotMarked.map(x => x.invoice).join(', ')} paid (payment found in Gmail).`)
   if (unmatched.length) suggestions.push(`${unmatched.length} payment${unmatched.length === 1 ? '' : 's'} with no invoice on file: offer to create ${unmatched.length === 1 ? 'that invoice' : 'those invoices'} (marked paid) and email them to the client as a set.`)
+  // A "draft" Omar already emailed himself from Gmail is really sent: fix the record instead of offering to send it again
+  const emailedByHand: string[] = []
+  for (const i of invoices.filter(x => x.status === 'draft')) {
+    const day = await sentInGmail(userId, i.num)
+    if (!day) continue
+    await sb.from('invoices').update({ status: 'sent' }).eq('id', i.id).eq('status', 'draft')
+    i.status = 'sent'; emailedByHand.push(`${i.num} (emailed ${day})`)
+  }
   const neverSent = invoices.filter(i => i.status === 'draft')
   if (neverSent.length) suggestions.push(`${neverSent.map(i => i.num).join(', ')} ${neverSent.length === 1 ? 'was' : 'were'} never emailed: offer to email ${neverSent.length === 1 ? 'it' : 'them'} to the client.`)
   return {
@@ -79,9 +124,10 @@ export async function billingCheck(userId: string, client: { id: string; name: s
     invoices: invoices.map(i => ({ num: i.num, total: money(i.amount), status: i.status, issued: i.sent_date, paid: i.paid_at ? dayOf(new Date(i.paid_at)) : null })),
     payments_in_gmail: payments.map(p => ({ date: p.date, amount: money(p.amount), from: p.from, matches_invoice: matched.find(m => m.payment === p)?.invoice || null })),
     paid_but_not_marked: paidButNotMarked,
+    emailed_from_gmail: emailedByHand.length ? emailedByHand : undefined,
     payments_without_invoice: unmatched.map(p => ({ date: p.date, amount: money(p.amount), month: monthName(p.date) })),
     suggestions,
-    note: 'Payments are read from Interac e-Transfer notices in Gmail. Cheques, cash or other payment methods will not show here.',
+    note: 'Payments are read from Interac e-Transfer notices in Gmail, under the client name or their email domain. Cheques, cash or other payment methods will not show here. An invoice only counts as never emailed when it is not in his sent mail either.',
   }
 }
 

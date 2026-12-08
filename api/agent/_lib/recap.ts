@@ -135,13 +135,31 @@ export async function businessRecap(userId: string, period: Period = 'today') {
   const handMin = (time || []).filter(t => t.source === 'claude').reduce((s, t) => s + Number(t.human_minutes || 0), 0)
   const byClient = new Map<string, number>()
   for (const t of done || []) { const n = names.get(t.client_id) || 'General'; byClient.set(n, (byClient.get(n) || 0) + 1) }
+  // e-Transfers that landed in Gmail in the period, even before an invoice is marked paid
+  let etransfers: { date: string; amount: string; from: string; client: string | null; invoice_marked_paid: string | null }[] = []
+  if (period !== 'all' && period !== 'year') {
+    try {
+      const { searchMessageMeta } = await import('./gmail-server')
+      const { payerKeys, payerMatches } = await import('./billing')
+      const { data: cl } = await sb.from('clients').select('id, name, email, billing_email').eq('user_id', userId)
+      const msgs = await searchMessageMeta(userId, `from:notify@payments.interac.ca after:${r.from.replace(/-/g, '/')} before:${addDays(r.to, 1).replace(/-/g, '/')}`, 40)
+      for (const m of msgs) {
+        const hit = m.subject.match(/received \$([\d,]+\.\d{2}) from (.+?) and/i)
+        if (!hit) continue
+        const amount = Number(hit[1].replace(/,/g, '')), from = hit[2].trim()
+        const c = (cl || []).find(x => payerMatches(from, payerKeys(x)))
+        const inv = (paid || []).find(i => Math.abs(Number(i.amount) - amount) < 0.01 && (!c || i.client_id === c.id))
+        etransfers.push({ date: dayOf(new Date(Number(m.internalDate))), amount: money(amount), from, client: c?.name || null, invoice_marked_paid: inv?.num || null })
+      }
+    } catch { etransfers = [] }
+  }
   let meetings: any[] = []
   try { if (r.to >= r.from && period !== 'all' && period !== 'year') meetings = (await listEvents(userId, r.from, r.to)).map((e: any) => ({ title: e.title, when: e.when })) } catch { /* calendar not connected */ }
   return {
     period: r.label, from: r.from, to: r.to,
     wins,
     new_clients_added: (newClients || []).map(c => ({ name: c.name, status: c.status, monthly: c.mrr ? money(c.mrr) : null, service: c.service })),
-    money_in: { total: money(sum(paid || [])), invoices: (paid || []).map(i => ({ num: i.num, client: names.get(i.client_id) || null, amount: money(i.amount) })) },
+    money_in: { total: money(sum(paid || [])), invoices: (paid || []).map(i => ({ num: i.num, client: names.get(i.client_id) || null, amount: money(i.amount) })), etransfers_in_gmail: etransfers, note: 'total counts invoices marked paid. etransfers_in_gmail is every Interac e-Transfer that landed in his Gmail in the period; one with no invoice_marked_paid means money came in that the CRM does not show as paid yet.' },
     invoices_created: { total: money(sum(issued || [])), count: (issued || []).length, invoices: (issued || []).map(i => ({ num: i.num, client: names.get(i.client_id) || null, amount: money(i.amount), status: i.status })) },
     tasks_completed: { count: (done || []).length, by_client: Object.fromEntries(byClient), latest: (done || []).slice(0, 12).map(t => `${names.get(t.client_id) || 'General'}: ${t.text}`) },
     time: { claude_hours: +(claudeMin / 60).toFixed(1), by_hand_equivalent_hours: +(handMin / 60).toFixed(1), omar_hours: +(omarMin / 60).toFixed(1) },
