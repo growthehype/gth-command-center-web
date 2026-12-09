@@ -339,12 +339,25 @@ const clean = (t: string) => String(t || '').replace(/&#39;/g, "'").replace(/&qu
 /** Gmail search for Jarvis: newest first, compact. */
 async function searchEmail(userId: string, query: string, max = 10) {
   if (!query.trim()) throw new Error('What should I search for?')
-  const { searchMessageMeta } = await import('./agent/_lib/gmail-server')
+  const { searchMessageMeta, getThreadMeta } = await import('./agent/_lib/gmail-server')
   const msgs = await searchMessageMeta(userId, `${query} -in:drafts -in:spam -in:trash`, Math.min(15, Math.max(1, max)))
   msgs.sort((a, b) => b.internalDate.localeCompare(a.internalDate))
+  // What happened after each match in its conversation, so "did I reply?" is answered from the thread, not guessed
+  const threads = new Map<string, any[]>()
+  await Promise.all([...new Set(msgs.map(m => m.threadId))].slice(0, 10).map(async id => { const t = await getThreadMeta(userId, id).catch(() => null); if (t) threads.set(id, t.filter(x => !x.labelIds.includes('DRAFT'))) }))
   return {
     query, count: msgs.length,
-    messages: msgs.map(m => ({ thread_id: m.threadId, when: edm(m.internalDate), from: m.from, to: m.to, cc: m.cc || undefined, subject: m.subject, preview: clean(m.snippet).slice(0, 220), sent_by_omar: m.labelIds.includes('SENT') })),
+    messages: msgs.map(m => {
+      const t = threads.get(m.threadId) || []
+      const after = t.filter(x => x.internalDate > m.internalDate)
+      const latest = t[t.length - 1]
+      return {
+        thread_id: m.threadId, when: edm(m.internalDate), from: m.from, to: m.to, cc: m.cc || undefined, subject: m.subject, preview: clean(m.snippet).slice(0, 220), sent_by_omar: m.labelIds.includes('SENT'),
+        omar_replied_after: t.length ? after.some(x => x.labelIds.includes('SENT')) : undefined,
+        they_replied_after: t.length ? after.some(x => !x.labelIds.includes('SENT')) : undefined,
+        latest_in_thread: latest && latest.id !== m.id ? { from: latest.labelIds.includes('SENT') ? 'Omar' : latest.from, when: edm(latest.internalDate) } : undefined,
+      }
+    }),
     note: msgs.length ? undefined : 'Nothing matched. Try fewer or different words, a first name, or from:/to: with part of their address.',
   }
 }
