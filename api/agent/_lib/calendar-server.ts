@@ -23,10 +23,11 @@ async function gfetch(userId: string, url: string, init: RequestInit = {}) {
   return res.status === 204 ? null : res.json()
 }
 
-export async function listEvents(userId: string, startDate: string, endDate: string) {
+export async function listEvents(userId: string, startDate: string, endDate: string, search?: string) {
   const timeMin = new Date(`${startDate}T00:00:00${offsetFor(startDate, '00:00')}`).toISOString()
   const timeMax = new Date(`${endDate}T23:59:59${offsetFor(endDate, '23:59')}`).toISOString()
-  const q = new URLSearchParams({ timeMin, timeMax, singleEvents: 'true', orderBy: 'startTime', maxResults: '100' })
+  const q = new URLSearchParams({ timeMin, timeMax, singleEvents: 'true', orderBy: 'startTime', maxResults: '250' })
+  if (search) q.set('q', search)
   const data: any = await gfetch(userId, `${API}?${q}`)
   return (data?.items || []).filter((e: any) => e.status !== 'cancelled').map((e: any) => ({
     id: e.id,

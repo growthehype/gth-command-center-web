@@ -73,6 +73,7 @@ const JARVIS = `You are JARVIS, the voice of Omar's Command Center at Grow The H
   - Payments: if an alert said a payment matches an invoice and Omar says "mark it paid", use update_invoice to mark that invoice paid on today's date.
   - Meeting notes: when Omar says "notes from <client>" (or dictates what happened on a call), turn it into: log_update with a one-line summary, add_task for each next step (waiting=true for things the client owes), and a follow-up email with draft_email when one makes sense. Then tell him in two sentences what you logged and that the email is in his drafts.
   - Before anything client-facing leaves (an email you write, a proposal, a page), Iris checks it: draft_email and edit_draft do this for you; for anything else use quality_check.
+- Know before you answer: you can read his Gmail and calendar, so never say you can't. Before saying whether someone replied, whether something was sent, what a client said, or whether a meeting is booked, look it up: search_email (then read_email_thread for the details) and find_calendar_event. Before closing a task that depends on someone else ("waiting on Drew", "send Aidan the emails"), check the email first and say what you found. If a calendar range is long, search it with find_calendar_event instead of guessing.
 - Email desk (you draft, Omar sends):
   - Writing: draft_email with Omar's points as brief (every date, time, price and name he gave). Nia writes it in his voice. Put every person in to (or cc) by name or address; several people go in the same email.
   - People: never guess or spell out an address you only heard. Pass names ("Sylvie") and the client, and the tool finds them in his Gmail and the CRM. To look someone up on their own, use find_contact. Never say there's no email on file without trying find_contact.
@@ -183,6 +184,9 @@ const LIFE_TOOLS = [
 ]
 // Growth, follow-ups, briefings, quality: the chief-of-staff tools
 const OPS_READ = [
+  { name: 'search_email', description: "Search Omar's Gmail (inbox and sent) before answering anything about email: did someone reply, did he send something, what did they say, any news from a client. Plain words or Gmail syntax (from:drew, to:aidan, subject:proposal, newer_than:7d, in:sent). Returns the newest matches with who, when, subject and a preview, and whether Omar sent it. Read a whole conversation with read_email_thread.", input_schema: { type: 'object', properties: { query: { type: 'string' }, max: { type: 'number' } }, required: ['query'] } },
+  { name: 'read_email_thread', description: 'Read a whole email conversation (every message, who said what, newest last) by thread_id from search_email.', input_schema: { type: 'object', properties: { thread_id: { type: 'string' } }, required: ['thread_id'] } },
+  { name: 'find_calendar_event', description: "Find events in Omar's Google Calendar by words (a name, a client, a topic) over a date range. Default range is the last 30 days to 120 days ahead. Use it before saying a meeting is or isn't booked.", input_schema: { type: 'object', properties: { query: { type: 'string' }, from: { type: 'string', description: 'YYYY-MM-DD' }, to: { type: 'string', description: 'YYYY-MM-DD' } }, required: ['query'] } },
   { name: 'growth_status', description: "This month against Omar's goal: collected, booked (invoices sent), drafts not sent, pace for the month, gap to goal, MRR against the MRR goal, and the pipeline (drafts, contract balances, warm leads). Use for \"how am I tracking\", \"what's left to hit my goal\".", input_schema: { type: 'object', properties: {} } },
   { name: 'client_health', description: 'Health score for every active client with the reasons (overdue approvals from them, late invoices, our late tasks, gone quiet, slow payer), plus who is ready for an upsell. Use for "who needs attention", "which clients are at risk", "who should I pitch more to".', input_schema: { type: 'object', properties: {} } },
   { name: 'follow_ups', description: 'Follow-up emails waiting for Omar\'s OK: client nudges Leo drafted (checked by Iris) and lead emails in the outreach queue. Read them out briefly (who and the point) when asked.', input_schema: { type: 'object', properties: {} } },
@@ -305,6 +309,16 @@ async function opsTool(name: string, input: any, userId: string) {
   if (name === 'edit_draft') return editDraft(userId, input || {})
   if (name === 'find_contact') return findContact(userId, { name: String(input?.name || ''), client: input?.client ? String(input.client) : undefined, heard_email: input?.heard_email ? String(input.heard_email) : undefined })
   if (name === 'list_drafts') return listDrafts(userId, String(input?.find || ''))
+  if (name === 'search_email') return searchEmail(userId, String(input?.query || ''), Number(input?.max) || 10)
+  if (name === 'read_email_thread') return readEmailThread(userId, String(input?.thread_id || ''))
+  if (name === 'find_calendar_event') {
+    const { listEvents } = await import('./agent/_lib/calendar-server')
+    const day = (n: number) => new Date(Date.now() + n * 86400000).toLocaleDateString('en-CA', { timeZone: 'America/Edmonton' })
+    const from = /^\d{4}-\d{2}-\d{2}$/.test(String(input?.from || '')) ? String(input.from) : day(-30)
+    const to = /^\d{4}-\d{2}-\d{2}$/.test(String(input?.to || '')) ? String(input.to) : day(120)
+    const ev = await listEvents(userId, from, to, String(input?.query || '').slice(0, 80))
+    return { searched: `${from} to ${to}`, query: input?.query, count: ev.length, events: ev.slice(0, 25).map((e: any) => ({ title: e.title, when: e.when, location: e.location })) }
+  }
   return null
 }
 
@@ -317,6 +331,38 @@ async function fantasyAny(userId: string) {
   }
   const b = await nflBoard(userId).catch(() => null)
   return fantasyStatus(liveMap(b))
+}
+
+const edm = (iso: string) => new Date(iso).toLocaleString('en-CA', { timeZone: 'America/Edmonton', weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+const clean = (t: string) => String(t || '').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+
+/** Gmail search for Jarvis: newest first, compact. */
+async function searchEmail(userId: string, query: string, max = 10) {
+  if (!query.trim()) throw new Error('What should I search for?')
+  const { searchMessageMeta } = await import('./agent/_lib/gmail-server')
+  const msgs = await searchMessageMeta(userId, `${query} -in:drafts -in:spam -in:trash`, Math.min(15, Math.max(1, max)))
+  msgs.sort((a, b) => b.internalDate.localeCompare(a.internalDate))
+  return {
+    query, count: msgs.length,
+    messages: msgs.map(m => ({ thread_id: m.threadId, when: edm(m.internalDate), from: m.from, to: m.to, cc: m.cc || undefined, subject: m.subject, preview: clean(m.snippet).slice(0, 220), sent_by_omar: m.labelIds.includes('SENT') })),
+    note: msgs.length ? undefined : 'Nothing matched. Try fewer or different words, a first name, or from:/to: with part of their address.',
+  }
+}
+
+/** A whole Gmail conversation, newest message last, quoted replies trimmed. */
+async function readEmailThread(userId: string, threadId: string) {
+  if (!threadId) throw new Error('Which conversation? Search for it first.')
+  const { getThreadMeta, getMessageContent } = await import('./agent/_lib/gmail-server')
+  const meta = await getThreadMeta(userId, threadId)
+  if (!meta) throw new Error('That conversation is gone.')
+  const last = meta.slice(-6)
+  const msgs = await Promise.all(last.map(async m => {
+    const c = await getMessageContent(userId, m.id).catch(() => null)
+    let body = clean(c?.bodyText || m.snippet || '')
+    body = body.split(/\n(?:On .{5,120}wrote:|-{2,}\s*Original Message|From: .+\nSent: )/)[0].replace(/\n{3,}/g, '\n\n').trim()
+    return { when: edm(m.internalDate), from: m.from, to: m.to, sent_by_omar: m.labelIds.includes('SENT'), subject: m.subject, text: body.slice(0, 1800) }
+  }))
+  return { thread_id: threadId, messages_in_thread: meta.length, showing: msgs.length, messages: msgs }
 }
 
 /** What is still on his calendar today (the dogs' reminders left out), for game-night banter. */
@@ -615,7 +661,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             continue
           }
           if (agentToken && !READ_ONLY.has(u.name)) throw new ToolError('Read only')
-          const out = await callTool(user.id, u.name, u.input || {})
+          let out = await callTool(user.id, u.name, u.input || {})
+          if (u.name === 'list_calendar' && Array.isArray(out?.events)) out = { count: out.events.length, events: out.events.map((e: any) => ({ title: e.title, when: e.when, location: e.location })) }
           if (!/^(get_|find_|list_|time_summary|business_recap|revenue_stats|agent_report|billing_check|revenue_by_month|project_balances)/.test(u.name)) { changed.push(u.name); if (!agentToken) await noteDone(user.id, u.name, u.input, out).catch(() => {}) }
           results.push({ type: 'tool_result', tool_use_id: u.id, content: JSON.stringify(out).slice(0, 12000) })
         } catch (e: any) {
