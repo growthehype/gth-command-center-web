@@ -13,7 +13,12 @@ import { speakable } from './speech'
 const PREF_KEY = 'gth_voice_name'
 export const MAX_LISTEN_MS = 45000
 const WAIT_FOR_SPEECH_MS = 10000
-const PAUSE_MS = 3600
+// Quiet needed before Jarvis takes it as finished. Shorter once the browser has closed the
+// phrase (a final result) and it reads as a whole request; longer mid-sentence so a
+// thinking pause ("so we'll see... what I do now") doesn't cut him off.
+const PAUSE_MS = 3200
+const PAUSE_DONE_MS = 1700
+const TRAILING = /\b(and|or|but|so|the|a|an|to|for|with|about|of|on|in|at|my|his|her|their|is|are|was|if|then|like|um|uh|also)$/i
 
 // ── voices ──
 export function voicesReady(): Promise<SpeechSynthesisVoice[]> {
@@ -125,6 +130,7 @@ export function listen(opts: { onUpdate: (text: string, msLeft: number) => void;
   let committed = ''          // text from finished recognition sessions (after auto-restarts)
   let current = ''            // text from the running session
   let lastSpeech = 0
+  let lastFinal = false        // the browser marked the latest phrase as finished
   let finished = false
   let rec: any = null
   let tick: number | undefined
@@ -156,6 +162,7 @@ export function listen(opts: { onUpdate: (text: string, msLeft: number) => void;
         else if (!out.toLowerCase().endsWith(t.toLowerCase())) out = `${out} ${t}`.trim()
       }
       current = out
+      lastFinal = !!e.results[e.results.length - 1]?.isFinal
       lastSpeech = Date.now()
       opts.onUpdate(text(), Math.max(0, MAX_LISTEN_MS - (Date.now() - started)))
     }
@@ -180,7 +187,9 @@ export function listen(opts: { onUpdate: (text: string, msLeft: number) => void;
     opts.onUpdate(text(), Math.max(0, left))
     if (left <= 0) return finish(true)
     if (!text() && now - started > WAIT_FOR_SPEECH_MS) return finish(true)
-    if (text() && lastSpeech && now - lastSpeech > PAUSE_MS) return finish(true)
+    const t = text()
+    const done = lastFinal && t.split(' ').length >= 3 && !TRAILING.test(t)
+    if (t && lastSpeech && now - lastSpeech > (done ? PAUSE_DONE_MS : PAUSE_MS)) return finish(true)
   }, 200)
 
   start()
