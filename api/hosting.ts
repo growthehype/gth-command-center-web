@@ -31,6 +31,26 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const meetings = await runCalendarTime({ days: 2 }).catch((e: any) => ({ error: String(e?.message || e) }))
       return res.status(200).json({ inbox, meetings })
     }
+    // Task check: every open task against Gmail, invoices and the calendar (closes only with proof)
+    if (body.reconcile) {
+      if (Array.isArray(body.hours)) {
+        const h = Number(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Edmonton', hour: 'numeric', hourCycle: 'h23' }).format(new Date()))
+        if (!body.hours.map(Number).includes(h)) return res.status(200).json({ skipped: true, hour: h })
+      }
+      const { runReconcile } = await import('./agent/_lib/task-reconcile')
+      const { addEvent } = await import('./agent/_lib/pulse')
+      const { data: integ } = await sb.from('integrations').select('user_id').eq('provider', 'gmail')
+      const out: any[] = []
+      for (const userId of [...new Set((integ || []).map(r => r.user_id))]) {
+        const r = await runReconcile(userId, { apply: body.apply !== false, clientIds: Array.isArray(body.clientIds) ? body.clientIds.map(String) : undefined, force: !!body.force, budgetMs: 270_000, parallel: Number(body.parallel) || 4 })
+        if (r.applied && (r.closed + r.merged + r.asked) > 0) {
+          const lines = r.results.flatMap(x => x.decisions.filter((d: any) => d.action !== 'update').map((d: any) => `${x.client}: ${d.action === 'done' ? 'closed' : d.action === 'duplicate' ? 'merged' : 'question'} "${d.task}"${d.action === 'ask' ? ` (${d.question})` : ''}`))
+          await addEvent(userId, { kind: 'tasks', source_id: `reconcile:${r.run_id}`, title: `Task check: ${r.closed} done, ${r.merged} duplicates merged${r.asked ? `, ${r.asked} question${r.asked === 1 ? '' : 's'} for you` : ''}`, body: lines.join('\n').slice(0, 3800), push: false })
+        }
+        out.push(body.verbose ? r : { ...r, results: r.results.map(x => ({ client: x.client, skipped: x.skipped, closed: x.closed, merged: x.merged, updated: x.updated, asked: x.asked })) })
+      }
+      return res.status(200).json({ ok: true, out })
+    }
     // Test copy of a plan's next invoice email, sent only to Omar's own address (nothing is saved)
     if (body.testSend) {
       const to = String(body.to || '').trim().toLowerCase()
