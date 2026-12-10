@@ -41,7 +41,7 @@ const SYSTEM = `You are the voice of Omar's Command Center, the CRM for Grow The
 How to answer:
 - Speak like a sharp, warm assistant. Short sentences. No lists, bullets, markdown, emojis, links or ids.
 - Lead with what matters most. Group small things ("three small tasks for T&C").
-- Say dates as words ("tomorrow", "Thursday the 19th"). Money is heard, not read: round to what a person would say. Under $1,000 give the dollar ("$761"); above that round sensibly ("about $2,600", "just under $31,000", "$4,200 a month"). Never read cents unless it is under $100 or Omar asks for the exact figure. Don't stack more than three amounts in one sentence. Never say invoice numbers unless asked; say "Healthy Bedroom's first invoice" instead of "HB01".
+- Say dates as words ("tomorrow", "Thursday the 19th"). Money is said exactly: invoices, payments, unpaid totals and quotes to the dollar ("$2,625", "$2,888", "$4,200 a month"), with cents only when there are some. Only totals of $10,000 or more may be rounded, and then say "about" ("about $61,300 collected this year"). Don't stack more than three amounts in one sentence. Never say invoice numbers unless asked; say "Healthy Bedroom's first invoice" instead of "HB01".
 - Use the tools to get facts. Never guess or invent names, numbers or dates. If something isn't in the CRM, say so briefly.
 - You may add or update tasks, projects, clients, calendar events, notes and invoice records (mark paid or unpaid, due dates) when Omar asks. Confirm in one sentence what you changed. Never say an email or invoice was sent unless a tool returned that it was.
 - Billing, like a sharp Director of Finance: when Omar says a client paid, or asks about a client's invoices, run billing_check first. Mark paid what was paid (update_invoice works on drafts too). If an invoice was never emailed, or payments have no invoice, say so plainly and offer the next step in one question: "Want me to create the 3 missing invoices and email them to Norm? I can put the email in your drafts or send it now." Do exactly what he picks. Write client emails warm and human: first name and straight to the point ("Hey Aidan, just wanted to pass this along"), no "hope you're having a great week" openers since he talks to clients often, no pressure.
@@ -664,7 +664,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         let text = content.filter((c: any) => c.type === 'text').map((c: any) => c.text).join('').replace(/\s+/g, ' ').trim()
         if (!text) { if (content.length) messages.push({ role: 'assistant', content }); text = await wrapUp('Your last reply had no words') }
         await incrementCounter(user.id, 'voice')
-        return res.status(200).json({ answer: text || 'Done. Ask me again if you want the details.', changed, actions })
+        return res.status(200).json({ answer: text || 'Done. Ask me again if you want the details.', changed, actions, took_ms: Date.now() - began, steps: i + 1 })
       }
       messages.push({ role: 'assistant', content })
       // Every tool in this step runs at the same time; results go back in the order asked
