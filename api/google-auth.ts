@@ -10,6 +10,9 @@ const SCOPES = [
   'https://www.googleapis.com/auth/drive.readonly',
   'https://www.googleapis.com/auth/calendar.readonly',
   'https://www.googleapis.com/auth/calendar.events',
+  // Read-only: client Google Analytics and Search Console numbers for Jarvis and the client watch
+  'https://www.googleapis.com/auth/analytics.readonly',
+  'https://www.googleapis.com/auth/webmasters.readonly',
 ].join(' ')
 
 // Hardcoded production URL. Previously this read from process.env.APP_URL

@@ -73,6 +73,7 @@ const JARVIS = `You are JARVIS, the voice of Omar's Command Center at Grow The H
   - Payments: if an alert said a payment matches an invoice and Omar says "mark it paid", use update_invoice to mark that invoice paid on today's date.
   - Meeting notes: when Omar says "notes from <client>" (or dictates what happened on a call), turn it into: log_update with a one-line summary, add_task for each next step (waiting=true for things the client owes), and a follow-up email with draft_email when one makes sense. Then tell him in two sentences what you logged and that the email is in his drafts.
   - Before anything client-facing leaves (an email you write, a proposal, a page), Iris checks it: draft_email and edit_draft do this for you; for anything else use quality_check.
+- Client questions: before you answer how a client is doing, what's happening with them, or what to bring up on a call, call client_snapshot (live: site, Analytics, Search Console, ads, leads, money, tasks, email, next meeting). For "who needs me" or "any clients to check on", use client_watch and lead with the reds. Give real numbers with the period ("312 visits in the last 28 days, down 18%"). If a source is listed under not_connected, say so in a few words instead of guessing.
 - Know before you answer: you can read his Gmail and calendar, so never say you can't. Before saying whether someone replied, whether something was sent, what a client said, or whether a meeting is booked, look it up: search_email (then read_email_thread for the details) and find_calendar_event. To see if someone replied or what they last said, search by the person alone first (from:drew newer_than:60d, then to:drew), never by topic words only: people reply under other subjects. Say the date of their latest email. Before closing a task that depends on someone else ("waiting on Drew", "send Aidan the emails"), check the email first and say what you found. If a calendar range is long, search it with find_calendar_event instead of guessing.
 - Email desk (you draft, Omar sends):
   - Writing: draft_email with Omar's points as brief (every date, time, price and name he gave). Nia writes it in his voice. Put every person in to (or cc) by name or address; several people go in the same email.
@@ -184,6 +185,8 @@ const LIFE_TOOLS = [
 ]
 // Growth, follow-ups, briefings, quality: the chief-of-staff tools
 const OPS_READ = [
+  { name: 'client_snapshot', description: "Everything about one active client right now, pulled live: website up and last deploy, Google Analytics visits and key events (28 days vs the 28 before), Search Console clicks and top searches, Google Ads and Meta spend and leads (7 days vs the week before), website form leads, unpaid and late invoices, our late tasks, what we're waiting on from them, their last email and whether it's been answered, the next meeting, and red or amber flags. Use it before answering anything about how a client is doing, what's going on with them, or what to say on a call.", input_schema: { type: 'object', properties: { client: { type: 'string' } }, required: ['client'] } },
+  { name: 'client_watch', description: "Every active client ranked by what needs Omar (red today, amber soon) with the reasons, from the last refresh (every two hours). Use for 'who needs me', 'any clients I should check on', 'what's slipping'. For one client's live detail use client_snapshot.", input_schema: { type: 'object', properties: {} } },
   { name: 'search_email', description: "Search Omar's Gmail (inbox and sent) before answering anything about email: did someone reply, did he send something, what did they say, any news from a client. Plain words or Gmail syntax (from:drew, to:aidan, subject:proposal, newer_than:7d, in:sent). Returns the newest matches with who, when, subject and a preview, and whether Omar sent it. Read a whole conversation with read_email_thread. To check on a person, search by them alone (from:drew newer_than:60d) before adding topic words.", input_schema: { type: 'object', properties: { query: { type: 'string' }, max: { type: 'number' } }, required: ['query'] } },
   { name: 'read_email_thread', description: 'Read a whole email conversation (every message, who said what, newest last) by thread_id from search_email.', input_schema: { type: 'object', properties: { thread_id: { type: 'string' } }, required: ['thread_id'] } },
   { name: 'find_calendar_event', description: "Find events in Omar's Google Calendar by words (a name, a client, a topic) over a date range. Default range is the last 30 days to 120 days ahead. Use it before saying a meeting is or isn't booked.", input_schema: { type: 'object', properties: { query: { type: 'string' }, from: { type: 'string', description: 'YYYY-MM-DD' }, to: { type: 'string', description: 'YYYY-MM-DD' } }, required: ['query'] } },
@@ -309,6 +312,12 @@ async function opsTool(name: string, input: any, userId: string) {
   if (name === 'edit_draft') return editDraft(userId, input || {})
   if (name === 'find_contact') return findContact(userId, { name: String(input?.name || ''), client: input?.client ? String(input.client) : undefined, heard_email: input?.heard_email ? String(input.heard_email) : undefined })
   if (name === 'list_drafts') return listDrafts(userId, String(input?.find || ''))
+  if (name === 'client_snapshot') { const { clientSnapshot } = await import('./agent/_lib/watch'); return clientSnapshot(userId, String(input?.client || '')) }
+  if (name === 'client_watch') {
+    const { watchList } = await import('./agent/_lib/watch')
+    const w = await watchList(userId)
+    return { needs_you: w.needs_you, sources: w.sources, clients: w.clients.map(c => ({ client: c.client, level: c.level, flags: (c.flags || []).filter((f: any) => f.level !== 'info').map((f: any) => `${f.level}: ${f.text}`).slice(0, 4), updated: c.updated_at })) }
+  }
   if (name === 'search_email') return searchEmail(userId, String(input?.query || ''), Number(input?.max) || 10)
   if (name === 'read_email_thread') return readEmailThread(userId, String(input?.thread_id || ''))
   if (name === 'find_calendar_event') {
@@ -444,7 +453,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   const b = (typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body) || {}
   // Screen refreshes, alerts and voice audio don't count against the daily question limit
-  const LIGHT = ['events', 'event_seen', 'push_key', 'push_subscribe', 'team', 'hud', 'nfl', 'ufc', 'fantasy', 'integrations_status', 'tts', 'voice_status', 'music_status', 'music_search', 'followups', 'pulse']
+  const LIGHT = ['events', 'event_seen', 'push_key', 'push_subscribe', 'team', 'hud', 'nfl', 'ufc', 'fantasy', 'integrations_status', 'tts', 'voice_status', 'music_status', 'music_search', 'followups', 'pulse', 'watch_refresh']
   if (!LIGHT.includes(b.mode)) {
     const limit = await checkRateLimit(user.id, 'voice', 300)
     if (!limit.allowed) return res.status(429).json({ error: 'Daily voice limit reached.' })
@@ -478,10 +487,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           return res.status(200).json(await importScreenshot(user.id, imgs, Number(b.week) || undefined))
         } catch (e: any) { return res.status(400).json({ error: String(e?.message || e).slice(0, 200) }) }
       }
+      if (b.mode === 'watch_refresh') {
+        try {
+          const w = await import('./agent/_lib/watch')
+          if (b.client) { await w.clientSnapshot(user.id, String(b.client).slice(0, 80)) } else { await w.refreshWatch(user.id) }
+          return res.status(200).json(await w.watchList(user.id))
+        } catch (e: any) { return res.status(400).json({ error: String(e?.message || e).slice(0, 200) }) }
+      }
       if (b.mode === 'team') return res.status(200).json(await teamSchedule(String(b.team || 'EDM')).catch(() => null))
       if (b.mode === 'hud') {
-        const [h, oilers, wx, goal, health, fu] = await Promise.all([hudData(user.id), teamSchedule('EDM').catch(() => null), weather().catch(() => null), growthStatus(user.id).catch(() => null), clientHealth(user.id).catch(() => null), listFollowUps(user.id).catch(() => null)])
-        return res.status(200).json({ ...h, oilers, weather: wx, goal, health: health ? { at_risk: health.at_risk.slice(0, 4), watch: health.watch.slice(0, 4), healthy_count: health.healthy_count, upsell_ready: health.upsell_ready.slice(0, 3) } : null, follow_ups: fu })
+        const { watchList } = await import('./agent/_lib/watch')
+        const [h, oilers, wx, goal, health, fu, watch] = await Promise.all([hudData(user.id), teamSchedule('EDM').catch(() => null), weather().catch(() => null), growthStatus(user.id).catch(() => null), clientHealth(user.id).catch(() => null), listFollowUps(user.id).catch(() => null), watchList(user.id).catch(() => null)])
+        return res.status(200).json({ ...h, oilers, weather: wx, goal, health: health ? { at_risk: health.at_risk.slice(0, 4), watch: health.watch.slice(0, 4), healthy_count: health.healthy_count, upsell_ready: health.upsell_ready.slice(0, 3) } : null, follow_ups: fu, client_watch: watch })
       }
       // Alerts for the Jarvis screen: newest events since a time, and marking them seen
       if (b.mode === 'events') {

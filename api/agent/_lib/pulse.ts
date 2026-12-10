@@ -345,6 +345,8 @@ export async function runPulse(userId: string) {
   if (/Thu/.test(weekday) && mins >= 16 * 60 + 30 && mins < 16 * 60 + 35) await step('fantasy_lineup', () => fantasyStep('lineup'))
   if (/Mon/.test(weekday) && mins >= 15 * 60 && mins < 15 * 60 + 5) await step('fantasy_lineup', () => fantasyStep('lineup'))
   if (/Tue/.test(weekday) && mins >= 9 * 60 && mins < 9 * 60 + 5) await step('fantasy_waivers', () => fantasyStep('waivers'))
+  // Client watch: Analytics, Search Console, ads, money, email and calendar per client, every two hours
+  if (mins % 120 < 5 || (mins >= 6 * 60 + 40 && mins < 6 * 60 + 45)) await step('watch', async () => { const { refreshWatch } = await import('./watch'); return refreshWatch(userId) })
   // Client websites: up and answering
   await step('sites', async () => { const { monitorSites } = await import('./sites'); return monitorSites(userId, addEvent) })
   // Every morning Jarvis checks his own tools; a problem goes in the bell (no sound, no push)

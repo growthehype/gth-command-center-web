@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { GameBoard, GameDayChips, type NflBoard, type UfcCard } from '../components/jarvis/GameBoard'
+import { WatchList, WatchSheet, type WatchData, type WatchRow } from '../components/jarvis/ClientWatch'
 import { createPortal } from 'react-dom'
 import { Mic, X, Settings2, Square, ArrowUp, Check, KeyRound, Radio, LayoutGrid, ArrowUpRight, Building2, Kanban, CheckSquare, Calendar, Inbox, Send, Bot, Receipt, Server, TrendingUp, Clock, HardDrive, Settings as Cog, Home, Music2, Play, Pause, SkipForward, SkipBack, Heart, ListMusic, Trash2, Sun, Moon, Cloud, CloudSun, CloudMoon, CloudFog, CloudRain, CloudSnow, CloudDrizzle, CloudLightning, Wind, Bell, Sunrise, Target, HeartPulse } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
@@ -27,6 +28,7 @@ type Hud = {
   contracts?: { projects: { client: string; project: string; status: string; contract_total: number; paid: number; owing: number; drafted: number; still_to_bill: number; balance_due_when: string | null; pct_paid: number }[]; totals: { contract_value: number; paid: number; owing: number; drafted_not_sent: number; still_to_bill: number } } | null
   finance_alerts?: { text: string; client: string | null; kind: string }[]
   goal?: { month: string; day: number; days_in_month: number; days_left: number; goal: { monthly_revenue: number | null; mrr: number | null }; collected: number; booked: number; drafted_not_sent: number; on_pace_for: number; gap: number | null; pct_of_goal: number | null; mrr_now: number | null; mrr_gap: number | null; pipeline: { drafts_ready_to_send: number; contract_balances_still_to_bill: number; warm_leads: { name: string; value: number }[] } } | null
+  client_watch?: WatchData | null
   health?: { at_risk: HealthRow[]; watch: HealthRow[]; healthy_count: number; upsell_ready: { client: string; why: string }[] } | null
   follow_ups?: { clients: FollowUp[]; leads: FollowUp[] } | null
   oilers?: { team: string; today: Game | null; next: Game | null; upcoming?: Game[]; recent: Game[]; standing: { record: string; points: number; division_place: number; division: string; streak: string | null } | null } | null
@@ -171,6 +173,8 @@ export default function Jarvis() {
   const [saved, setSaved] = useState<Saved[]>([])
   const [lists, setLists] = useState(false)
   const [card, setCard] = useState<any | null>(null)
+  const [watchOpen, setWatchOpen] = useState<WatchRow | null>(null)
+  const [watchBusy, setWatchBusy] = useState(false)
   const [links, setLinks] = useState<{ url: string; label: string }[]>([])
   const [live, setLive] = useState<Hud['oilers'] | null>(null)
   const [gameOpen, setGameOpen] = useState(false)
@@ -691,7 +695,7 @@ export default function Jarvis() {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA') return
-      if (e.key === 'Escape') { if (boardTab) setBoardTab(null); else if (bellOpen) setBellOpen(false); else if (wxOpen) setWxOpen(false); else if (gameOpen) setGameOpen(false); else if (card) setCard(null); else if (menu) setMenu(false); else if (agentOpen) setAgentOpen(null); else if (settings) setSettings(false); else if (stateRef.current === 'idle' || stateRef.current === 'boot') close(); else halt() }
+      if (e.key === 'Escape') { if (boardTab) setBoardTab(null); else if (bellOpen) setBellOpen(false); else if (wxOpen) setWxOpen(false); else if (gameOpen) setGameOpen(false); else if (watchOpen) setWatchOpen(null); else if (card) setCard(null); else if (menu) setMenu(false); else if (agentOpen) setAgentOpen(null); else if (settings) setSettings(false); else if (stateRef.current === 'idle' || stateRef.current === 'boot') close(); else halt() }
       if (e.code === 'Space' && stateRef.current !== 'boot') { e.preventDefault(); pushToTalk() }
     }
     window.addEventListener('keydown', onKey)
@@ -900,14 +904,11 @@ export default function Jarvis() {
               </form>
             )}
           </Panel>
-          <Panel label="Client health" to={() => go('clients')} meta={hud?.health ? `${hud.health.healthy_count} healthy` : ''}>
-            {!hud ? <Skel /> : hud.health ? (() => {
-              const rows = [...hud.health.at_risk, ...hud.health.watch].slice(0, 4)
-              return <>
-                {rows.length ? <ul className="jv-health">{rows.map(r => <li key={r.client} className={r.status === 'at risk' ? 'is-risk' : 'is-watch'}><b><HeartPulse size={12} />{r.score}</b><span>{r.client}<em>{r.reasons.slice(0, 2).join(' · ')}</em></span></li>)}</ul> : <p className="jv-quiet">Every active client looks healthy.</p>}
-                {hud.health.upsell_ready.length > 0 && <p className="jv-upsell"><b>Ready for more:</b> {hud.health.upsell_ready.map(u => u.client).join(', ')}</p>}
-              </>
-            })() : <p className="jv-quiet">Not available right now.</p>}
+          <Panel label="Client watch" to={() => go('clients')} meta={hud?.client_watch ? (hud.client_watch.needs_you ? `${hud.client_watch.needs_you} to check` : 'All good') : ''}>
+            {!hud ? <Skel /> : <>
+              <WatchList w={hud.client_watch} onOpen={r => { setCard(null); setWatchOpen(r) }} />
+              {hud.health && hud.health.upsell_ready.length > 0 && <p className="jv-upsell"><b>Ready for more:</b> {hud.health.upsell_ready.map(u => u.client).join(', ')}</p>}
+            </>}
           </Panel>
           <Panel label="Revenue" to={() => go('financials')} meta={hud?.revenue_months?.length ? `Last ${hud.revenue_months.length} months` : ''}>
             {!hud ? <Skel /> : (() => {
@@ -1026,6 +1027,10 @@ export default function Jarvis() {
       {boardTab && <GameBoard tab={boardTab} nfl={nfl} ufc={ufc} api={api} onClose={() => setBoardTab(null)} onAsk={q => { primeAudio(); ask(q) }} />}
       {gameOpen && sports && <GameSheet o={sports} now={clock} onClose={() => setGameOpen(false)} onAsk={q => { setGameOpen(false); primeAudio(); ask(q) }} />}
 
+      {watchOpen && <WatchSheet r={watchOpen} busy={watchBusy} onClose={() => setWatchOpen(null)} onAsk={q => { setWatchOpen(null); primeAudio(); ask(q) }} onRefresh={async () => {
+        setWatchBusy(true)
+        try { const w: WatchData = await api({ mode: 'watch_refresh', client: watchOpen.client }); const fresh = w.clients.find(c => c.client_id === watchOpen.client_id); if (fresh) setWatchOpen(fresh); setHud(h => h ? { ...h, client_watch: w } : h) } catch (e: any) { setError(e.message) } finally { setWatchBusy(false) }
+      }} />}
       {card && (() => {
         const c = card.client, open = card.open_tasks || [], pr = card.projects || [], inv = card.recent_invoices || [], docs = card.documents || [], people = card.contacts || []
         const site = c.website ? (/^https?:/.test(c.website) ? c.website : `https://${c.website}`) : ''
@@ -1104,6 +1109,8 @@ export default function Jarvis() {
           {mstatus?.configured && <button className="jv-link" onClick={() => saveYtKey(true)}>Remove key</button>}
           {ytMsg && <p className="jv-hint">{ytMsg}</p>}
           <h4>Connections</h4>
+          <p className="jv-hint">Google: Gmail and Calendar{hud?.client_watch?.sources?.ga4 && hud.client_watch.sources.ga4 !== 'needs_reconnect' ? `, Analytics (${hud.client_watch.sources.ga4}) and Search Console (${hud.client_watch.sources.search_console})` : '. Reconnect once to add Analytics and Search Console (read only) for the client watch.'}</p>
+          <button className="jv-link" onClick={() => { window.location.href = '/api/google-auth?returnPage=jarvis' }}>Reconnect Google</button>
           <p className="jv-hint">Google Ads: {integ?.google_ads_accounts ? `${integ.google_ads_accounts} account${integ.google_ads_accounts === 1 ? '' : 's'} sending numbers.` : 'no accounts yet.'}</p>
           <p className="jv-hint">Netlify {integ?.netlify ? 'connected: Jarvis sees deploys, failed builds and form leads.' : <>not connected. In Netlify, <a href="https://app.netlify.com/user/applications#personal-access-tokens" target="_blank" rel="noreferrer">User settings, Applications</a>, New access token, then paste it here.</>}</p>
           <form className="jv-key" onSubmit={e => { e.preventDefault(); if (nfInput.trim()) saveIntegration('netlify') }}>
