@@ -237,6 +237,18 @@ export async function buildWatch(userId: string, c: ClientRow, shared: Shared) {
 
 type Shared = { siteState: Record<string, { fails: number; since?: string }>; netlify: any[]; ga4: Ga4Prop[] | 'scope' | 'api_off' | null; gsc: string[] | 'scope' | 'api_off' | null; events: any[]; leads: { site: string; client_id: string | null; at: string }[] }
 
+// The account-wide lookups (Netlify, Analytics properties, Search Console sites, calendar, leads)
+// are the same for every client: keep them for ten minutes so a second question is quick
+const sharedMemo = new Map<string, { at: number; v: Promise<Shared> }>()
+function sharedCached(userId: string): Promise<Shared> {
+  const m = sharedMemo.get(userId)
+  if (m && Date.now() - m.at < 10 * 60000) return m.v
+  const v = sharedData(userId)
+  sharedMemo.set(userId, { at: Date.now(), v })
+  v.catch(() => sharedMemo.delete(userId))
+  return v
+}
+
 async function sharedData(userId: string): Promise<Shared> {
   const sb = getAdminClient()
   const [mon, nl, ga4, gsc, events, leads] = await Promise.all([
@@ -280,15 +292,20 @@ export async function refreshWatch(userId: string): Promise<number> {
 }
 
 /** One client, fresh, for Jarvis. Also saves it so the dashboard matches. */
-export async function clientSnapshot(userId: string, name: string) {
+export async function clientSnapshot(userId: string, name: string, fresh = false) {
   const rows = await clientRows(userId, name)
   if (!rows.length) {
     const { data } = await getAdminClient().from('clients').select('name, status').eq('user_id', userId).ilike('name', `%${name.slice(0, 20)}%`).limit(1)
     if (data?.[0]) throw new Error(`${data[0].name} is ${data[0].status}, not an active client, so it isn't on the watch. Use find_client for its details.`)
     throw new Error(`No active client matches "${name}".`)
   }
-  const shared = await sharedData(userId)
   const c = rows[0]
+  // A check from the last 15 minutes answers straight away; "check now" always runs live
+  if (!fresh) {
+    const { data: saved } = await getAdminClient().from('client_watch').select('level, score, flags, data, updated_at').eq('user_id', userId).eq('client_id', c.id).maybeSingle()
+    if (saved && Date.now() - new Date(saved.updated_at).getTime() < 15 * 60000) return { level: saved.level, score: saved.score, flags: saved.flags, data: saved.data, checked: saved.updated_at, note: 'From a check in the last 15 minutes. Flags: red needs Omar today, amber soon, good is good news. not_connected lists sources Jarvis could not read.' }
+  }
+  const shared = await sharedCached(userId)
   const w = await buildWatch(userId, c, shared)
   await getAdminClient().from('client_watch').upsert({ user_id: userId, client_id: c.id, level: w.level, score: w.score, flags: w.flags, data: w.data, updated_at: new Date().toISOString() }, { onConflict: 'user_id,client_id' })
   return { ...w, note: 'Live just now. Flags: red needs Omar today, amber soon, good is good news. not_connected lists sources Jarvis could not read for this client.' }

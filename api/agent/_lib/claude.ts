@@ -127,6 +127,12 @@ interface AskClaudeParams {
   /** 'write' = best writer, 'fast' = cheap scoring/classification */
   tier?: 'write' | 'fast'
   temperature?: number
+  /**
+   * Prompt caching for long, repeated prompts (Jarvis): the part of the system prompt
+   * that doesn't change between questions, cached with the tool list and the conversation
+   * so far. Cuts the wait before the first word on every step after the first.
+   */
+  cache?: { systemStable: string }
 }
 
 // Current models. If an account can't reach one (404 / not_found), we fall
@@ -159,10 +165,26 @@ export async function askClaude(params: AskClaudeParams): Promise<any> {
     system: params.systemPrompt,
     messages: params.messages,
   }
+  if (params.cache) {
+    const rest = params.systemPrompt.startsWith(params.cache.systemStable) ? params.systemPrompt.slice(params.cache.systemStable.length) : null
+    if (rest !== null) body.system = [{ type: 'text', text: params.cache.systemStable, cache_control: { type: 'ephemeral' } }, ...(rest.trim() ? [{ type: 'text', text: rest }] : [])]
+    // Cache the conversation so far too (copy, so the caller's messages stay clean)
+    const last = body.messages[body.messages.length - 1]
+    if (last) {
+      const blocks = typeof last.content === 'string' ? [{ type: 'text', text: last.content }] : last.content.map((b: any) => ({ ...b }))
+      if (blocks.length) blocks[blocks.length - 1] = { ...blocks[blocks.length - 1], cache_control: { type: 'ephemeral' } }
+      body.messages = [...body.messages.slice(0, -1), { ...last, content: blocks }]
+    }
+  }
   if (typeof params.temperature === 'number') body.temperature = params.temperature
 
   if (params.tools && params.tools.length > 0) {
     body.tools = params.tools
+    if (params.cache) {
+      // Breakpoint on the last of our own tools; the whole tool list is the same every call
+      const idx = params.tools.map((t: any, i: number) => (t.type && t.type !== 'custom' ? -1 : i)).filter((i: number) => i >= 0).pop()
+      if (idx != null) body.tools = params.tools.map((t: any, i: number) => (i === idx ? { ...t, cache_control: { type: 'ephemeral' } } : t))
+    }
     // Ask for the structured tool. Some newer models reject a forced
     // tool_choice, so we only force it on models that allow it and
     // otherwise instruct the model to call the tool.

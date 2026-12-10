@@ -185,7 +185,7 @@ const LIFE_TOOLS = [
 ]
 // Growth, follow-ups, briefings, quality: the chief-of-staff tools
 const OPS_READ = [
-  { name: 'client_snapshot', description: "Everything about one active client right now, pulled live: website up and last deploy, Google Analytics visits and key events (28 days vs the 28 before), Search Console clicks and top searches, Google Ads and Meta spend and leads (7 days vs the week before), website form leads, unpaid and late invoices, our late tasks, what we're waiting on from them, their last email and whether it's been answered, the next meeting, and red or amber flags. Use it before answering anything about how a client is doing, what's going on with them, or what to say on a call.", input_schema: { type: 'object', properties: { client: { type: 'string' } }, required: ['client'] } },
+  { name: 'client_snapshot', description: "Everything about one active client right now, pulled live: website up and last deploy, Google Analytics visits and key events (28 days vs the 28 before), Search Console clicks and top searches, Google Ads and Meta spend and leads (7 days vs the week before), website form leads, unpaid and late invoices, our late tasks, what we're waiting on from them, their last email and whether it's been answered, the next meeting, and red or amber flags. Use it before answering anything about how a client is doing, what's going on with them, or what to say on a call.", input_schema: { type: 'object', properties: { client: { type: 'string' }, fresh: { type: 'boolean', description: 'true only when Omar asks to check again right now' } }, required: ['client'] } },
   { name: 'client_watch', description: "Every active client ranked by what needs Omar (red today, amber soon) with the reasons, from the last refresh (every two hours). Use for 'who needs me', 'any clients I should check on', 'what's slipping'. For one client's live detail use client_snapshot.", input_schema: { type: 'object', properties: {} } },
   { name: 'search_email', description: "Search Omar's Gmail (inbox and sent) before answering anything about email: did someone reply, did he send something, what did they say, any news from a client. Plain words or Gmail syntax (from:drew, to:aidan, subject:proposal, newer_than:7d, in:sent). Returns the newest matches with who, when, subject and a preview, and whether Omar sent it. Read a whole conversation with read_email_thread. To check on a person, search by them alone (from:drew newer_than:60d) before adding topic words.", input_schema: { type: 'object', properties: { query: { type: 'string' }, max: { type: 'number' } }, required: ['query'] } },
   { name: 'read_email_thread', description: 'Read a whole email conversation (every message, who said what, newest last) by thread_id from search_email.', input_schema: { type: 'object', properties: { thread_id: { type: 'string' } }, required: ['thread_id'] } },
@@ -312,7 +312,7 @@ async function opsTool(name: string, input: any, userId: string) {
   if (name === 'edit_draft') return editDraft(userId, input || {})
   if (name === 'find_contact') return findContact(userId, { name: String(input?.name || ''), client: input?.client ? String(input.client) : undefined, heard_email: input?.heard_email ? String(input.heard_email) : undefined })
   if (name === 'list_drafts') return listDrafts(userId, String(input?.find || ''))
-  if (name === 'client_snapshot') { const { clientSnapshot } = await import('./agent/_lib/watch'); return clientSnapshot(userId, String(input?.client || '')) }
+  if (name === 'client_snapshot') { const { clientSnapshot } = await import('./agent/_lib/watch'); return clientSnapshot(userId, String(input?.client || ''), !!input?.fresh) }
   if (name === 'client_watch') {
     const { watchList } = await import('./agent/_lib/watch')
     const w = await watchList(userId)
@@ -490,7 +490,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (b.mode === 'watch_refresh') {
         try {
           const w = await import('./agent/_lib/watch')
-          if (b.client) { await w.clientSnapshot(user.id, String(b.client).slice(0, 80)) } else { await w.refreshWatch(user.id) }
+          if (b.client) { await w.clientSnapshot(user.id, String(b.client).slice(0, 80), true) } else { await w.refreshWatch(user.id) }
           return res.status(200).json(await w.watchList(user.id))
         } catch (e: any) { return res.status(400).json({ error: String(e?.message || e).slice(0, 200) }) }
       }
@@ -617,11 +617,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const history = Array.isArray(b.history) ? b.history.slice(-6).filter((m: any) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string').map((m: any) => ({ role: m.role, content: m.content.slice(0, 1500) })) : []
 
   // Spoken names arrive spelled by sound ("Tets Powell"); give Claude the real names to map them to
-  const { data: cl } = await getAdminClient().from('clients').select('name, status').eq('user_id', user.id).in('status', ['active', 'prospect']).order('name').limit(120)
+  const [{ data: cl }, memory] = await Promise.all([
+    getAdminClient().from('clients').select('name, status').eq('user_id', user.id).in('status', ['active', 'prospect']).order('name').limit(120),
+    contextBlock(user.id).catch(() => ''),
+  ])
   const roster = (cl || []).map(c => `${c.name}${c.status === 'prospect' ? ' (prospect)' : ''}`).join('; ')
   const names = roster ? `\n\nOmar's clients: ${roster}.\nHe is speaking, so names arrive spelled by sound ("Tets Powell" is Tetz Powell, "TNC" is T&C LLP, "Jasper Cairo" is Jasper Chiropractic). Always use the closest real name from this list without asking or pointing out the spelling. Ask only if two names are equally close.` : ''
-  const system = `${SYSTEM}${names}${(b.persona === 'claudia' || b.persona === 'jarvis') ? `\n\n${JARVIS}` : ''}${b.style === 'yard' ? `\n\n${YARD}` : ''}\n\nRight now it is ${now} for Omar (Edmonton). Today's date is ${new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Edmonton' }).format(new Date())}.${new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Edmonton', month: 'numeric' }).format(new Date()) === '12' ? ' It is the Christmas season: a light festive touch now and then (a "Merry Christmas" in a greeting, a holiday nod on a quiet evening), never in every answer and never in client emails. On December 31 wish him a happy New Year.' : ''}\nUse list_calendar for meetings and add_calendar_event to book things in his Google Calendar.${b.music ? `\nMusic player: ${b.music.active ? `${b.music.playing ? 'playing' : 'paused'} "${String(b.music.title || '').slice(0, 120)}"` : 'nothing loaded'}.` : ''}${events ? `\nCRM calendar items:\n${events}` : ''}`
-  const memory = await contextBlock(user.id).catch(() => '')
+  const stable = `${SYSTEM}${names}${(b.persona === 'claudia' || b.persona === 'jarvis') ? `\n\n${JARVIS}` : ''}${b.style === 'yard' ? `\n\n${YARD}` : ''}`
+  const system = `${stable}\n\nRight now it is ${now} for Omar (Edmonton). Today's date is ${new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Edmonton' }).format(new Date())}.${new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Edmonton', month: 'numeric' }).format(new Date()) === '12' ? ' It is the Christmas season: a light festive touch now and then (a "Merry Christmas" in a greeting, a holiday nod on a quiet evening), never in every answer and never in client emails. On December 31 wish him a happy New Year.' : ''}\nUse list_calendar for meetings and add_calendar_event to book things in his Google Calendar.${b.music ? `\nMusic player: ${b.music.active ? `${b.music.playing ? 'playing' : 'paused'} "${String(b.music.title || '').slice(0, 120)}"` : 'nothing loaded'}.` : ''}${events ? `\nCRM calendar items:\n${events}` : ''}`
   const systemFull = memory ? `${system}\n\n${memory}` : system
   const messages: any[] = [...history, { role: 'user', content: question }]
   const changed: string[] = []
@@ -640,14 +643,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (last?.role === 'assistant') messages.push({ role: 'user', content: `(${why}) Tell Omar in two or three spoken sentences what you did and what is left, if anything.` })
       else if (Array.isArray(last?.content)) last.content.push({ type: 'text', text: `(${why}) Tell Omar in two or three spoken sentences what you did and what is left, if anything.` })
       try {
-        const w = await askClaude({ systemPrompt: systemFull, messages, tools: toolsNow(), maxTokens: 600, tier: 'write' })
+        const w = await askClaude({ systemPrompt: systemFull, messages, tools: toolsNow(), maxTokens: 600, tier: 'write', cache: { systemStable: stable } })
         return (w.content || []).filter((c: any) => c.type === 'text').map((c: any) => c.text).join('').replace(/\s+/g, ' ').trim()
       } catch { return '' }
     }
     for (let i = 0; i < 16; i++) {
       if (Date.now() - began > 85000) break
       let r: any
-      try { r = await askClaude({ systemPrompt: systemFull, messages, tools: toolsNow(), maxTokens: 4000, tier: 'write' }) }
+      try { r = await askClaude({ systemPrompt: systemFull, messages, tools: toolsNow(), maxTokens: 4000, tier: 'write', cache: { systemStable: stable } }) }
       catch (e: any) {
         // Web search not switched on for this API account: carry on without it
         if (webOk && /web_search|server tool|tool type/i.test(String(e?.message || e))) { webOk = false; i--; continue }
@@ -664,31 +667,32 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return res.status(200).json({ answer: text || 'Done. Ask me again if you want the details.', changed, actions })
       }
       messages.push({ role: 'assistant', content })
-      const results = []
-      for (const u of uses) {
+      // Every tool in this step runs at the same time; results go back in the order asked
+      const results = await Promise.all(uses.map(async (u: any) => {
+        const results: any[] = []
         try {
           if (u.name === 'music') {
             actions.push({ kind: 'music', action: String(u.input?.action || ''), query: String(u.input?.query || '') } as any)
             results.push({ type: 'tool_result', tool_use_id: u.id, content: JSON.stringify({ done: true, now: b.music || null }) })
-            continue
+            return results[0]
           }
           if (u.name === 'screen_action') {
             const out = await screenAction(user.id, u.input || {})
             if (out.action) actions.push(out.action)
             results.push({ type: 'tool_result', tool_use_id: u.id, content: JSON.stringify(out.result).slice(0, 6000) })
-            continue
+            return results[0]
           }
           if ([...OPS_READ, ...OPS_WRITE].some(t => t.name === u.name)) {
             if (agentToken && OPS_WRITE.some(t => t.name === u.name)) throw new ToolError('Read only')
             const out = await opsTool(u.name, u.input || {}, user.id)
             if (OPS_WRITE.some(t => t.name === u.name)) { changed.push(u.name); await noteDone(user.id, u.name, u.input, out).catch(() => {}) }
             results.push({ type: 'tool_result', tool_use_id: u.id, content: JSON.stringify(out).slice(0, 12000) })
-            continue
+            return results[0]
           }
           if (LIFE_TOOLS.some(t => t.name === u.name)) {
             const out = await lifeTool(u.name, u.input || {}, user.id).catch(() => { throw new ToolError(`The ${u.name === 'weather' ? 'weather' : u.name === 'ads_report' ? 'Google Ads' : 'NHL'} feed didn't answer.${u.name === 'ads_report' ? '' : ' Try web_search instead.'}`) })
             results.push({ type: 'tool_result', tool_use_id: u.id, content: JSON.stringify(out).slice(0, 12000) })
-            continue
+            return results[0]
           }
           if (agentToken && !READ_ONLY.has(u.name)) throw new ToolError('Read only')
           let out = await callTool(user.id, u.name, u.input || {})
@@ -699,7 +703,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           // Give Jarvis the real reason so he can fix it or tell Omar exactly what's wrong
           results.push({ type: 'tool_result', tool_use_id: u.id, is_error: true, content: e instanceof ToolError ? e.message : `${u.name} failed: ${String(e?.message || e).replace(/\s+/g, ' ').slice(0, 300)}` })
         }
-      }
+        return results[0]
+      }))
       messages.push({ role: 'user', content: results })
     }
     const text = await wrapUp('Time is up for this request')
