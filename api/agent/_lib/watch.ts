@@ -22,13 +22,14 @@ export type Flag = { level: 'red' | 'amber' | 'good' | 'info'; area: string; tex
 type ClientRow = { id: string; name: string; status: string; website: string | null; email: string | null; billing_email: string | null; contact: string | null }
 
 // ── Google: one call helper that knows when the connection needs new permissions ──
-class NeedsScope extends Error {}
+class NeedsScope extends Error { constructor(m: string, public apiOff = false) { super(m) } }
 async function g(userId: string, url: string, body?: any) {
   const token = await getAccessToken(userId)
   const r = await fetch(url, { method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
   if (r.status === 401 || r.status === 403) {
     const t = await r.text().catch(() => '')
-    if (/insufficient|scope|PERMISSION_DENIED|has not been used|disabled/i.test(t)) throw new NeedsScope(t.slice(0, 200))
+    if (/has not been used|is disabled|SERVICE_DISABLED/i.test(t)) throw new NeedsScope(t.slice(0, 200), true)
+    if (/insufficient|scope|PERMISSION_DENIED/i.test(t)) throw new NeedsScope(t.slice(0, 200))
     throw new Error(`Google ${r.status}`)
   }
   if (!r.ok) throw new Error(`Google ${r.status}: ${(await r.text().catch(() => '')).slice(0, 120)}`)
@@ -121,6 +122,7 @@ export async function buildWatch(userId: string, c: ClientRow, shared: Shared) {
 
   // Google Analytics
   if (shared.ga4 === 'scope') notes.push('Google Analytics needs the Google reconnect')
+  else if (shared.ga4 === 'api_off') notes.push('Google Analytics API is not turned on in Google Cloud yet')
   else if (Array.isArray(shared.ga4)) {
     const props = shared.ga4.filter(p => p.domains.some(d => ownsDomain(id, d)) || (!!id.key && (p.account + ' ' + p.name).toLowerCase().includes(id.key)))
     if (props.length) {
@@ -137,6 +139,7 @@ export async function buildWatch(userId: string, c: ClientRow, shared: Shared) {
 
   // Search Console
   if (shared.gsc === 'scope') notes.push('Search Console needs the Google reconnect')
+  else if (shared.gsc === 'api_off') notes.push('Search Console API is not turned on in Google Cloud yet')
   else if (Array.isArray(shared.gsc)) {
     const ss = shared.gsc.filter(u => ownsDomain(id, u))
     const uniq = [...new Map(ss.map(u => [domainOf(u), u])).values()]
@@ -230,15 +233,15 @@ export async function buildWatch(userId: string, c: ClientRow, shared: Shared) {
   return { level, score, flags, data }
 }
 
-type Shared = { siteState: Record<string, { fails: number; since?: string }>; netlify: any[]; ga4: Ga4Prop[] | 'scope' | null; gsc: string[] | 'scope' | null; events: any[]; leads: { site: string; client_id: string | null; at: string }[] }
+type Shared = { siteState: Record<string, { fails: number; since?: string }>; netlify: any[]; ga4: Ga4Prop[] | 'scope' | 'api_off' | null; gsc: string[] | 'scope' | 'api_off' | null; events: any[]; leads: { site: string; client_id: string | null; at: string }[] }
 
 async function sharedData(userId: string): Promise<Shared> {
   const sb = getAdminClient()
   const [mon, nl, ga4, gsc, events, leads] = await Promise.all([
     sb.from('settings').select('value').eq('user_id', userId).eq('key', 'site_monitor').maybeSingle().then(r => { try { return JSON.parse(String(r.data?.value || '{}')) } catch { return {} } }),
     import('./sites').then(m => m.listSites(userId)).then(r => r.sites).catch(() => []),
-    ga4Properties(userId).catch(e => (e instanceof NeedsScope ? 'scope' as const : null)),
-    gscSites(userId).catch(e => (e instanceof NeedsScope ? 'scope' as const : null)),
+    ga4Properties(userId).catch(e => (e instanceof NeedsScope ? (e.apiOff ? 'api_off' as const : 'scope' as const) : null)),
+    gscSites(userId).catch(e => (e instanceof NeedsScope ? (e.apiOff ? 'api_off' as const : 'scope' as const) : null)),
     import('./calendar-server').then(m => m.listEvents(userId, dayOf(new Date()), daysAgo(-45))).catch(() => []),
     sb.from('jarvis_events').select('client_id, data, created_at').eq('user_id', userId).eq('kind', 'lead').gte('created_at', new Date(Date.now() - 60 * 86400000).toISOString()).order('created_at', { ascending: false }).limit(500)
       .then(r => (r.data || []).map((e: any) => ({ site: String(e.data?.site || ''), client_id: e.client_id || null, at: e.created_at }))),
@@ -267,7 +270,7 @@ export async function refreshWatch(userId: string): Promise<number> {
   // Clients that went inactive drop off the watch
   const ids = clients.map(c => c.id)
   if (ids.length) await sb.from('client_watch').delete().eq('user_id', userId).not('client_id', 'in', `(${ids.join(',')})`)
-  const st = { ga4: shared.ga4 === 'scope' ? 'needs_reconnect' : Array.isArray(shared.ga4) ? `${shared.ga4.length} properties` : 'error', search_console: shared.gsc === 'scope' ? 'needs_reconnect' : Array.isArray(shared.gsc) ? `${shared.gsc.length} sites` : 'error', at: new Date().toISOString() }
+  const st = { ga4: shared.ga4 === 'scope' ? 'needs_reconnect' : shared.ga4 === 'api_off' ? 'api_off' : Array.isArray(shared.ga4) ? `${shared.ga4.length} properties` : 'error', search_console: shared.gsc === 'scope' ? 'needs_reconnect' : shared.gsc === 'api_off' ? 'api_off' : Array.isArray(shared.gsc) ? `${shared.gsc.length} sites` : 'error', at: new Date().toISOString() }
   const { data: row } = await sb.from('settings').select('id').eq('user_id', userId).eq('key', 'watch_sources').maybeSingle()
   if (row) await sb.from('settings').update({ value: JSON.stringify(st) }).eq('id', row.id)
   else await sb.from('settings').insert({ user_id: userId, key: 'watch_sources', value: JSON.stringify(st) })

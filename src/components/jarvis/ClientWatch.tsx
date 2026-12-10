@@ -33,6 +33,7 @@ export function WatchList({ w, onOpen }: { w: WatchData | null | undefined; onOp
     {need.length > 5 && <p className="jv-more">+{need.length - 5} more to check</p>}
     {need.length > 0 && good.length > 0 && <p className="jv-watch-ok">{good.length} other client{good.length === 1 ? '' : 's'} all good</p>}
     {(w.sources?.ga4 === 'needs_reconnect' || w.sources?.search_console === 'needs_reconnect') && <p className="jv-watch-src">Analytics and Search Console need one Google reconnect (Jarvis settings).</p>}
+    {(w.sources?.ga4 === 'api_off' || w.sources?.search_console === 'api_off') && <p className="jv-watch-src">Turn on the Analytics and Search Console APIs in Google Cloud to add traffic numbers.</p>}
   </>
 }
 
