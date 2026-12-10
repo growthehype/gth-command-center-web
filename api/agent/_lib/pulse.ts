@@ -188,6 +188,7 @@ export async function composeBriefing(userId: string, kind: 'morning' | 'evening
     sb.from('pending_messages').select('id').eq('user_id', userId).eq('status', 'pending'),
     sb.from('tasks').select('text').eq('user_id', userId).eq('done', true).gte('completed_at', `${date}T00:00:00`).limit(20),
   ])
+  const { data: qs } = await sb.from('task_questions').select('question').eq('user_id', userId).eq('status', 'open').limit(3)
   let tomorrow: any[] = []
   if (kind === 'evening') { const t = new Date(Date.now() + 86400000).toLocaleDateString('en-CA', { timeZone: TZ }); tomorrow = await listEvents(userId, t, t).catch(() => []) }
   const facts = {
@@ -195,6 +196,7 @@ export async function composeBriefing(userId: string, kind: 'morning' | 'evening
     waiting_on_others: hud.waiting.slice(0, 3), money: { owed_to_you: hud.unpaid, drafts_not_sent: hud.drafts, collected_this_month: hud.collected_this_month, finance_alerts: hud.finance_alerts?.slice?.(0, 3) },
     goal, at_risk_clients: health?.at_risk?.slice(0, 3), follow_ups_ready: (fu || []).length, emails_to_approve: hud.emails_to_approve,
     since_last_time: (recent || []).map(r => r.title), finished_today: (done || []).map(t => t.text), tomorrow: tomorrow.filter((e: any) => !/^(snax|opie)\b/i.test(e.title)).map((e: any) => `${e.title} (${e.when})`),
+    quick_questions_for_omar: (qs || []).map(q => q.question),
   }
   const r = await askClaude({
     systemPrompt: kind === 'morning'
