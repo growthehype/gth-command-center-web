@@ -79,7 +79,7 @@ async function ga4Report(userId: string, p: Ga4Prop) {
   const get = (name: string) => { const row = (tot.rows || []).find((r: any) => r.dimensionValues?.some((d: any) => d.value === name)); return (row?.metricValues || []).map((m: any) => Number(m.value) || 0) }
   const [s, u, k] = get('now').length ? get('now') : [0, 0, 0]
   const [ps, , pk] = get('prev').length ? get('prev') : [0, 0, 0]
-  return { property: `${p.name}${p.domains[0] ? ` (${p.domains[0]})` : ''}`, sessions: s, users: u, key_events: k, sessions_prev: ps, key_events_prev: pk, sessions_change_pct: pct(s, ps), top_channels: (ch.rows || []).map((r: any) => `${r.dimensionValues[0].value} ${r.metricValues[0].value}`) }
+  return { property: p.domains[0] && !p.name.toLowerCase().includes(p.domains[0]) ? `${p.name} (${p.domains[0]})` : p.name, sessions: s, users: u, key_events: k, sessions_prev: ps, key_events_prev: pk, sessions_change_pct: pct(s, ps), top_channels: (ch.rows || []).map((r: any) => `${r.dimensionValues[0].value} ${r.metricValues[0].value}`) }
 }
 
 // ── Search Console ──
