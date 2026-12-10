@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { GameBoard, GameDayChips, type NflBoard, type UfcCard } from '../components/jarvis/GameBoard'
 import { WatchList, WatchSheet, type WatchData, type WatchRow } from '../components/jarvis/ClientWatch'
+import { XmasBackdrop, XmasLights, isChristmasSeason, xmasOff, setXmasOff } from '../components/jarvis/Xmas'
 import { createPortal } from 'react-dom'
 import { Mic, X, Settings2, Square, ArrowUp, Check, KeyRound, Radio, LayoutGrid, ArrowUpRight, Building2, Kanban, CheckSquare, Calendar, Inbox, Send, Bot, Receipt, Server, TrendingUp, Clock, HardDrive, Settings as Cog, Home, Music2, Play, Pause, SkipForward, SkipBack, Heart, ListMusic, Trash2, Sun, Moon, Cloud, CloudSun, CloudMoon, CloudFog, CloudRain, CloudSnow, CloudDrizzle, CloudLightning, Wind, Bell, Sunrise, Target, HeartPulse } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
@@ -141,6 +142,7 @@ export default function Jarvis() {
   prefsRef.current = prefs
   const [voiceId, setVoiceId] = useState(savedJarvisVoice)
   const [settings, setSettings] = useState(false)
+  const [xmasHidden, setXmasHidden] = useState(() => xmasOff())
   const [vstatus, setVstatus] = useState<VoiceStatus>(null)
   const [keyInput, setKeyInput] = useState('')
   const [keyMsg, setKeyMsg] = useState('')
@@ -724,6 +726,7 @@ export default function Jarvis() {
   }, [heard, answer, hud])
   const statusLabel = state === 'boot' ? 'Standing by' : state === 'armed' ? 'Listening, go ahead' : state === 'listening' ? 'Listening' : state === 'thinking' ? 'Checking the Command Center' : state === 'speaking' ? 'Speaking' : needsMic ? 'Click anywhere to turn on voice' : wakeOn ? 'Say "Hey Jarvis"' : 'Tap the mic or press space'
   const parts = chunk.parts.length ? chunk.parts : answer ? [answer] : []
+  const xmas = isChristmasSeason(clock) && !xmasHidden
   const maxMonth = useMemo(() => Math.max(1, ...(hud?.monthly || []).map(m => m.collected)), [hud])
   const usedPct = vstatus?.limit ? Math.min(100, Math.round(((vstatus.used || 0) / vstatus.limit) * 100)) : null
   const voiceName = JARVIS_VOICES.find(v => v.id === voiceId)?.name || 'Yard'
@@ -731,12 +734,13 @@ export default function Jarvis() {
   const time = clock.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', second: '2-digit', timeZone: 'America/Edmonton' }).replace('a.m.', 'AM').replace('p.m.', 'PM')
 
   const screen = (
-    <div className={`jv is-${state}${(answer || heard) && state !== 'boot' ? ' has-dialog' : ''}`} role="dialog" aria-modal="true" aria-label="Jarvis">
+    <div className={`jv is-${state}${(answer || heard) && state !== 'boot' ? ' has-dialog' : ''}${xmas ? ' is-xmas' : ''}`} role="dialog" aria-modal="true" aria-label="Jarvis">
+      {xmas && <XmasBackdrop />}
       <div className="jv-grid" aria-hidden="true" />
       <header className="jv-top">
         <div className="jv-brand">
           <img src="/icons/gth-clear-192.png" alt="" className="jv-logo" />
-          <span className="jv-brand-t"><span className="jv-mark">Jarvis</span><span className="jv-sub">Grow The Hype · Command Center</span></span>
+          <span className="jv-brand-t"><span className="jv-mark">Jarvis</span><span className="jv-sub">{xmas ? 'Grow The Hype · Happy Holidays' : 'Grow The Hype · Command Center'}</span></span>
         </div>
         <div className="jv-clock"><span>{time}</span><em>{date}</em></div>
         <div className="jv-topr">
@@ -750,6 +754,7 @@ export default function Jarvis() {
           <button className="jv-icon" onClick={() => { setMenu(m => !m); setSettings(false) }} aria-label="Open a section" aria-expanded={menu}><LayoutGrid size={16} /></button>
           <button className="jv-icon" onClick={() => { setSettings(s => !s); setMenu(false) }} aria-label="Jarvis settings"><Settings2 size={16} /></button>
         </div>
+        {xmas && <XmasLights />}
       </header>
 
       <section className="jv-kpis" aria-label="Key numbers">
@@ -1108,6 +1113,11 @@ export default function Jarvis() {
           </form>
           {mstatus?.configured && <button className="jv-link" onClick={() => saveYtKey(true)}>Remove key</button>}
           {ytMsg && <p className="jv-hint">{ytMsg}</p>}
+          {isChristmasSeason(clock) && <>
+            <h4>Christmas</h4>
+            <p className="jv-hint">Snow, lights and a winter night behind the screen. It turns itself off on New Year's Day.</p>
+            <button className="jv-link" onClick={() => { const off = !xmasHidden; setXmasOff(off); setXmasHidden(off) }}>{xmasHidden ? 'Turn the Christmas theme back on' : 'Turn the Christmas theme off'}</button>
+          </>}
           <h4>Connections</h4>
           <p className="jv-hint">Google: Gmail and Calendar{hud?.client_watch?.sources?.ga4 && hud.client_watch.sources.ga4 !== 'needs_reconnect' ? `, Analytics (${hud.client_watch.sources.ga4}) and Search Console (${hud.client_watch.sources.search_console})` : '. Reconnect once to add Analytics and Search Console (read only) for the client watch.'}</p>
           <button className="jv-link" onClick={() => { window.location.href = '/api/google-auth?returnPage=jarvis' }}>Reconnect Google</button>

@@ -5147,3 +5147,24 @@ button.brf-goal:hover { border-color: var(--color-border-hard); }
 .jv-ws .is-spin { animation: jvSpin 1s linear infinite; }
 @keyframes jvSpin { to { transform: rotate(360deg); } }
 @media (max-width: 640px) { .jv-ws-grid { grid-template-columns: 1fr; } .jv-ws-flags li { grid-template-columns: 1fr; gap: 2px; } }
+
+/* ── Christmas (December only, off by itself on New Year's Day) ───── */
+.jv.is-xmas .jv-xmas-bg { position: absolute; inset: 0; z-index: -2; pointer-events: none;
+  background:
+    linear-gradient(180deg, rgba(2, 5, 12, .5) 0%, rgba(2, 5, 12, .64) 38%, rgba(2, 5, 12, .86) 100%),
+    radial-gradient(60% 50% at 50% 40%, transparent 0%, rgba(2, 5, 12, .55) 100%),
+    url('/jarvis-xmas.webp') center 38% / cover no-repeat;
+  animation: jv-xmas-in 1.2s ease both; }
+@media (max-width: 1280px) { .jv.is-xmas .jv-xmas-bg { background:
+    linear-gradient(180deg, rgba(2, 5, 12, .52) 0%, rgba(2, 5, 12, .66) 38%, rgba(2, 5, 12, .88) 100%),
+    url('/jarvis-xmas-sm.webp') center 38% / cover no-repeat; } }
+@keyframes jv-xmas-in { from { opacity: 0 } to { opacity: 1 } }
+.jv.is-xmas .jv-xmas-snow { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; opacity: .85; }
+.jv.is-xmas .jv-top { position: relative; }
+.jv-xmas-lights { position: absolute; left: 0; right: 0; bottom: -14px; width: 100%; height: 24px; pointer-events: none; overflow: visible; z-index: 2; }
+.jv-xmas-lights ellipse { filter: drop-shadow(0 0 3px rgba(255, 230, 170, .75)); animation: jv-twinkle 3s ease-in-out infinite; }
+@keyframes jv-twinkle { 0%, 100% { opacity: 1 } 50% { opacity: .45 } }
+@media (prefers-reduced-motion: reduce) { .jv-xmas-lights ellipse, .jv.is-xmas .jv-xmas-bg { animation: none; } }
+/* Panels sit on frosted glass so the numbers stay easy to read over the scene */
+.jv.is-xmas .jv-panel, .jv.is-xmas .jv-kpis, .jv.is-xmas .jv-team { background: rgba(4, 8, 16, .52); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); border-radius: 12px; }
+.jv.is-xmas .jv-kpis { border-bottom: 0; margin-top: 18px; }
