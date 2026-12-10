@@ -70,6 +70,7 @@ const THREAD_TOOL = {
           priority: { type: 'string', enum: ['low', 'medium', 'high', 'urgent'] },
         }, required: ['text'] },
       },
+      same_as_waiting_id: { type: 'string', description: 'If an existing "waiting on" item for this client (listed below) already covers what Omar is waiting for now, its id. Then no new waiting item is made.' },
       waiting_on: { type: 'string', description: 'If the last word is Omar\'s and he is waiting on them (to review, approve, decide, send, book or attend), who and what in under 12 words, e.g. "Wendy to approve the new website". Empty if the ball is in Omar\'s court or nothing is pending.' },
       check_back_days: { type: 'number', description: 'Days after Omar\'s last message to check in if they stay quiet (2 to 7)' },
     },
@@ -126,7 +127,8 @@ export async function runInboxTasks(opts: { days?: number } = {}) {
     for (const threadId of threads) {
       if (Date.now() > deadline) { summary.push({ note: 'time limit, continuing next run' }); break }
       try {
-        const meta = await getThreadMeta(userId, threadId)
+        // Unsent drafts are not part of the conversation (a draft is not "sent")
+        const meta = (await getThreadMeta(userId, threadId))?.filter(m => !m.labelIds.includes('DRAFT'))
         if (!meta?.length) continue
         const last = meta[meta.length - 1]
         // Only re-read a conversation when something new happened in it
@@ -152,9 +154,14 @@ export async function runInboxTasks(opts: { days?: number } = {}) {
         const { data: existing } = await sb.from('tasks').select('id, text, tags').eq('user_id', userId).eq('done', false).ilike('description', `%${threadId}%`)
         const todos = (existing || []).filter(t => !(t.tags || '').includes('waiting'))
         const waits = (existing || []).filter(t => (t.tags || '').includes('waiting'))
+        // The client's other open tasks, so the same thing is never added twice
+        const { data: others0 } = clientId ? await sb.from('tasks').select('id, text, tags').eq('user_id', userId).eq('client_id', clientId).eq('done', false).limit(60) : { data: [] as any[] }
+        const thisThread = new Set((existing || []).map(t => t.id))
+        const otherTodos = (others0 || []).filter((t: any) => !thisThread.has(t.id) && !(t.tags || '').includes('waiting'))
+        const otherWaits = (others0 || []).filter((t: any) => !thisThread.has(t.id) && (t.tags || '').includes('waiting'))
         const r = await askClaude({
           systemPrompt: THREAD_PROMPT, tier: 'fast', maxTokens: 900, tools: [THREAD_TOOL],
-          messages: [{ role: 'user', content: `${candidates.length > 1 ? `Possible clients (pick one in "client"): ${candidates.map(c => idx.name.get(c)).join('; ')}\n` : clientId ? `Client in the CRM: ${idx.name.get(clientId)}\n` : ''}Existing open items for Omar from this thread:\n${todos.map(t => `- [${t.id}] ${t.text}`).join('\n') || '(none)'}\n\nConversation (oldest first):\n${bodies.join('\n\n')}` }],
+          messages: [{ role: 'user', content: `${candidates.length > 1 ? `Possible clients (pick one in "client"): ${candidates.map(c => idx.name.get(c)).join('; ')}\n` : clientId ? `Client in the CRM: ${idx.name.get(clientId)}\n` : ''}Existing open items for Omar from this thread:\n${todos.map(t => `- [${t.id}] ${t.text}`).join('\n') || '(none)'}\n\nOther open tasks for this client (never add a new item that repeats one of these):\n${otherTodos.map((t: any) => `- ${t.text}`).join('\n') || '(none)'}\n\nExisting "waiting on" items for this client:\n${[...waits, ...otherWaits].map((t: any) => `- [${t.id}] ${t.text}`).join('\n') || '(none)'}\n\nConversation (oldest first):\n${bodies.join('\n\n')}` }],
         })
         const st = extractToolUse(r)?.input || {}
         if (candidates.length > 1 && st.client) {
@@ -193,7 +200,9 @@ export async function runInboxTasks(opts: { days?: number } = {}) {
         if (wt && isMe(last.from)) {
           const text = `Waiting on ${wt}`.slice(0, 200)
           const due = addDaysIso(last.internalDate, Math.min(7, Math.max(2, Number(st.check_back_days) || 3)))
-          if (waits.length) { await sb.from('tasks').update({ text, due_date: due }).eq('id', waits[0].id); for (const w of waits.slice(1)) await sb.from('tasks').update({ done: true, completed_at: now }).eq('id', w.id) }
+          const same = otherWaits.find((t: any) => t.id === String(st.same_as_waiting_id || ''))
+          if (!waits.length && same) { await sb.from('tasks').update({ due_date: due }).eq('id', same.id) }
+          else if (waits.length) { await sb.from('tasks').update({ text, due_date: due }).eq('id', waits[0].id); for (const w of waits.slice(1)) await sb.from('tasks').update({ done: true, completed_at: now }).eq('id', w.id) }
           else {
             const res: any = await callTool(userId, 'add_task', { text, client: clientId, priority: 'medium', due_date: due, waiting: true, description: `You sent "${last.subject}". Check in on the due date if they haven't replied. Closes on its own when they reply.\n${link}` })
             if (res?.task?.id) stats.waiting++
