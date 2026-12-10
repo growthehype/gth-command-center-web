@@ -526,6 +526,25 @@ async function addTask(userId: string, a: Args) {
   dq = client ? dq.eq('client_id', client.id) : dq.is('client_id', null)
   const { data: dup } = await dq.limit(1)
   if (dup?.length) return { already_exists: true, task: dup[0] }
+  // Near duplicates: the same task worded a little differently ("Waiting on Feizal to confirm factory access for Thursday's shoot")
+  if (client) {
+    const STOP = /^(the|and|for|with|from|that|this|their|about|into|onto|them|have|will|your|what|when|they|confirm|waiting|reply|send|review)$/
+    const words = (s: string) => new Set(s.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(w => w.length >= 4 && !STOP.test(w)).map(w => w.replace(/s$/, '')))
+    const mine = words(text)
+    if (mine.size >= 3) {
+      const { data: open } = await sb.from('tasks').select('id, text, due_date, tags').eq('user_id', userId).eq('client_id', client.id).eq('done', false).limit(80)
+      for (const t of open || []) {
+        if (!!a.waiting !== String(t.tags || '').includes('waiting')) continue
+        const theirs = words(t.text)
+        const shared = [...mine].filter(w => theirs.has(w)).length
+        if (theirs.size >= 3 && shared / Math.min(mine.size, theirs.size) >= 0.75) {
+          const nd = date(a.due_date, 'due_date')
+          if (nd && (!t.due_date || nd > t.due_date)) await sb.from('tasks').update({ due_date: nd }).eq('id', t.id)
+          return { already_exists: true, task: { id: t.id, text: t.text, due_date: nd && (!t.due_date || nd > t.due_date) ? nd : t.due_date }, note: 'A matching open task was already there, so no new one was added.' }
+        }
+      }
+    }
+  }
   const row: any = { user_id: userId, text, description: str(a.description) || null, priority: a.priority || 'medium', done: false, client_id: client?.id || null, due_date: date(a.due_date, 'due_date') || null, created_at: new Date().toISOString() }
   if (a.waiting) row.tags = 'waiting'
   const { data, error } = await sb.from('tasks').insert(row).select('id, text, due_date, priority').single()
