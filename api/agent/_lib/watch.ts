@@ -23,9 +23,11 @@ type ClientRow = { id: string; name: string; status: string; website: string | n
 
 // ── Google: one call helper that knows when the connection needs new permissions ──
 class NeedsScope extends Error { constructor(m: string, public apiOff = false) { super(m) } }
-async function g(userId: string, url: string, body?: any) {
+async function g(userId: string, url: string, body?: any, retried = false): Promise<any> {
   const token = await getAccessToken(userId)
   const r = await fetch(url, { method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
+  // A token cached from before a Google reconnect lacks the new permissions: get a fresh one once
+  if ((r.status === 401 || r.status === 403) && !retried) { const { dropAccessToken } = await import('./gmail-server'); dropAccessToken(userId); return g(userId, url, body, true) }
   if (r.status === 401 || r.status === 403) {
     const t = await r.text().catch(() => '')
     if (/has not been used|is disabled|SERVICE_DISABLED/i.test(t)) throw new NeedsScope(t.slice(0, 200), true)

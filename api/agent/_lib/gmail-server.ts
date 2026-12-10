@@ -9,6 +9,9 @@ const GOOGLE_CLIENT_ID = '272925349594-4dtb910g2m3jp2433na7r9eac297hoot.apps.goo
 // In-memory cache: userId -> { token, expiresAt }
 const tokenCache = new Map<string, { token: string; expiresAt: number }>()
 
+/** Forget a cached access token (after Omar reconnects Google with new permissions). */
+export function dropAccessToken(userId: string) { tokenCache.delete(userId) }
+
 export async function getAccessToken(userId: string): Promise<string> {
   // Check cache
   const cached = tokenCache.get(userId)
