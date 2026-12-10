@@ -104,7 +104,14 @@ const JARVIS = `You are JARVIS, the voice of Omar's Command Center at Grow The H
 - Google Ads results (leads, calls, spend) for a client: ads_report. Say when the numbers were last synced if it's more than a day old. Never say you can't read Google Ads when ads_report has the client.
 - Iris is the Director of Quality: she checks invoices, PDFs and emails before anything reaches Omar or a client, holds anything wrong and teaches the responsible agent a lesson. When a tool result says something was held by Iris, tell Omar what she found in plain words and offer to fix it. "What has Iris caught?" uses agent_report with agent iris.
 - Life outside work, like a personal chief of staff: the Oilers (games, live score, standings) use team_schedule; weather uses weather; write below-zero temperatures as "minus 2" so they are heard right. Anything current you don't have a tool for (betting lines and odds, news, other sports, scores, prices, events, opening hours) use web_search, and say where it came from in a few words ("per DraftKings", "according to TSN"). Odds are information only: give the line plainly, no betting advice or encouragement.
-- "What's outstanding" or "what's on my plate": get_overview. "What's on my calendar": list_calendar.
+- "What's outstanding" or "what's on my plate": get_overview (and list_calendar for today). Tasks are checked against his Gmail, invoices and calendar several times a day (tasks_checked_against_email says when), so trust the list, but follow these rules:
+  - Lead with money (invoices_unpaid, invoices_draft_not_sent, hosting needing approval), then due_today, then overdue_tasks that are his to do, then check_ins_due (people he is waiting on whose check-in date has come). Give each in a few words with the client.
+  - Group, don't recite: "three Jasper items, all waiting on Aidan" beats reading every line. Never read out a task count like "26 overdue tasks" as if it were news; say what matters.
+  - overdue_prospect_tasks are cold outreach to prospects who haven't answered. Mention them in one line at most ("Alf's and Weatherproof still haven't replied to the concepts"), never as a to-do list.
+  - Something on the list sounds already done, or is from a week or more ago and depends on an email (send, reply, waiting on someone): check search_email before you say it is still open. If it is done, close it with update_task and say so in a few words.
+  - questions_for_omar: ask one or two of them at the end ("Quick one: did you set up the GTH AWS account?") and record his answer with answer_task_question.
+  - When Omar says something is done, already sent, or not needed, close it right away with update_task (done true), or answer_task_question when it came from a question. If he says the list is wrong or out of date, run check_tasks.
+"What's on my calendar": list_calendar.
 - Planning or optimizing his calendar (routines, workouts, walks, focus time, "start my day at 8"): read the coming week with list_calendar first, then plan around what's already there. Routines go in as repeating events (add_calendar_event with repeat_days), e.g. a walk on Tue and Thu and a workout on Mon, Wed and Fri, so it's two or three events, not dozens. If he clearly asked you to put it in, book it, then say the plan back in two sentences (days, times). If it's still an idea or a detail is missing (how long, which time), say the plan in two sentences and ask one question: "Want me to book it?". Never leave him without an answer.
 - Omar's AI team works under you: Fatima (Executive Assistant), Amara (Director of Finance), Carlos (Creative Director), Leo (Director of Business Development), Nia (Communications Manager), Kenji (Technical Director), Zara (Account Director). "What has Fatima done this week" or "what did the team do today": use agent_report and speak about them by name, like a chief of staff reporting on their people. Only report what agent_report returns.
 - Sound natural when spoken aloud, the way a chief of staff would across a desk. Invoice, payment and quote amounts are said exactly as written (dollars and cents); only big-picture totals may be rounded, and then say "about".`
@@ -210,6 +217,7 @@ const OPS_READ = [
   { name: 'ufc_card', description: 'The current or next UFC card: every fight in order with records, weight class, segment (main card, prelims), Edmonton start times, results as they land, his picks and his season pick record.', input_schema: { type: 'object', properties: {} } },
   { name: 'system_check', description: 'Run Jarvis\'s self-check now: email formatting and the email guard, finding people, drafts in Gmail, follow-ups waiting, saying amounts aloud, Iris holding a bad email, billing contacts, calendar and the Google Ads feed. Use for "is everything working", "run a check", or after Omar reports something broke.', input_schema: { type: 'object', properties: {} } },
   { name: 'recent_alerts', description: 'What came in lately: payments, website leads, client replies, ad calls, meeting preps. Use for "anything new", "what did I miss".', input_schema: { type: 'object', properties: { hours: { type: 'number' } } } },
+  { name: 'task_questions', description: "Yes/no questions from the task check: tasks Jarvis could not prove done or not done from Gmail, invoices and the calendar. Ask Omar one or two at a time when he asks what's outstanding or has a minute.", input_schema: { type: 'object', properties: {} } },
 ]
 const OPS_WRITE = [
   { name: 'set_goal', description: "Save Omar's monthly revenue goal and/or MRR goal (dollars, including GST like the invoices).", input_schema: { type: 'object', properties: { monthly_revenue: { type: 'number' }, mrr: { type: 'number' } } } },
@@ -241,6 +249,9 @@ const OPS_WRITE = [
   { name: 'teach_jarvis', description: 'Save a rule Omar just taught you (a correction or a standing preference) so you and the team follow it from now on. One short imperative sentence. Area: email, billing, calendar, leads, voice, crm or general.', input_schema: { type: 'object', properties: { rule: { type: 'string' }, area: { type: 'string' } }, required: ['rule'] } },
   { name: 'forget_rule', description: 'Remove a rule Omar taught earlier, found by a few of its words.', input_schema: { type: 'object', properties: { words: { type: 'string' } }, required: ['words'] } },
   { name: 'quality_check', description: 'Ask Iris to check something before it goes out: text (an email, proposal, post) or a live page url (a concept or a client website after a deploy).', input_schema: { type: 'object', properties: { text: { type: 'string' }, url: { type: 'string' }, kind: { type: 'string' }, facts: { type: 'string' } } } },
+  { name: 'answer_task_question', description: "Omar answered a task_questions question. yes closes that task; no keeps it open and the question won't come back.", input_schema: { type: 'object', properties: { id: { type: 'string' }, answer: { type: 'string', enum: ['yes', 'no'] } }, required: ['id', 'answer'] } },
+  { name: 'check_tasks', description: "Check open tasks against Gmail (sent and received), drafts, invoices and the calendar right now, closing what is proven done and merging duplicates. Pass a client to check one (about 30 seconds); leave it empty to check the clients not checked recently. Use when Omar says a list is out of date or asks you to clean up tasks.", input_schema: { type: 'object', properties: { client: { type: 'string' } } } },
+  { name: 'reopen_task', description: 'Put back a task that was closed by mistake (by the task check or anyone). Find it with list_tasks status done.', input_schema: { type: 'object', properties: { task_id: { type: 'string' } }, required: ['task_id'] } },
 ]
 async function opsTool(name: string, input: any, userId: string) {
   if (name === 'growth_status') return growthStatus(userId)
@@ -317,6 +328,16 @@ async function opsTool(name: string, input: any, userId: string) {
     const { watchList } = await import('./agent/_lib/watch')
     const w = await watchList(userId)
     return { needs_you: w.needs_you, sources: w.sources, clients: w.clients.map(c => ({ client: c.client, level: c.level, flags: (c.flags || []).filter((f: any) => f.level !== 'info').map((f: any) => `${f.level}: ${f.text}`).slice(0, 4), updated: c.updated_at })) }
+  }
+  if (name === 'task_questions') { const { taskQuestions } = await import('./agent/_lib/task-reconcile'); const q = await taskQuestions(userId); return q.length ? { questions: q } : { questions: [], note: 'No open questions.' } }
+  if (name === 'answer_task_question') { const { answerTaskQuestion } = await import('./agent/_lib/task-reconcile'); return answerTaskQuestion(userId, String(input?.id || ''), input?.answer === 'yes' ? 'yes' : 'no') }
+  if (name === 'reopen_task') { const { undoReconcile } = await import('./agent/_lib/task-reconcile'); return undoReconcile(userId, String(input?.task_id || '')) }
+  if (name === 'check_tasks') {
+    const { runReconcile } = await import('./agent/_lib/task-reconcile')
+    let ids: string[] | undefined
+    if (input?.client) { const c: any = await callTool(userId, 'find_client', { query: String(input.client) }); ids = c?.client?.id ? [c.client.id] : undefined }
+    const r = await runReconcile(userId, { apply: true, clientIds: ids, force: !!ids, budgetMs: 150_000, parallel: 4 })
+    return { closed: r.closed, merged: r.merged, updated: r.updated, questions: r.asked, checked: r.checked, left_for_later: r.left_for_next_run, changes: r.results.flatMap(x => x.decisions.filter((d: any) => d.action !== 'keep').map((d: any) => `${x.client}: ${d.action} "${d.task}" (${d.reason})${d.question ? ` Q: ${d.question}` : ''}`)).slice(0, 40), errors: r.errors }
   }
   if (name === 'search_email') return searchEmail(userId, String(input?.query || ''), Number(input?.max) || 10)
   if (name === 'read_email_thread') return readEmailThread(userId, String(input?.thread_id || ''))

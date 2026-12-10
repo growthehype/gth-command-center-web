@@ -44,7 +44,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       for (const userId of [...new Set((integ || []).map(r => r.user_id))]) {
         const r = await runReconcile(userId, { apply: body.apply !== false, clientIds: Array.isArray(body.clientIds) ? body.clientIds.map(String) : undefined, force: !!body.force, budgetMs: 270_000, parallel: Number(body.parallel) || 4 })
         if (r.applied && (r.closed + r.merged + r.asked) > 0) {
-          const lines = r.results.flatMap(x => x.decisions.filter((d: any) => d.action !== 'update').map((d: any) => `${x.client}: ${d.action === 'done' ? 'closed' : d.action === 'duplicate' ? 'merged' : 'question'} "${d.task}"${d.action === 'ask' ? ` (${d.question})` : ''}`))
+          const lines = r.results.flatMap(x => x.decisions.filter((d: any) => ['done', 'duplicate', 'ask'].includes(d.action)).map((d: any) => `${x.client}: ${d.action === 'done' ? 'closed' : d.action === 'duplicate' ? 'merged' : 'question'} "${d.task}"${d.action === 'ask' ? ` (${d.question})` : ''}`))
           await addEvent(userId, { kind: 'tasks', source_id: `reconcile:${r.run_id}`, title: `Task check: ${r.closed} done, ${r.merged} duplicates merged${r.asked ? `, ${r.asked} question${r.asked === 1 ? '' : 's'} for you` : ''}`, body: lines.join('\n').slice(0, 3800), push: false })
         }
         out.push(body.verbose ? r : { ...r, results: r.results.map(x => ({ client: x.client, skipped: x.skipped, closed: x.closed, merged: x.merged, updated: x.updated, asked: x.asked })) })

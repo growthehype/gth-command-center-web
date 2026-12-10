@@ -60,7 +60,9 @@ const PROMPT = `You keep Omar's task list true. Omar runs Grow The Hype, a creat
 - duplicate: another open task covers the same thing. Keep the clearer, more current one (usually the one with the later due date or more detail) and mark the other as duplicate_of it. Several "waiting on" tasks about the same reply are duplicates.
 - update: still open, but the name or date is wrong now (for example the date passed because the meeting moved, and the evidence gives the new date). Only change what the evidence supports.
 - ask: you genuinely cannot tell and Omar can answer in one word. Use it for old tasks with no evidence either way that look stale, e.g. "Did you set up the GTH AWS account?". Do not ask about tasks with a future date that are clearly planned work.
-- keep: still open, or not enough evidence. When in doubt, keep.
+- keep: still open, or not enough evidence.
+
+Be thorough: Omar's assistant reads this list aloud, so stale and doubled items make it wrong. Look hard for duplicates: tasks about the same access, the same reply, the same meeting or the same decision are duplicates even when worded differently (for example "Confirm Meta access from Melody" and "Confirm Meta, Google, Shopify and website access items"). A task that is part of a bigger task already finished is done too. For a task older than a week with no due date or a past due date and no evidence either way, ask rather than keep, unless it is clearly long-running planned work.
 
 Rules: never mark done on a guess or because a task is old. Evidence must be dated after the task was created (or the same day), except an invoice or email that the task itself refers to. Tasks with future due dates for planned reviews or check-ins stay open. Never invent facts. Reasons are one short sentence in plain Canadian English, no dashes.`
 
@@ -96,6 +98,11 @@ async function gather(userId: string, c: any, tasks: Task[], shared: Shared) {
   if (terms.length) queries.push(`{${terms.map(t => `from:${t} to:${t} cc:${t}`).join(' ')}} after:${since.replace(/-/g, '/')}`)
   const shortName = c.name.replace(/\b(ltd|inc|llp|corp|centre|center|the)\b\.?/gi, '').trim()
   queries.push(`"${shortName}" after:${since.replace(/-/g, '/')} -category:promotions -category:social`)
+  // People named in the tasks (a videographer, an assistant) who may not be in the CRM
+  const NOT_PEOPLE = /^(Google|Meta|Shopify|Netlify|Instagram|Facebook|Gmail|Webflow|Square|Kroll|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|January|February|March|April|May|June|July|August|September|October|November|December|The|Our|Their|Them|His|Her|Healthy|Omar|Netlify|Analytics|Search|Ads|Tag|GTH|AWS|SES|HIA|DNS|GA4|PDF|LLP|Inc|Ltd|Canada|Edmonton|Jan|Feb|Dec|Nov)$/
+  const people = new Set<string>()
+  for (const t of tasks) for (const m of t.text.matchAll(/\b(?:with|to|from|on|for|by|Ask|ask|Tell|tell|Call|call|Email|email|Text|text|Remind|remind)\s+(?:Dr\.\s+)?([A-Z][a-z]{2,}|[A-Z]{2,3})\b/g)) if (!NOT_PEOPLE.test(m[1]) && !c.name.includes(m[1])) people.add(m[1])
+  for (const n of [...people].slice(0, 6)) queries.push(`{from:${n} to:${n}} after:${since.replace(/-/g, '/')}`)
   const seen = new Map<string, MessageMeta>()
   for (const q of queries) {
     const ms = await searchMessageMeta(userId, q, 45).catch(() => [] as MessageMeta[])
@@ -184,7 +191,7 @@ export async function reconcileClient(userId: string, clientId: string, opts: { 
   const evIds = new Map(ev.map(e => [e.id, e]))
   const taskLines = tasks.map((t, i) => `T${i + 1} (made ${dayOf(t.created_at)}${t.due_date ? `, due ${t.due_date}` : ''}${(t.tags || '').includes('waiting') ? ', WAITING ON THEM' : ''}${saidNo.has(t.id) ? ', Omar confirmed still open' : ''}): ${t.text}${t.description ? `\n   detail: ${clean(t.description).slice(0, 320)}` : ''}`).join('\n')
   const r = await askClaude({
-    systemPrompt: PROMPT, tier: 'write', maxTokens: 6000, tools: [TOOL],
+    systemPrompt: PROMPT, tier: 'write', maxTokens: 9000, tools: [TOOL],
     messages: [{ role: 'user', content: `Today is ${todayLocal()} (Edmonton).\nClient: ${c.name} (status ${c.status}${c.contact ? `, contact ${c.contact}` : ''})\n\nOPEN TASKS\n${taskLines}\n\nEVIDENCE (oldest first)\n${ev.map(e => `${e.id} ${e.text}`).join('\n') || '(none found)'}` }],
   })
   const decisions: any[] = extractToolUse(r)?.input?.decisions || []
@@ -246,7 +253,7 @@ export async function reconcileClient(userId: string, clientId: string, opts: { 
       if (opts.apply) await sb.from('task_questions').insert({ user_id: userId, client_id: clientId, task_id: t.id, question: q, on_yes: { done: true } })
       out.asked++
       await log(t, 'ask', reason, evText, { question: q }, opts.apply)
-    } else { out.kept++; continue }
+    } else { out.kept++; out.decisions.push({ task: t.text, action: 'keep', reason }); continue }
     out.decisions.push(view)
   }
   if (opts.apply) await sb.from('task_reconcile_state').upsert({ user_id: userId, client_id: clientId, fingerprint, checked_at: now })
