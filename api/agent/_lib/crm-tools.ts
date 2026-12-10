@@ -433,7 +433,7 @@ async function getOverview(userId: string) {
   const [{ data: tasks }, { data: projects }, { data: invoices }, { data: plans }, { data: acts }, { data: cls }, { data: qs }, { data: checked }] = await Promise.all([
     sb.from('tasks').select('id, text, due_date, priority, client_id, tags').eq('user_id', userId).eq('done', false).order('due_date', { ascending: true, nullsFirst: false }).limit(300),
     sb.from('projects').select('id, title, status, due_date, client_id').eq('user_id', userId).neq('status', 'done').limit(40),
-    sb.from('invoices').select('id, num, amount, status, due_date, sent_date, client_id').eq('user_id', userId).in('status', ['draft', 'sent', 'overdue']).order('due_date').limit(40),
+    sb.from('invoices').select('id, num, amount, status, due_date, sent_date, client_id, notes').eq('user_id', userId).in('status', ['draft', 'sent', 'overdue']).order('due_date').limit(40),
     sb.from('hosting_plans').select('client_id, cadence, amount, next_date, notice_days, verified, status').eq('user_id', userId).eq('status', 'active'),
     sb.from('activity_log').select('description, timestamp').eq('user_id', userId).order('timestamp', { ascending: false }).limit(10),
     sb.from('clients').select('id, status').eq('user_id', userId),
@@ -448,11 +448,13 @@ async function getOverview(userId: string) {
   const soon = addDays(t, 7)
   const sendOn = (p: any) => p.cadence === 'yearly' ? addDays(p.next_date, -p.notice_days) : p.next_date
   const overdue = open.filter(x => x.due_date && x.due_date < t)
+  const hostingOf = (i: any) => { try { const n = typeof i.notes === 'string' ? JSON.parse(i.notes) : i.notes; return n?.hosting_plan_id ? String(n.hosting_period || 'next period') : '' } catch { return '' } }
   return {
     today: t,
     tasks_checked_against_email: checked?.[0]?.checked_at ? `Every open task was last checked against Gmail, invoices and the calendar at ${new Date(checked[0].checked_at).toLocaleString('en-CA', { timeZone: 'America/Edmonton', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : 'not checked yet',
     invoices_unpaid: (invoices || []).filter(i => i.status !== 'draft').map(i => ({ num: i.num, total: money(i.amount), sent: i.sent_date || null, due: i.due_date, client: names.get(i.client_id) || null, overdue: !!i.due_date && i.due_date < t })),
-    invoices_draft_not_sent: (invoices || []).filter(i => i.status === 'draft').map(i => ({ num: i.num, total: money(i.amount), client: names.get(i.client_id) || null })),
+    invoices_draft_not_sent: (invoices || []).filter(i => i.status === 'draft' && !hostingOf(i)).map(i => ({ num: i.num, total: money(i.amount), client: names.get(i.client_id) || null, due: i.due_date || null })),
+    hosting_invoices_scheduled: (invoices || []).filter(i => i.status === 'draft' && hostingOf(i)).map(i => ({ num: i.num, total: money(i.amount), client: names.get(i.client_id) || null, for_period_starting: hostingOf(i), note: 'Goes out on the hosting schedule; not late' })),
     hosting_next_14_days: (plans || []).filter(p => sendOn(p) <= addDays(t, 14)).map(p => ({ client: names.get(p.client_id), cadence: p.cadence, sends: sendOn(p), amount_before_gst: money(p.amount), needs_first_approval: !p.verified })),
     questions_for_omar: (qs || []).map((q: any) => ({ id: q.id, client: names.get(q.client_id) || null, question: q.question })),
     due_today: open.filter(x => x.due_date === t).map(task),
