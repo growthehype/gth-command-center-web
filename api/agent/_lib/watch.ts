@@ -14,6 +14,7 @@ const FREE = /^(gmail|googlemail|hotmail|outlook|live|yahoo|icloud|me|msn|shaw|t
 const money = (n: number) => '$' + Number(n || 0).toLocaleString('en-CA', { maximumFractionDigits: 0 })
 const pct = (now: number, prev: number) => prev > 0 ? Math.round(((now - prev) / prev) * 100) : null
 const r2 = (n: number) => Math.round(n * 100) / 100
+const addDaysLocal = (d: string, n: number) => { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10) }
 const short = (iso: string) => new Date(iso).toLocaleDateString('en-CA', { timeZone: TZ, weekday: 'short', month: 'short', day: 'numeric' })
 const GENERIC = new Set(['the', 'and', 'inc', 'ltd', 'llp', 'corp', 'group', 'centre', 'center', 'services', 'solutions', 'company', 'property', 'management', 'professional', 'corporation', 'health', 'dental', 'clinic', 'edmonton', 'collective', 'integration', 'financial', 'consulting'])
 
@@ -218,14 +219,22 @@ export async function buildWatch(userId: string, c: ClientRow, shared: Shared) {
       const { getThreadMeta } = await import('./gmail-server')
       const t = await getThreadMeta(userId, last.threadId).catch(() => null)
       const answered = (t || []).some(m => m.labelIds.includes('SENT') && !m.labelIds.includes('DRAFT') && m.internalDate > last.internalDate)
-      if (!answered && age >= 1) flags.push({ level: age >= 2 ? 'red' : 'amber', area: 'Email', text: `${data.email.their_last.from} emailed ${data.email.their_last.when} ("${last.subject.slice(0, 60)}") and hasn't had a reply` })
-      data.email.unanswered = !answered
+      // Only a message that asks for something needs an answer ("Approved!" or "I'll do it tomorrow" doesn't)
+      const own = String(last.snippet || '').replace(/&#39;/g, "'").split(/\bFrom:|\bOn \w{3}, |\bSent:|-----/)[0]
+      const asks = /\?|could you|can you|would you|please|let me know|thoughts|when (can|will|is)|any update/i.test(own)
+      if (!answered && !asks) data.email.closing_note = true
+      if (!answered && asks && age >= 1) flags.push({ level: age >= 2 ? 'red' : 'amber', area: 'Email', text: `${data.email.their_last.from} emailed ${data.email.their_last.when} ("${last.subject.slice(0, 60)}") and hasn't had a reply` })
+      data.email.unanswered = !answered && asks
     }
   }
 
   // Calendar: next meeting with them
   const next = shared.events.find(e => (!!id.key && e.title.toLowerCase().includes(id.key)) || e.attendees?.some((a: string) => id.domains.includes(a.split('@')[1] || '') || id.emails.includes(a)))
-  if (next) data.next_meeting = { title: next.title, when: next.when }
+  if (next) {
+    const nd = next.date || ''
+    const rel = nd === today ? 'today' : nd === addDaysLocal(today, 1) ? 'tomorrow' : ''
+    data.next_meeting = { title: next.title, when: rel ? `${rel} (${next.when})` : next.when }
+  }
 
   if (notes.length) data.not_connected = notes
   const order = { red: 0, amber: 1, good: 3, info: 4 } as const
