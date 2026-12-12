@@ -172,7 +172,7 @@ async function transcribe(userId: string, b: any) {
     }
     const t = await r.text().catch(() => '')
     last = `${r.status} ${t.slice(0, 200)}`
-    if (r.status === 401) return { status: 400, body: { error: 'ElevenLabs rejected the key, so I could not transcribe that.' } }
+    if (r.status === 401) return { status: 400, body: { error: /permission|scope|speech_to_text/i.test(t) ? 'Your ElevenLabs key is not allowed to transcribe. In ElevenLabs, edit the API key and turn on Speech to Text.' : 'ElevenLabs rejected the key, so I could not transcribe that.', detail: t.slice(0, 200) } }
     if (/quota|credits|limit/i.test(t) && r.status !== 422) return { status: 402, body: { error: 'ElevenLabs is out of transcription credits. Switch off accurate phone listening in settings for now.' } }
   }
   console.error('transcribe failed', last)
@@ -549,7 +549,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (!r.ok) return res.status(200).json({ ok: false, error: `tts ${r.status}` })
       const t0 = Date.now()
       const out = await transcribe(user.id, { audio: Buffer.from(await r.arrayBuffer()).toString('base64'), mime: 'audio/mpeg' })
-      return res.status(200).json({ ok: out.status === 200, said: say, heard: (out.body as any).text, error: (out.body as any).error, took_ms: Date.now() - t0 })
+      return res.status(200).json({ ok: out.status === 200, said: say, heard: (out.body as any).text, error: (out.body as any).error, detail: (out.body as any).detail, took_ms: Date.now() - t0 })
     } catch (e: any) { return res.status(500).json({ error: String(e?.message || e).slice(0, 200) }) }
   }
   if (agentToken && b.mode === 'pulse') {
