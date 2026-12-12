@@ -1,3 +1,4 @@
+import { IS_TOUCH_DEVICE } from './device'
 // Which microphone the CRM listens through. Browsers use the system default unless
 // told otherwise, which is often a webcam mic. Omar can pick one in Jarvis settings;
 // until he does, a proper mic (a HyperX, a headset, a USB mic) wins over a webcam.
@@ -50,7 +51,7 @@ export async function openMic(extra: MediaTrackConstraints = {}): Promise<MediaS
  * through a specific mic track; older browsers ignore it and use the default mic.
  * Returns a function that releases the mic.
  */
-const PHONE = typeof navigator !== 'undefined' && (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || ((navigator as any).maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)))
+const PHONE = IS_TOUCH_DEVICE
 
 export async function startRecognition(rec: any, track?: MediaStreamTrack | null): Promise<() => void> {
   let own: MediaStream | null = null

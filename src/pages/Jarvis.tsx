@@ -7,6 +7,7 @@ import { Mic, X, Settings2, Square, ArrowUp, Check, KeyRound, Radio, LayoutGrid,
 import { supabase } from '@/lib/supabase'
 import { useAppStore } from '@/lib/store'
 import { primeSpeech, listen, canListen, type ListenHandle } from '@/lib/voice'
+import { IS_TOUCH_DEVICE } from '@/lib/device'
 import { recordListen, canRecord, primeRecorder } from '@/lib/record-listen'
 import { listMics, chosenMicId, savedMicId, saveMicId, openMic, type Mic as MicDevice } from '@/lib/mic'
 import { speakJarvis, stopJarvis, primeAudio, voiceLevel, startWake, resetVoiceProblems, setVoiceEconomy, JARVIS_VOICES, savedJarvisVoice, saveJarvisVoice, type WakeHandle, type VoiceProblem } from '@/lib/jarvis-audio'
@@ -48,7 +49,7 @@ type VoiceStatus = { configured: boolean; ok?: boolean; tier?: string | null; us
 // Each device keeps its own Jarvis settings, with defaults that suit it: the computer
 // listens for "Hey Jarvis"; the phone uses the mic button (Android beeps on every
 // always-listening restart and only hears while the screen is on).
-const IS_PHONE = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
+const IS_PHONE = IS_TOUCH_DEVICE
 const PREF = IS_PHONE ? 'gth_jarvis_prefs_phone_v1' : 'gth_jarvis_prefs_v2'
 // Jarvis only talks when spoken to: alerts show on screen and go to the bell, silently
 const DEFAULT_PREFS = { wake: !IS_PHONE, followUp: true, economy: false, speakAlerts2: false, briefings: true }
@@ -86,7 +87,7 @@ const CLOSER_REPLIES = ['Anytime, sir.', "You're welcome. I'll be here.", 'Very 
 /** Daily routines (Snax and Opie) show as one line, not five rows. */
 const isRoutine = (t: string) => /^(snax|opie)\b/i.test(t || '')
 /** Phones (Android especially) let only one thing use the mic at a time, so the sound meter stays off there. */
-const MOBILE = typeof navigator !== 'undefined' && (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || ((navigator as any).maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)))
+const MOBILE = IS_TOUCH_DEVICE
 // Phones record the question and transcribe it on the server (far more reliable than the
 // phone browser's own speech recognition). Settings can switch back to the browser's.
 const PHONE_LISTEN_KEY = 'gth_phone_listen'
