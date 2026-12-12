@@ -7,6 +7,7 @@ import { Mic, X, Settings2, Square, ArrowUp, Check, KeyRound, Radio, LayoutGrid,
 import { supabase } from '@/lib/supabase'
 import { useAppStore } from '@/lib/store'
 import { primeSpeech, listen, canListen, type ListenHandle } from '@/lib/voice'
+import { recordListen, canRecord, primeRecorder } from '@/lib/record-listen'
 import { listMics, chosenMicId, savedMicId, saveMicId, openMic, type Mic as MicDevice } from '@/lib/mic'
 import { speakJarvis, stopJarvis, primeAudio, voiceLevel, startWake, resetVoiceProblems, setVoiceEconomy, JARVIS_VOICES, savedJarvisVoice, saveJarvisVoice, type WakeHandle, type VoiceProblem } from '@/lib/jarvis-audio'
 import Reactor, { type ReactorState } from '@/components/jarvis/Reactor'
@@ -86,6 +87,11 @@ const CLOSER_REPLIES = ['Anytime, sir.', "You're welcome. I'll be here.", 'Very 
 const isRoutine = (t: string) => /^(snax|opie)\b/i.test(t || '')
 /** Phones (Android especially) let only one thing use the mic at a time, so the sound meter stays off there. */
 const MOBILE = typeof navigator !== 'undefined' && (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || ((navigator as any).maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)))
+// Phones record the question and transcribe it on the server (far more reliable than the
+// phone browser's own speech recognition). Settings can switch back to the browser's.
+const PHONE_LISTEN_KEY = 'gth_phone_listen'
+const phoneListenPref = () => { try { return localStorage.getItem(PHONE_LISTEN_KEY) || 'accurate' } catch { return 'accurate' } }
+function phoneListening() { return canRecord() && ((MOBILE && phoneListenPref() !== 'browser') || !canListen()) }
 const SHORT_ROLE: Record<string, string> = { fatima: 'Executive Assistant', amara: 'Finance Director', carlos: 'Creative Director', leo: 'Business Development', nia: 'Communications', kenji: 'Technical Director', zara: 'Account Director', iris: 'Director of Quality' }
 const SUGGESTIONS = ['Recap today', 'Are the Oilers playing tonight?', 'Play some Drake', "What's on my calendar today?", "What's outstanding today?", 'Break down revenue for the last 60 days', "What's our MRR?", 'What did the team do this week?']
 const PROBLEM: Record<string, string> = {
@@ -475,7 +481,7 @@ export default function Jarvis() {
       if (my === reqRef.current && prefsRef.current.followUp && asked) window.setTimeout(() => {
         if (stateRef.current !== 'idle' || my !== reqRef.current) return
         // With "Hey Jarvis" on, reopen that listener for a reply; without it, open the mic directly
-        if (wakeRef.current) wakeRef.current.arm(7000); else if (canListen() && audioOk.current) pushToTalkRef.current?.(true)
+        if (wakeRef.current) wakeRef.current.arm(7000); else if ((canListen() || phoneListening()) && audioOk.current) pushToTalkRef.current?.(true)
       }, 350)
     } catch (e: any) {
       if (my !== reqRef.current) return
@@ -664,14 +670,22 @@ export default function Jarvis() {
 
   const pushToTalk = (followUp = false) => {
     if (!followUp && state === 'listening') { listenRef.current?.stop(true); return }
-    if (!canListen()) { setNote('Voice input needs Chrome, Edge or Safari. Type below instead.'); return }
+    const phone = phoneListening()
+    if (!phone && !canListen()) { setNote('Voice input needs Chrome, Edge or Safari. Type below instead.'); return }
     stopJarvis(); reqRef.current++
     wakeRef.current?.pause()
-    primeAudio(); primeSpeech()
+    primeAudio(); primeSpeech(); primeRecorder()
     setError(''); setHeard(''); setState('listening')
     // Phones need a moment to hand the mic over from the "Hey Jarvis" listener
     const my = reqRef.current
-    const begin = () => { if (my !== reqRef.current) return; listenRef.current = listen({
+    const begin = () => { if (my !== reqRef.current) return; listenRef.current = phone ? recordListen({
+      onUpdate: () => {},
+      onLevel: v => { micLevel.current = v; micAt.current = Date.now() },
+      onCaptured: () => { if (my === reqRef.current) { setHeard('…'); setState('thinking') } },
+      onDone: t => { listenRef.current = null; if (my !== reqRef.current) return; if (t) ask(t); else { setHeard(''); backToIdle() } },
+      onError: m => { listenRef.current = null; if (my !== reqRef.current) return; setHeard(''); setError(m); backToIdle() },
+      transcribe: async (audio, mime) => (await api({ mode: 'transcribe', audio, mime })).text || '',
+    }) : listen({
       onUpdate: t => setHeard(t),
       onDone: t => { listenRef.current = null; if (t) ask(t); else backToIdle() },
       onError: m => { listenRef.current = null; setError(m); backToIdle() },
@@ -1105,6 +1119,9 @@ export default function Jarvis() {
       {settings && (
         <div className="jv-settings" role="dialog" aria-label="Jarvis settings">
           <div className="jv-set-head"><span>Settings</span><button className="jv-icon" onClick={() => setSettings(false)} aria-label="Close settings"><X size={15} /></button></div>
+          {MOBILE && canRecord() && (
+            <label className="jv-toggle"><input type="checkbox" defaultChecked={phoneListenPref() !== 'browser'} onChange={e => { try { localStorage.setItem(PHONE_LISTEN_KEY, e.target.checked ? 'accurate' : 'browser') } catch { /* private mode */ } }} /><span>Accurate phone listening: records your question and transcribes it with ElevenLabs (better with names, works from the home screen app)</span></label>
+          )}
           <h4><Mic size={12} /> Microphone</h4>
           {mics.length > 0 ? (
             <ul className="jv-voices">

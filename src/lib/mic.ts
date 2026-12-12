@@ -50,9 +50,14 @@ export async function openMic(extra: MediaTrackConstraints = {}): Promise<MediaS
  * through a specific mic track; older browsers ignore it and use the default mic.
  * Returns a function that releases the mic.
  */
+const PHONE = typeof navigator !== 'undefined' && (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || ((navigator as any).maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)))
+
 export async function startRecognition(rec: any, track?: MediaStreamTrack | null): Promise<() => void> {
   let own: MediaStream | null = null
   let t = track && track.readyState === 'live' ? track : null
+  // Phones: start right away, inside the tap (iPhone refuses to listen if we wait for anything first),
+  // and leave the mic choice to the phone (one mic, or whatever is plugged in)
+  if (PHONE && !t) { rec.start(); return () => {} }
   if (!t) {
     try { if (await chosenMicId()) { own = await openMic({ echoCancellation: true, noiseSuppression: true }); t = own.getAudioTracks()[0] || null } }
     catch { t = null }

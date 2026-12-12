@@ -148,7 +148,9 @@ export function listen(opts: { onUpdate: (text: string, msLeft: number) => void;
   }
 
   let langNow = 'en-CA'
+  let sessions = 0
   const start = () => {
+    sessions++
     rec = new SR()
     rec.lang = langNow
     rec.continuous = true
@@ -171,6 +173,8 @@ export function listen(opts: { onUpdate: (text: string, msLeft: number) => void;
     }
     rec.onerror = (e: any) => {
       if (e?.error === 'language-not-supported') langNow = 'en-US'
+      // A phone that refuses the automatic restart (not a fresh tap): send what was heard instead of an error
+      if ((e?.error === 'not-allowed' || e?.error === 'service-not-allowed') && sessions > 1) { finish(true); return }
       if (e?.error === 'not-allowed' || e?.error === 'service-not-allowed') { finished = true; if (tick) clearInterval(tick); opts.onError('Allow microphone access for this site, then tap the mic again.'); return }
       // 'no-speech' and 'aborted' are handled by our own timers
     }

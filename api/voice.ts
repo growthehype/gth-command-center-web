@@ -130,6 +130,55 @@ async function voiceKey(): Promise<string> {
   const { data } = await getAdminClient().rpc('voice_key_get')
   return typeof data === 'string' ? data : ''
 }
+// Phone listening: the recorded question is transcribed by ElevenLabs Scribe, primed with
+// client and contact names so "Tetz Powell" and "Lemarchand" come through spelled right.
+let termCache: { at: number; terms: string[] } | null = null
+async function keyterms(userId: string): Promise<string[]> {
+  if (termCache && Date.now() - termCache.at < 10 * 60_000) return termCache.terms
+  const sb = getAdminClient()
+  const [{ data: cl }, { data: ct }] = await Promise.all([
+    sb.from('clients').select('name').eq('user_id', userId).in('status', ['active', 'prospect', 'paused']).limit(60),
+    sb.from('contacts').select('name').eq('user_id', userId).limit(80),
+  ])
+  const clean = (t: string) => t.replace(/[<>{}\[\]\\]/g, '').replace(/\(.*?\)/g, '').replace(/\s+/g, ' ').trim()
+  const set = new Set<string>(['Jarvis', 'Grow The Hype', 'Netlify', 'Supabase'])
+  for (const c of cl || []) { const t = clean(c.name); if (t && t.length <= 50 && t.split(' ').length <= 5) set.add(t) }
+  for (const c of ct || []) { const t = clean(c.name); if (t && t.length <= 50 && t.split(' ').length <= 5) set.add(t) }
+  termCache = { at: Date.now(), terms: [...set].slice(0, 90) }
+  return termCache.terms
+}
+async function transcribe(userId: string, b: any) {
+  const key = await voiceKey()
+  if (!key) return { status: 412, body: { error: 'Add your ElevenLabs key in Jarvis settings to use phone listening.' } }
+  const mime = String(b.mime || 'audio/webm').split(';')[0].toLowerCase()
+  const audio = Buffer.from(String(b.audio || ''), 'base64')
+  if (audio.length < 1500) return { status: 200, body: { text: '' } }
+  if (audio.length > 4_000_000) return { status: 413, body: { error: 'That recording was too long. Keep it under 45 seconds.' } }
+  const ext = /mp4|m4a|aac/.test(mime) ? 'm4a' : /ogg/.test(mime) ? 'ogg' : /wav/.test(mime) ? 'wav' : /mpeg|mp3/.test(mime) ? 'mp3' : 'webm'
+  const terms = await keyterms(userId).catch(() => [] as string[])
+  let last = ''
+  for (const [model, withTerms] of [['scribe_v2', true], ['scribe_v2', false], ['scribe_v1', false]] as const) {
+    if (withTerms && !terms.length) continue
+    const fd = new FormData()
+    fd.append('model_id', model)
+    fd.append('language_code', 'en')
+    fd.append('tag_audio_events', 'false')
+    if (withTerms) for (const t of terms) fd.append('keyterms', t)
+    fd.append('file', new Blob([audio], { type: mime }), `question.${ext}`)
+    const r = await fetch('https://api.elevenlabs.io/v1/speech-to-text', { method: 'POST', headers: { 'xi-api-key': key }, body: fd })
+    if (r.ok) {
+      const j: any = await r.json().catch(() => ({}))
+      return { status: 200, body: { text: String(j.text || '').replace(/\s+/g, ' ').trim() } }
+    }
+    const t = await r.text().catch(() => '')
+    last = `${r.status} ${t.slice(0, 200)}`
+    if (r.status === 401) return { status: 400, body: { error: 'ElevenLabs rejected the key, so I could not transcribe that.' } }
+    if (/quota|credits|limit/i.test(t) && r.status !== 422) return { status: 402, body: { error: 'ElevenLabs is out of transcription credits. Switch off accurate phone listening in settings for now.' } }
+  }
+  console.error('transcribe failed', last)
+  return { status: 502, body: { error: 'Could not transcribe that. Try again.' } }
+}
+
 async function tts(res: VercelResponse, b: any) {
   const key = await voiceKey()
   if (!key) return res.status(412).json({ error: 'no_key' })
@@ -490,6 +539,19 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (b.mode === 'selftest') {
     try { return res.status(200).json(await runSelfTest(user.id, { iris: b.iris !== false })) } catch (e: any) { return res.status(500).json({ error: String(e?.message || e).slice(0, 200) }) }
   }
+  // Check phone listening end to end: speak a sentence with ElevenLabs, then transcribe it
+  if (agentToken && b.mode === 'stt_selftest') {
+    try {
+      const key = await voiceKey()
+      if (!key) return res.status(200).json({ ok: false, error: 'no key' })
+      const say = String(b.text || 'Hey Jarvis, what is outstanding with Tetz Powell and Lemarchand today?').slice(0, 200)
+      const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${DEFAULT_VOICE}?output_format=mp3_22050_32`, { method: 'POST', headers: { 'xi-api-key': key, 'Content-Type': 'application/json', Accept: 'audio/mpeg' }, body: JSON.stringify({ text: say, model_id: 'eleven_turbo_v2_5' }) })
+      if (!r.ok) return res.status(200).json({ ok: false, error: `tts ${r.status}` })
+      const t0 = Date.now()
+      const out = await transcribe(user.id, { audio: Buffer.from(await r.arrayBuffer()).toString('base64'), mime: 'audio/mpeg' })
+      return res.status(200).json({ ok: out.status === 200, said: say, heard: (out.body as any).text, error: (out.body as any).error, took_ms: Date.now() - t0 })
+    } catch (e: any) { return res.status(500).json({ error: String(e?.message || e).slice(0, 200) }) }
+  }
   if (agentToken && b.mode === 'pulse') {
     try { return res.status(200).json(await runPulse(user.id)) } catch (e: any) { return res.status(500).json({ error: String(e?.message || e).slice(0, 200) }) }
   }
@@ -551,10 +613,17 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return res.status(200).json(await decideFollowUps(user.id, ids as any, b.decision === 'skip' ? 'skip' : 'send'))
       }
       // The ElevenLabs key is Omar's: only the account that owns the agency inbox may use or change it
-      const voiceModes = ['tts', 'voice_status', 'set_key', 'music_search', 'music_status', 'set_music_key', 'integrations_status', 'set_integration_key', 'yahoo_app', 'yahoo_auth']
+      const voiceModes = ['transcribe', 'tts', 'voice_status', 'set_key', 'music_search', 'music_status', 'set_music_key', 'integrations_status', 'set_integration_key', 'yahoo_app', 'yahoo_auth']
       if (voiceModes.includes(b.mode)) {
         const { data: owner } = await getAdminClient().from('integrations').select('user_id').eq('provider', 'gmail').limit(1).maybeSingle()
         if (!owner || owner.user_id !== user.id) return res.status(403).json({ error: 'not_owner' })
+      }
+      if (b.mode === 'transcribe') {
+        const t = await checkRateLimit(user.id, 'stt', 600)
+        if (!t.allowed) return res.status(429).json({ error: 'Daily listening limit reached. Type instead.' })
+        await incrementCounter(user.id, 'stt')
+        const out = await transcribe(user.id, b)
+        return res.status(out.status).json(out.body)
       }
       if (b.mode === 'tts') {
         const t = await checkRateLimit(user.id, 'tts', 800)
