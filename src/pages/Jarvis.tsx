@@ -43,7 +43,7 @@ type FollowUp = { id: string; kind: 'client' | 'lead'; client?: string; lead?: s
 type JEvent = { id: string; kind: string; title: string; body: string | null; data: any; created_at: string; seen_at: string | null }
 type Game = { id?: number; date: string; when: string; start: string; state: string; home: boolean; opponent: string; opponent_abbrev: string; us: number | null; them: number | null; result: string | null; tv: string[]; venue?: string; us_abbrev?: string; us_logo?: string; opp_logo?: string; live?: { period: string; clock: string } | null }
 type Turn = { role: 'user' | 'assistant'; content: string }
-type VoiceStatus = { configured: boolean; ok?: boolean; tier?: string | null; used?: number | null; limit?: number | null; from_env?: boolean } | null
+type VoiceStatus = { configured: boolean; ok?: boolean; tier?: string | null; used?: number | null; limit?: number | null; from_env?: boolean; stt?: boolean } | null
 
 // Each device keeps its own Jarvis settings, with defaults that suit it: the computer
 // listens for "Hey Jarvis"; the phone uses the mic button (Android beeps on every
@@ -91,7 +91,9 @@ const MOBILE = typeof navigator !== 'undefined' && (/Android|iPhone|iPad|iPod|Mo
 // phone browser's own speech recognition). Settings can switch back to the browser's.
 const PHONE_LISTEN_KEY = 'gth_phone_listen'
 const phoneListenPref = () => { try { return localStorage.getItem(PHONE_LISTEN_KEY) || 'accurate' } catch { return 'accurate' } }
-function phoneListening() { return canRecord() && ((MOBILE && phoneListenPref() !== 'browser') || !canListen()) }
+// null until the server says whether the ElevenLabs key may transcribe; false falls back to the browser
+let sttOk: boolean | null = null
+function phoneListening() { return canRecord() && sttOk !== false && ((MOBILE && phoneListenPref() !== 'browser') || !canListen()) }
 const SHORT_ROLE: Record<string, string> = { fatima: 'Executive Assistant', amara: 'Finance Director', carlos: 'Creative Director', leo: 'Business Development', nia: 'Communications', kenji: 'Technical Director', zara: 'Account Director', iris: 'Director of Quality' }
 const SUGGESTIONS = ['Recap today', 'Are the Oilers playing tonight?', 'Play some Drake', "What's on my calendar today?", "What's outstanding today?", 'Break down revenue for the last 60 days', "What's our MRR?", 'What did the team do this week?']
 const PROBLEM: Record<string, string> = {
@@ -311,6 +313,7 @@ export default function Jarvis() {
     try { await api({ mode: 'set_goal', monthly_revenue: n }); setGoalInput(''); loadHud() } catch (e: any) { setError(e.message) }
   }
   useEffect(() => { const t = setInterval(() => setClock(new Date()), 1000); return () => clearInterval(t) }, [])
+  useEffect(() => { if (vstatus) sttOk = vstatus.configured ? vstatus.stt !== false : false }, [vstatus])
   useEffect(() => { api({ mode: 'voice_status' }).then(setVstatus).catch(() => setVstatus(null)); api({ mode: 'music_status' }).then(setMstatus).catch(() => setMstatus(null)); api({ mode: 'integrations_status' }).then(setInteg).catch(() => setInteg(null)) }, [])
   // Game days: NFL every 30 seconds while games are on (or the board is open), otherwise every 5 minutes; UFC every 2 minutes during a card
   useEffect(() => {
@@ -683,7 +686,7 @@ export default function Jarvis() {
       onLevel: v => { micLevel.current = v; micAt.current = Date.now() },
       onCaptured: () => { if (my === reqRef.current) { setHeard('…'); setState('thinking') } },
       onDone: t => { listenRef.current = null; if (my !== reqRef.current) return; if (t) ask(t); else { setHeard(''); backToIdle() } },
-      onError: m => { listenRef.current = null; if (my !== reqRef.current) return; setHeard(''); setError(m); backToIdle() },
+      onError: m => { listenRef.current = null; if (/not allowed to transcribe|ElevenLabs key|transcription credits/i.test(m)) sttOk = false; if (my !== reqRef.current) return; setHeard(''); setError(m); backToIdle() },
       transcribe: async (audio, mime) => (await api({ mode: 'transcribe', audio, mime })).text || '',
     }) : listen({
       onUpdate: t => setHeard(t),
@@ -1122,6 +1125,7 @@ export default function Jarvis() {
           {MOBILE && canRecord() && (
             <label className="jv-toggle"><input type="checkbox" defaultChecked={phoneListenPref() !== 'browser'} onChange={e => { try { localStorage.setItem(PHONE_LISTEN_KEY, e.target.checked ? 'accurate' : 'browser') } catch { /* private mode */ } }} /><span>Accurate phone listening: records your question and transcribes it with ElevenLabs (better with names, works from the home screen app)</span></label>
           )}
+          {MOBILE && vstatus?.configured && vstatus.stt === false && <p className="jv-hint">Accurate listening is waiting on one ElevenLabs setting: in ElevenLabs, open Developers, API keys, edit this key and set Speech to Text to Access. Until then Jarvis uses the phone's own listening.</p>}
           <h4><Mic size={12} /> Microphone</h4>
           {mics.length > 0 ? (
             <ul className="jv-voices">

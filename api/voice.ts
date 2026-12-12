@@ -147,6 +147,21 @@ async function keyterms(userId: string): Promise<string[]> {
   termCache = { at: Date.now(), terms: [...set].slice(0, 90) }
   return termCache.terms
 }
+// Can this key transcribe? A quarter second of silence tells us (cached for a while)
+let sttProbe: { at: number; ok: boolean } | null = null
+async function sttReady(key: string) {
+  if (sttProbe && Date.now() - sttProbe.at < (sttProbe.ok ? 6 * 3600_000 : 5 * 60_000)) return sttProbe.ok
+  const n = 4000, buf = Buffer.alloc(44 + n * 2)
+  buf.write('RIFF', 0); buf.writeUInt32LE(36 + n * 2, 4); buf.write('WAVEfmt ', 8); buf.writeUInt32LE(16, 16); buf.writeUInt16LE(1, 20); buf.writeUInt16LE(1, 22)
+  buf.writeUInt32LE(16000, 24); buf.writeUInt32LE(32000, 28); buf.writeUInt16LE(2, 32); buf.writeUInt16LE(16, 34); buf.write('data', 36); buf.writeUInt32LE(n * 2, 40)
+  const fd = new FormData()
+  fd.append('model_id', 'scribe_v2'); fd.append('file', new Blob([buf], { type: 'audio/wav' }), 'probe.wav')
+  const r = await fetch('https://api.elevenlabs.io/v1/speech-to-text', { method: 'POST', headers: { 'xi-api-key': key }, body: fd }).catch(() => null)
+  const ok = !!r && r.status !== 401 && r.status !== 403
+  sttProbe = { at: Date.now(), ok }
+  return ok
+}
+
 async function transcribe(userId: string, b: any) {
   const key = await voiceKey()
   if (!key) return { status: 412, body: { error: 'Add your ElevenLabs key in Jarvis settings to use phone listening.' } }
@@ -167,11 +182,13 @@ async function transcribe(userId: string, b: any) {
     fd.append('file', new Blob([audio], { type: mime }), `question.${ext}`)
     const r = await fetch('https://api.elevenlabs.io/v1/speech-to-text', { method: 'POST', headers: { 'xi-api-key': key }, body: fd })
     if (r.ok) {
+      sttProbe = { at: Date.now(), ok: true }
       const j: any = await r.json().catch(() => ({}))
       return { status: 200, body: { text: String(j.text || '').replace(/\s+/g, ' ').trim() } }
     }
     const t = await r.text().catch(() => '')
     last = `${r.status} ${t.slice(0, 200)}`
+    if (r.status === 401) sttProbe = { at: Date.now(), ok: false }
     if (r.status === 401) return { status: 400, body: { error: /permission|scope|speech_to_text/i.test(t) ? 'Your ElevenLabs key is not allowed to transcribe. In ElevenLabs, edit the API key and turn on Speech to Text.' : 'ElevenLabs rejected the key, so I could not transcribe that.', detail: t.slice(0, 200) } }
     if (/quota|credits|limit/i.test(t) && r.status !== 422) return { status: 402, body: { error: 'ElevenLabs is out of transcription credits. Switch off accurate phone listening in settings for now.' } }
   }
@@ -548,8 +565,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${DEFAULT_VOICE}?output_format=mp3_22050_32`, { method: 'POST', headers: { 'xi-api-key': key, 'Content-Type': 'application/json', Accept: 'audio/mpeg' }, body: JSON.stringify({ text: say, model_id: 'eleven_turbo_v2_5' }) })
       if (!r.ok) return res.status(200).json({ ok: false, error: `tts ${r.status}` })
       const t0 = Date.now()
+      const probe = await sttReady(key)
       const out = await transcribe(user.id, { audio: Buffer.from(await r.arrayBuffer()).toString('base64'), mime: 'audio/mpeg' })
-      return res.status(200).json({ ok: out.status === 200, said: say, heard: (out.body as any).text, error: (out.body as any).error, detail: (out.body as any).detail, took_ms: Date.now() - t0 })
+      return res.status(200).json({ ok: out.status === 200, said: say, heard: (out.body as any).text, error: (out.body as any).error, detail: (out.body as any).detail, probe, took_ms: Date.now() - t0 })
     } catch (e: any) { return res.status(500).json({ error: String(e?.message || e).slice(0, 200) }) }
   }
   if (agentToken && b.mode === 'pulse') {
@@ -682,9 +700,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (b.mode === 'voice_status') {
         const key = await voiceKey()
         if (!key) return res.status(200).json({ configured: false })
-        const r = await fetch('https://api.elevenlabs.io/v1/user/subscription', { headers: { 'xi-api-key': key } })
+        const [r, stt] = await Promise.all([fetch('https://api.elevenlabs.io/v1/user/subscription', { headers: { 'xi-api-key': key } }), sttReady(key).catch(() => false)])
         const j: any = await r.json().catch(() => ({}))
-        return res.status(200).json({ configured: true, ok: r.ok, tier: j.tier || null, used: j.character_count ?? null, limit: j.character_limit ?? null, from_env: !!process.env.ELEVENLABS_API_KEY })
+        return res.status(200).json({ configured: true, ok: r.ok, tier: j.tier || null, used: j.character_count ?? null, limit: j.character_limit ?? null, from_env: !!process.env.ELEVENLABS_API_KEY, stt })
       }
       if (b.mode === 'set_key') {
         const k = String(b.key || '').trim()
