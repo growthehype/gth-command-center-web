@@ -7,6 +7,7 @@ import { Mic, X, Settings2, Square, ArrowUp, Check, KeyRound, Radio, LayoutGrid,
 import { supabase } from '@/lib/supabase'
 import { useAppStore } from '@/lib/store'
 import { primeSpeech, listen, canListen, type ListenHandle } from '@/lib/voice'
+import { listMics, chosenMicId, savedMicId, saveMicId, openMic, type Mic as MicDevice } from '@/lib/mic'
 import { speakJarvis, stopJarvis, primeAudio, voiceLevel, startWake, resetVoiceProblems, setVoiceEconomy, JARVIS_VOICES, savedJarvisVoice, saveJarvisVoice, type WakeHandle, type VoiceProblem } from '@/lib/jarvis-audio'
 import Reactor, { type ReactorState } from '@/components/jarvis/Reactor'
 import AgentAvatar, { LOOKS, type AgentKey } from '@/components/jarvis/AgentAvatar'
@@ -387,7 +388,7 @@ export default function Jarvis() {
   /** Mic loudness for the reactor while listening. Purely visual. */
   const openMicMeter = async () => {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })
+      const stream = await openMic({ echoCancellation: true, noiseSuppression: true })
       const AC = window.AudioContext || (window as any).webkitAudioContext
       const ac = new AC()
       const an = ac.createAnalyser(); an.fftSize = 512
@@ -633,6 +634,34 @@ export default function Jarvis() {
   }, [])
   const stopWakeWord = () => { wakeRef.current?.stop(); wakeRef.current = null; setWakeOn(false) }
 
+  // Microphone choice: reopen the mic and restart "Hey Jarvis" on the new one
+  const [mics, setMics] = useState<MicDevice[]>([])
+  const [micPick, setMicPick] = useState(savedMicId())
+  const [micUsing, setMicUsing] = useState('')
+  const [micLive, setMicLive] = useState(0)
+  const refreshMics = useCallback(async () => { setMics(await listMics()); setMicUsing(await chosenMicId()); setMicPick(savedMicId()) }, [])
+  useEffect(() => {
+    const switchMic = async () => {
+      refreshMics()
+      if (!voiceOn.current || MOBILE) return
+      const hadWake = !!wakeRef.current
+      wakeRef.current?.stop(); wakeRef.current = null
+      micStop.current(); micStop.current = () => {}; micTrack.current = null
+      await openMicMeter()
+      if (hadWake) startWakeWord()
+    }
+    window.addEventListener('gth-mic-changed', switchMic)
+    navigator.mediaDevices?.addEventListener?.('devicechange', switchMic)
+    return () => { window.removeEventListener('gth-mic-changed', switchMic); navigator.mediaDevices?.removeEventListener?.('devicechange', switchMic) }
+  }, [refreshMics, startWakeWord])
+  useEffect(() => {
+    if (!settings) return
+    refreshMics()
+    const t = window.setInterval(() => setMicLive(Date.now() - micAt.current < 500 ? micLevel.current : 0), 120)
+    return () => clearInterval(t)
+  }, [settings, refreshMics])
+  const pickMic = (id: string) => { setMicPick(id); saveMicId(id) }
+
   const pushToTalk = (followUp = false) => {
     if (!followUp && state === 'listening') { listenRef.current?.stop(true); return }
     if (!canListen()) { setNote('Voice input needs Chrome, Edge or Safari. Type below instead.'); return }
@@ -646,6 +675,7 @@ export default function Jarvis() {
       onUpdate: t => setHeard(t),
       onDone: t => { listenRef.current = null; if (t) ask(t); else backToIdle() },
       onError: m => { listenRef.current = null; setError(m); backToIdle() },
+      track: () => (micTrack.current && micTrack.current.readyState === 'live' ? micTrack.current : null),
     }) }
     if (MOBILE && wakeRef.current) window.setTimeout(begin, 350); else begin()
   }
@@ -1075,6 +1105,25 @@ export default function Jarvis() {
       {settings && (
         <div className="jv-settings" role="dialog" aria-label="Jarvis settings">
           <div className="jv-set-head"><span>Settings</span><button className="jv-icon" onClick={() => setSettings(false)} aria-label="Close settings"><X size={15} /></button></div>
+          <h4><Mic size={12} /> Microphone</h4>
+          {mics.length > 0 ? (
+            <ul className="jv-voices">
+              <li>
+                <button className={!micPick ? 'is-on' : ''} onClick={() => pickMic('')}>
+                  <span><b>Automatic</b><em>{micUsing ? `Using ${mics.find(m => m.id === micUsing)?.label || 'your best mic'}` : 'Your system default'}</em></span>{!micPick && <Check size={14} />}
+                </button>
+              </li>
+              {mics.filter(m => m.id !== 'default').map(m => (
+                <li key={m.id}>
+                  <button className={micPick === m.id ? 'is-on' : ''} onClick={() => pickMic(m.id)}>
+                    <span><b>{m.label.replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)\s*$/i, '')}</b></span>{micPick === m.id && <Check size={14} />}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="jv-hint">Allow the microphone for this site to choose one.</p>}
+          <div className="jv-meter" aria-label="Microphone level"><i style={{ width: `${Math.round(micLive * 100)}%` }} /></div>
+          <p className="jv-hint">Talk and the bar should move. Your choice is saved on this computer.</p>
           <h4>Voice</h4>
           <ul className="jv-voices">
             {JARVIS_VOICES.map(v => (

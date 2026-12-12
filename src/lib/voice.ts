@@ -1,3 +1,4 @@
+import { startRecognition } from './mic'
 import { speakable } from './speech'
 // Voice in and out using what the browser already has.
 //
@@ -123,7 +124,7 @@ export type ListenHandle = { stop: (send?: boolean) => void }
  * Listen until Omar pauses, presses Done, or the time runs out.
  * onUpdate gets the live transcript and the seconds left.
  */
-export function listen(opts: { onUpdate: (text: string, msLeft: number) => void; onDone: (text: string) => void; onError: (msg: string) => void }): ListenHandle {
+export function listen(opts: { onUpdate: (text: string, msLeft: number) => void; onDone: (text: string) => void; onError: (msg: string) => void; track?: () => MediaStreamTrack | null }): ListenHandle {
   const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
   if (!SR) { opts.onError('Voice input needs Chrome, Edge or Safari.'); return { stop: () => {} } }
   const started = Date.now()
@@ -134,6 +135,7 @@ export function listen(opts: { onUpdate: (text: string, msLeft: number) => void;
   let finished = false
   let rec: any = null
   let tick: number | undefined
+  let release = () => {}
 
   const text = () => `${committed} ${current}`.replace(/\s+/g, ' ').trim()
   const finish = (send: boolean) => {
@@ -141,6 +143,7 @@ export function listen(opts: { onUpdate: (text: string, msLeft: number) => void;
     finished = true
     if (tick) clearInterval(tick)
     try { rec?.abort?.() } catch { /* already stopped */ }
+    release()
     opts.onDone(send ? text() : '')
   }
 
@@ -178,7 +181,10 @@ export function listen(opts: { onUpdate: (text: string, msLeft: number) => void;
       if (Date.now() - started < MAX_LISTEN_MS - 800) { try { start() } catch { finish(true) } }
       else finish(true)
     }
-    try { rec.start() } catch { finish(true) }
+    // Listen through the mic Omar picked (not whatever the system default is)
+    release()
+    const mine = rec
+    startRecognition(rec, opts.track?.()).then(r => { if (finished || mine !== rec) r(); else release = r }).catch(() => finish(true))
   }
 
   tick = window.setInterval(() => {

@@ -15,6 +15,7 @@ import { sendEmail as gmailSend, isGmailConnected } from '@/lib/gmail'
 import { createGoogleEvent, isGoogleConnected } from '@/lib/google-calendar'
 import { supabase } from '@/lib/supabase'
 import { formatCurrency } from '@/lib/utils'
+import { startRecognition } from '@/lib/mic'
 import { X, Sparkles, Send, Key, Trash2, CheckCircle, AlertCircle, Loader2, Mic, MicOff } from 'lucide-react'
 
 // -- Types --
@@ -877,8 +878,12 @@ export default function AiPanel() {
       setIsListening(false)
     }
 
+    let releaseMic = () => {}
+    let micDone = false
     recognition.onend = () => {
       if (silenceTimer) clearTimeout(silenceTimer)
+      micDone = true
+      releaseMic()
       setIsListening(false)
       // Send the accumulated transcript
       const text = finalTranscript.trim()
@@ -888,7 +893,8 @@ export default function AiPanel() {
     }
 
     recognitionRef.current = recognition
-    recognition.start()
+    // Listen through the mic chosen in Jarvis settings, not the system default
+    startRecognition(recognition).then(r => { if (micDone) r(); else releaseMic = r }).catch(() => setIsListening(false))
     setIsListening(true)
     resetSilenceTimer() // Start initial silence timer
   }, [isListening, handleSend])

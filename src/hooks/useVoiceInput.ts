@@ -1,4 +1,5 @@
 import { useState, useRef, useCallback } from 'react'
+import { startRecognition } from '@/lib/mic'
 
 interface UseVoiceInputOptions {
   onResult: (text: string) => void
@@ -36,11 +37,14 @@ export function useVoiceInput({ onResult, append = true, lang = 'en-US' }: UseVo
       setIsListening(false)
     }
 
+    let releaseMic = () => {}
+    let micDone = false
     recognition.onerror = () => setIsListening(false)
-    recognition.onend = () => setIsListening(false)
+    recognition.onend = () => { micDone = true; releaseMic(); setIsListening(false) }
 
     recognitionRef.current = recognition
-    recognition.start()
+    // Listen through the mic chosen in Jarvis settings, not the system default
+    startRecognition(recognition).then(r => { if (micDone) r(); else releaseMic = r }).catch(() => setIsListening(false))
     setIsListening(true)
   }, [isListening, onResult, lang])
 
