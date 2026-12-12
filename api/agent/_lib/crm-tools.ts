@@ -158,7 +158,7 @@ export const TOOLS = [
   },
   {
     name: 'add_calendar_event',
-    description: "Put an event in Omar's Google Calendar (Edmonton time). No guests are added and no invitations are sent. Use 24-hour times. Default length is 60 minutes. For routines (workouts, walks, focus blocks) use repeat_days so it is one repeating event.",
+    description: "Put an event in Omar's Google Calendar (Edmonton time). Use 24-hour times. Default length is 60 minutes. For routines (workouts, walks, focus blocks) use repeat_days so it is one repeating event. Guests: only when Omar asks to invite people, pass their emails in attendees and Google emails each one the invitation (use the addresses from find_client contacts or from their emails, never a guess). A meeting with guests gets a Google Meet link unless it has a location or google_meet is false.",
     inputSchema: { type: 'object', properties: {
       title: { type: 'string' }, date: { type: 'string', description: 'YYYY-MM-DD' },
       start_time: { type: 'string', description: 'HH:MM 24-hour; leave out for an all-day event' },
@@ -167,12 +167,14 @@ export const TOOLS = [
       location: { type: 'string' }, notes: { type: 'string' },
       repeat_days: { type: 'array', items: { type: 'string', enum: ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'] }, description: 'For a weekly routine: the days it repeats. date is then the first day it happens. One repeating event replaces many single ones.' },
       repeat_until: { type: 'string', description: 'YYYY-MM-DD last day of a repeating event (default 12 weeks)' },
+      attendees: { type: 'array', items: { type: 'string' }, description: 'Guest email addresses to invite. Only when Omar asked to invite them. Google sends each one the invitation.' },
+      google_meet: { type: 'boolean', description: 'Add a Google Meet link. Defaults to yes for a meeting with guests and no location.' },
     }, required: ['title', 'date'] },
   },
   {
     name: 'update_calendar_event',
-    description: 'Rename or move an existing calendar event. Get the event_id from list_calendar first.',
-    inputSchema: { type: 'object', properties: { event_id: { type: 'string' }, title: { type: 'string' }, date: { type: 'string', description: 'YYYY-MM-DD' }, start_time: { type: 'string', description: 'HH:MM 24-hour' }, duration_minutes: { type: 'number' } }, required: ['event_id'] },
+    description: 'Change an existing calendar event: rename, move, add or remove guests (Google emails new guests the invitation, and tells everyone on it about a new time), add a Google Meet link, or change notes or location. Get the event_id from list_calendar first. Add guests only when Omar asks.',
+    inputSchema: { type: 'object', properties: { event_id: { type: 'string' }, title: { type: 'string' }, date: { type: 'string', description: 'YYYY-MM-DD' }, start_time: { type: 'string', description: 'HH:MM 24-hour' }, duration_minutes: { type: 'number' }, add_attendees: { type: 'array', items: { type: 'string' }, description: 'Guest emails to invite' }, remove_attendees: { type: 'array', items: { type: 'string' }, description: 'Guest emails to take off' }, google_meet: { type: 'boolean', description: 'true adds a Google Meet link' }, notes: { type: 'string' }, location: { type: 'string' } }, required: ['event_id'] },
   },
   {
     name: 'find_client',
@@ -1108,4 +1110,4 @@ export const SERVER_INSTRUCTIONS = `This is Omar's Command Center, the CRM for G
 - Agreements: before answering what we owe a client, what is in scope, or quoting extra work, read their agreement with get_client_documents. When Omar shares a signed agreement or proposal in a chat, tell him to add it on the client's Files tab (category Agreement) so it lives in the CRM.
 - Invoices: new work is invoiced with create_invoice_draft. When a client pays or billing comes up, run billing_check and offer its fixes (mark paid, create missing invoices, email them). Email invoices with email_invoices: Gmail draft by default; send only when Omar says send. Never claim an email or invoice was sent unless the tool returned it was sent.
 - When Omar asks what's on his plate, call get_overview, and list_calendar for today's meetings.
-- You can add or move events in his Google Calendar (no guests, no invitations). Confirm the day and time back to him.`
+- You can add or move events in his Google Calendar. Invite guests only when Omar asks, using their real emails from the CRM contacts or their emails, and Google sends the invitations. Confirm the day, time and who was invited back to him.`
