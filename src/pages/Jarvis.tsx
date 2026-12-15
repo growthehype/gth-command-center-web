@@ -240,7 +240,7 @@ export default function Jarvis() {
       if (card.length) setToasts(t => [...card, ...t].slice(0, 2))
       card.forEach(e => window.setTimeout(() => setToasts(t => t.filter(x => x.id !== e.id)), e.kind === 'meeting_prep' ? 45000 : 12000))
       // While the window is in the background, a desktop notification
-      if (document.hidden && 'Notification' in window && Notification.permission === 'granted') fresh.forEach(e => { try { new Notification(e.title, { body: (e.body || '').slice(0, 160), icon: '/icons/gth-clear-192.png', tag: e.id }) } catch { /* not allowed */ } })
+      if (document.hidden && 'Notification' in window && Notification.permission === 'granted') fresh.forEach(e => { try { new Notification(e.title, { body: (e.body || '').slice(0, 160), icon: '/icons/gth-white-192.png', tag: e.id }) } catch { /* not allowed */ } })
       if (prefsRef.current.speakAlerts2) for (const e of fresh) if (!spokenRef.current.has(e.id) && (prefsRef.current.briefings || !e.kind.startsWith('briefing'))) alertQueue.current.push(e)
       if (fresh.some(e => ['payment', 'follow_ups', 'ads'].includes(e.kind))) loadHud()
       api({ mode: 'event_seen', ids: fresh.map(e => e.id) }).catch(() => {})
@@ -780,11 +780,13 @@ export default function Jarvis() {
 
   const screen = (
     <div className={`jv is-${state}${(answer || heard) && state !== 'boot' ? ' has-dialog' : ''}`} role="dialog" aria-modal="true" aria-label="Jarvis">
-      <div className="jv-wall" aria-hidden="true" />
+      <div className="jv-wall" aria-hidden="true">
+        <div className="jv-wall-type"><em>Daily Reminder</em><b>Good<br />things</b><em>are coming.</em></div>
+      </div>
       <div className="jv-grid" aria-hidden="true" />
       <header className="jv-top">
         <div className="jv-brand">
-          <img src="/icons/gth-clear-192.png" alt="" className="jv-logo" />
+          <img src="/icons/gth-white-192.png" alt="" className="jv-logo" />
           <span className="jv-brand-t"><span className="jv-mark">Jarvis</span><span className="jv-sub">Grow The Hype · Command Center</span></span>
         </div>
         <div className="jv-clock"><span>{time}</span><em>{date}</em></div>
@@ -872,7 +874,7 @@ export default function Jarvis() {
         <section className="jv-centre">
           <div className="jv-reactor-wrap">
             <Reactor state={state} level={level} />
-            {!needsMic && <img className="jv-core-logo" src="/icons/gth-clear-512.png" alt="" aria-hidden="true" />}
+            {!needsMic && <img className="jv-core-logo" src="/icons/gth-white-512.png" alt="" aria-hidden="true" />}
             {needsMic && (
               <button className="jv-power" onClick={() => { primeAudio(); activateVoice() }}>
                 <span>Turn on voice</span>

@@ -1,7 +1,7 @@
 {
-  "name": "Command Center — Grow The Hype",
+  "name": "Command Center \u2014 Grow The Hype",
   "short_name": "Command Center",
-  "description": "Operations Command Center — CRM, Gmail, Calendar, AI agents in one place",
+  "description": "Operations Command Center \u2014 CRM, Gmail, Calendar, AI agents in one place",
   "start_url": "/?source=pwa",
   "scope": "/",
   "display": "standalone",
@@ -14,25 +14,25 @@
   ],
   "icons": [
     {
-      "src": "/icons/gth-clear-192.png",
+      "src": "/icons/gth-white-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/icons/gth-clear-512.png",
+      "src": "/icons/gth-white-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/icons/gth-clear-192.png",
+      "src": "/icons/gth-maskable-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "maskable"
     },
     {
-      "src": "/icons/gth-clear-512.png",
+      "src": "/icons/gth-maskable-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"

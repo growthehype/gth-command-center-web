@@ -5148,11 +5148,17 @@ button.brf-goal:hover { border-color: var(--color-border-hard); }
 @keyframes jvSpin { to { transform: rotate(360deg); } }
 @media (max-width: 640px) { .jv-ws-grid { grid-template-columns: 1fr; } .jv-ws-flags li { grid-template-columns: 1fr; gap: 2px; } }
 
-/* ── Wallpaper: moonrise over the mountains, on pure black so it blends at every screen size ── */
-.jv-wall { position: absolute; inset: 0; z-index: -2; pointer-events: none;
-  background: url('/jarvis-bg.webp') 50% 62% / cover no-repeat, #000;
-  animation: jv-wall-in 1.2s ease both; }
-@media (max-width: 900px) { .jv-wall { background: url('/jarvis-bg-sm.webp') 50% 60% / cover no-repeat, #000; } }
+/* ── Wallpaper: "Daily Reminder / Good things are coming." set in type, so it stays sharp on any screen ── */
+.jv-wall { position: absolute; inset: 0; z-index: -2; pointer-events: none; overflow: hidden; background: #000;
+  display: grid; place-items: center; animation: jv-wall-in 1.4s ease both; }
+.jv-wall::after { content: ''; position: absolute; inset: 0; background: radial-gradient(70% 60% at 50% 50%, transparent 40%, rgba(0, 0, 0, .55) 100%); }
+.jv-wall-type { display: flex; flex-direction: column; align-items: center; text-align: center; color: #fff; opacity: .1; transform: translateY(3vh); }
+.jv-wall-type b { font-family: 'Montserrat', var(--font-display); font-weight: 900; text-transform: uppercase; letter-spacing: -.035em;
+  font-size: clamp(64px, min(9.5vw, 17vh), 170px); line-height: .84; margin: .08em 0 .04em; }
+.jv-wall-type em { font-family: 'Instrument Serif', Georgia, 'Times New Roman', serif; font-style: italic; font-weight: 400; letter-spacing: .005em; }
+.jv-wall-type em:first-child { font-size: clamp(15px, min(1.5vw, 2.6vh), 26px); }
+.jv-wall-type em:last-child { font-size: clamp(26px, min(3.4vw, 6vh), 60px); line-height: 1; margin-top: .02em; }
+@media (max-width: 900px) { .jv-wall { position: fixed; } .jv-wall-type { transform: none; } }
 @keyframes jv-wall-in { from { opacity: 0 } to { opacity: 1 } }
 @media (prefers-reduced-motion: reduce) { .jv-wall { animation: none; } }
 /* Panels sit on dark glass so numbers stay easy to read where they cross the mountains */

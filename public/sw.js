@@ -1,4 +1,4 @@
-const CACHE_NAME = 'gth-ops-v1'
+const CACHE_NAME = 'gth-ops-v2'
 const PRECACHE_URLS = [
   '/',
   '/index.html',

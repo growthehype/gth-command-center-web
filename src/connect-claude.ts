@@ -6,7 +6,7 @@ const app = document.getElementById('app')!
 const q = new URLSearchParams(location.search)
 const appName = (q.get('app') || 'Claude').slice(0, 60)
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!))
-const LOGO = '<img class="logo" src="/icons/gth-clear-192.png" alt="Grow The Hype" />'
+const LOGO = '<img class="logo" src="/icons/gth-white-192.png" alt="Grow The Hype" />'
 
 async function render() {
   if (!q.get('client_id') || !q.get('redirect_uri') || !q.get('code_challenge')) {
