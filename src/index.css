@@ -4415,7 +4415,7 @@ button.brf-goal:hover { border-color: var(--color-border-hard); }
 .jv-power { position: absolute; inset: 31%; border-radius: 50%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--jv-ink); border: 1px solid var(--jv-line-2); background: radial-gradient(circle, rgba(90,170,255,.14), rgba(3,6,10,.6) 70%); transition: transform .3s cubic-bezier(.22,1,.36,1), border-color .3s; }
 .jv-power:hover { transform: scale(1.03); border-color: var(--jv-cyan); }
 .jv-power:active { transform: scale(.97); }
-.jv-power span { font-family: var(--jv-mono); font-size: 13px; letter-spacing: .34em; text-transform: uppercase; padding-left: .34em; }
+.jv-power span { font-family: var(--jv-mono); font-size: 11px; letter-spacing: .26em; text-transform: uppercase; padding-left: .34em; }
 .jv-power em { font-style: normal; font-size: 10.5px; color: var(--jv-faint); max-width: 70%; text-align: center; line-height: 1.4; }
 .jv-status { display: inline-flex; align-items: center; gap: 8px; color: var(--jv-cyan); margin-top: 4px; }
 .jv.is-armed .jv-status, .jv.is-listening .jv-status { color: #fff; }
@@ -5148,18 +5148,39 @@ button.brf-goal:hover { border-color: var(--color-border-hard); }
 @keyframes jvSpin { to { transform: rotate(360deg); } }
 @media (max-width: 640px) { .jv-ws-grid { grid-template-columns: 1fr; } .jv-ws-flags li { grid-template-columns: 1fr; gap: 2px; } }
 
-/* ── Wallpaper: "Daily Reminder / Good things are coming." set in type, so it stays sharp on any screen ── */
-.jv-wall { position: absolute; inset: 0; z-index: -2; pointer-events: none; overflow: hidden; background: #000;
-  display: grid; place-items: center; animation: jv-wall-in 1.4s ease both; }
-.jv-wall::after { content: ''; position: absolute; inset: 0; background: radial-gradient(70% 60% at 50% 50%, transparent 40%, rgba(0, 0, 0, .55) 100%); }
-.jv-wall-type { display: flex; flex-direction: column; align-items: center; text-align: center; color: #fff; opacity: .1; transform: translateY(3vh); }
-.jv-wall-type b { font-family: 'Montserrat', var(--font-display); font-weight: 900; text-transform: uppercase; letter-spacing: -.035em;
-  font-size: clamp(64px, min(9.5vw, 17vh), 170px); line-height: .84; margin: .08em 0 .04em; }
-.jv-wall-type em { font-family: 'Instrument Serif', Georgia, 'Times New Roman', serif; font-style: italic; font-weight: 400; letter-spacing: .005em; }
-.jv-wall-type em:first-child { font-size: clamp(15px, min(1.5vw, 2.6vh), 26px); }
-.jv-wall-type em:last-child { font-size: clamp(26px, min(3.4vw, 6vh), 60px); line-height: 1; margin-top: .02em; }
-@media (max-width: 900px) { .jv-wall { position: fixed; } .jv-wall-type { transform: none; } }
-@keyframes jv-wall-in { from { opacity: 0 } to { opacity: 1 } }
-@media (prefers-reduced-motion: reduce) { .jv-wall { animation: none; } }
+/* ── Centre stage: a smaller reactor, a status pill, and the daily reminder resting low in the open space ── */
+.jv-wall { position: absolute; inset: 0; z-index: -2; pointer-events: none; background: radial-gradient(60% 50% at 50% 38%, rgba(90,170,255,.06), transparent 70%), #000; }
+.jv-centre { position: relative; }
+.jv-reactor-wrap { width: min(100%, 32vh, 360px); margin-top: 1.5vh; }
+@media (max-height: 940px) { .jv-reactor-wrap { width: min(100%, 26vh, 300px); margin-top: 0; } }
+.jv.has-dialog .jv-reactor-wrap { width: min(100%, 26vh, 300px); margin-top: 0; }
+@media (max-height: 940px) { .jv.has-dialog .jv-reactor-wrap { width: min(100%, 20vh, 220px); } }
+@media (min-width: 861px) { .jv.has-dialog .jv-dialog { flex: 1 1 0; min-height: 0; overflow-y: auto; -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 24px), transparent); mask-image: linear-gradient(180deg, #000 calc(100% - 24px), transparent); padding-bottom: 20px; } }
+.jv-status { margin-top: 18px; padding: 7px 14px 7px 12px; border: 1px solid rgba(255,255,255,.1); border-radius: 999px; background: rgba(255,255,255,.03);
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); transition: border-color .3s, background .3s, color .3s; }
+.jv.is-armed .jv-status, .jv.is-listening .jv-status, .jv.is-speaking .jv-status { border-color: rgba(90,170,255,.45); background: rgba(90,170,255,.08); }
+.jv-dialog { margin-top: 22px; }
+.jv:not(.has-dialog) .jv-dialog { flex: 0 1 auto; margin-top: 0; }
+.jv-centre { overflow: hidden; }
+.jv-reminder { margin-top: auto; padding: 20px 0 3vh; flex: none; display: flex; flex-direction: column; align-items: center; text-align: center;
+  color: #fff; opacity: .3; pointer-events: none; user-select: none; transition: opacity .6s ease, transform .6s cubic-bezier(.22,1,.36,1); }
+.jv-reminder b { font-family: 'Montserrat', var(--font-display); font-weight: 900; text-transform: uppercase; letter-spacing: -.03em;
+  font-size: clamp(36px, min(4.6vw, 6.6vh), 84px); line-height: .9; max-width: 9.5ch; margin: .16em 0 .08em; }
+.jv-reminder em { font-family: 'Instrument Serif', Georgia, 'Times New Roman', serif; font-style: italic; font-weight: 400; }
+.jv-reminder em:first-child { font-size: clamp(13px, min(1.05vw, 1.8vh), 18px); letter-spacing: .02em; opacity: .9; }
+.jv-reminder em:last-child { font-size: clamp(20px, min(2.2vw, 3.4vh), 38px); line-height: 1; }
+/* Out of the way while Jarvis is listening or answering, back when he's idle */
+.jv.has-dialog .jv-reminder, .jv.is-listening .jv-reminder, .jv.is-thinking .jv-reminder { display: none; }
+.jv-reminder { animation: jv-rem-in .8s ease both; }
+@keyframes jv-rem-in { from { opacity: 0; transform: translateY(10px) } }
+@media (max-height: 940px) and (min-width: 861px) { .jv-reminder { padding: 10px 0 0; } .jv-reminder b { font-size: clamp(34px, min(4.4vw, 5.4vh), 60px); } .jv-reminder em:last-child { font-size: clamp(18px, 2.8vh, 28px); } }
+@media (max-height: 760px) and (min-width: 861px) { .jv-reminder { display: none; } }
+@media (max-width: 860px) {
+  .jv-reactor-wrap { width: min(72vw, 260px); margin-top: 8px; }
+  .jv.has-dialog .jv-reactor-wrap { width: min(52vw, 190px); }
+  .jv-reminder { margin: 30px 0 6px; padding: 0; }
+  .jv-reminder b { font-size: clamp(40px, 13vw, 64px); }
+  .jv.has-dialog .jv-reminder, .jv.is-listening .jv-reminder, .jv.is-thinking .jv-reminder { display: none; }
+}
 /* Panels sit on dark glass so numbers stay easy to read where they cross the mountains */
 .jv-panel { background: rgba(0, 0, 0, .5); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }

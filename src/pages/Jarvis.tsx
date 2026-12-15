@@ -780,9 +780,7 @@ export default function Jarvis() {
 
   const screen = (
     <div className={`jv is-${state}${(answer || heard) && state !== 'boot' ? ' has-dialog' : ''}`} role="dialog" aria-modal="true" aria-label="Jarvis">
-      <div className="jv-wall" aria-hidden="true">
-        <div className="jv-wall-type"><em>Daily Reminder</em><b>Good<br />things</b><em>are coming.</em></div>
-      </div>
+      <div className="jv-wall" aria-hidden="true" />
       <div className="jv-grid" aria-hidden="true" />
       <header className="jv-top">
         <div className="jv-brand">
@@ -883,6 +881,7 @@ export default function Jarvis() {
             )}
           </div>
           <p className="jv-status" aria-live="polite"><Radio size={12} /> {statusLabel}</p>
+          <div className="jv-reminder" aria-hidden="true"><em>Daily Reminder</em><b>Good things</b><em>are coming.</em></div>
           <div className="jv-dialog">
             {heard && <p className="jv-heard">“{heard.replace(/^["“”']+|["“”']+$/g, '')}”</p>}
             {state === 'thinking' && <div className="jv-scan"><i /></div>}
