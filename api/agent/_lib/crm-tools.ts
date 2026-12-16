@@ -178,7 +178,7 @@ export const TOOLS = [
   },
   {
     name: 'find_client',
-    description: 'Look up a client by name (partial is fine). Returns their details, contacts, open tasks, projects, recent invoices and recent activity.',
+    description: 'Look up a client by name (partial is fine). Returns their details, contacts, open tasks, projects, recent invoices and recent activity. Open tasks marked waiting_on_them are ones Omar is waiting on someone else for, not his to do.',
     inputSchema: { type: 'object', properties: { query: { type: 'string', description: 'Client name or part of it' } }, required: ['query'] },
     annotations: { readOnlyHint: true },
   },
@@ -190,7 +190,7 @@ export const TOOLS = [
   },
   {
     name: 'list_tasks',
-    description: 'List tasks. Defaults to open tasks, soonest due first.',
+    description: 'List tasks. Defaults to open tasks, soonest due first. waiting_on_them: true means Omar is waiting on someone else for it, so it is not his to do.',
     inputSchema: { type: 'object', properties: {
       status: { type: 'string', enum: ['open', 'done', 'all'] },
       client: { type: 'string', description: 'Client name or id to filter by' },
@@ -472,12 +472,17 @@ async function getOverview(userId: string) {
   }
 }
 
+/** Tasks Omar is waiting on someone else for carry a flag, so they're never read out as his to do. */
+const waitingFlag = (x: any) => (String(x.tags || '').includes('waiting') ? { waiting_on_them: true } : {})
+/** The tasks table only takes high, medium or low. If it turns "urgent" away, save it as high rather than lose the task. */
+const urgentRefused = (error: any, priority: any) => priority === 'urgent' && error?.code === '23514' && /priority/.test(String(error?.message || ''))
+
 async function findClient(userId: string, a: Args) {
   const sb = getAdminClient()
   const c = await resolveClient(userId, a.query)
   const [{ data: contacts }, { data: tasks }, { data: projects }, { data: invoices }, { data: acts }, { data: plan }] = await Promise.all([
     sb.from('contacts').select('name, role, email, phone, is_primary').eq('client_id', c.id).limit(20),
-    sb.from('tasks').select('id, text, due_date, priority, done').eq('client_id', c.id).eq('done', false).order('due_date', { nullsFirst: false }),
+    sb.from('tasks').select('id, text, due_date, priority, done, tags').eq('client_id', c.id).eq('done', false).order('due_date', { nullsFirst: false }),
     sb.from('projects').select('id, title, status, due_date, description').eq('client_id', c.id).order('updated_at', { ascending: false }).limit(10),
     sb.from('invoices').select('num, amount, status, sent_date, due_date').eq('client_id', c.id).order('created_at', { ascending: false }).limit(6),
     sb.from('activity_log').select('description, timestamp').eq('user_id', userId).eq('entity_id', c.id).order('timestamp', { ascending: false }).limit(10),
@@ -487,7 +492,7 @@ async function findClient(userId: string, a: Args) {
   return {
     client: { id: c.id, name: c.name, status: c.status, service: c.service, contact: c.contact, email: c.email, phone: c.phone, website: c.website, mrr: c.mrr, last_activity: c.last_activity, notes: c.notes },
     contacts: contacts || [],
-    open_tasks: (tasks || []).map(x => ({ id: x.id, text: x.text, due: x.due_date, priority: x.priority })),
+    open_tasks: (tasks || []).map(x => ({ id: x.id, text: x.text, due: x.due_date, priority: x.priority, ...waitingFlag(x) })),
     projects: projects || [],
     recent_invoices: (invoices || []).map(i => ({ ...i, amount: money(i.amount) })),
     hosting: plan ? { ...plan, amount: money(plan.amount) } : null,
@@ -509,7 +514,7 @@ async function getClientDocuments(userId: string, a: Args) {
 async function listTasks(userId: string, a: Args) {
   const sb = getAdminClient()
   const names = await clientNames(userId)
-  let q = sb.from('tasks').select('id, text, description, due_date, priority, done, client_id, completed_at').eq('user_id', userId)
+  let q = sb.from('tasks').select('id, text, description, due_date, priority, done, client_id, completed_at, tags').eq('user_id', userId)
   const status = a.status || 'open'
   if (status === 'open') q = q.eq('done', false)
   if (status === 'done') q = q.eq('done', true)
@@ -517,7 +522,7 @@ async function listTasks(userId: string, a: Args) {
   const before = date(a.due_before, 'due_before')
   if (before) q = q.lte('due_date', before)
   const { data } = await q.order(status === 'done' ? 'completed_at' : 'due_date', { ascending: status !== 'done', nullsFirst: false }).limit(Math.min(Number(a.limit) || 50, 200))
-  return (data || []).map(x => ({ id: x.id, text: x.text, detail: x.description || undefined, due: x.due_date || null, priority: x.priority || null, done: !!x.done, client: names.get(x.client_id) || null }))
+  return (data || []).map(x => ({ id: x.id, text: x.text, detail: x.description || undefined, due: x.due_date || null, priority: x.priority || null, done: !!x.done, client: names.get(x.client_id) || null, ...waitingFlag(x) }))
 }
 
 async function addTask(userId: string, a: Args) {
@@ -551,8 +556,10 @@ async function addTask(userId: string, a: Args) {
   }
   const row: any = { user_id: userId, text, description: str(a.description) || null, priority: a.priority || 'medium', done: false, client_id: client?.id || null, due_date: date(a.due_date, 'due_date') || null, created_at: new Date().toISOString() }
   if (a.waiting) row.tags = 'waiting'
-  const { data, error } = await sb.from('tasks').insert(row).select('id, text, due_date, priority').single()
-  if (error) throw new ToolError(error.message)
+  const save = () => sb.from('tasks').insert(row).select('id, text, due_date, priority').single()
+  let { data, error } = await save()
+  if (urgentRefused(error, row.priority)) { row.priority = 'high'; ({ data, error } = await save()) }
+  if (error || !data) throw new ToolError(error?.message || 'The task was not saved.')
   await logActivity(userId, 'task', `Task added${client ? ` for ${client.name}` : ''}: ${text}`, 'task', data.id)
   await touchClient(client?.id)
   return { created: true, task: { ...data, client: client?.name || null } }
@@ -569,7 +576,9 @@ async function updateTask(userId: string, a: Args) {
   if (a.priority) patch.priority = a.priority
   if (typeof a.description === 'string') patch.description = str(a.description) || null
   if (!Object.keys(patch).length) throw new ToolError('Nothing to change.')
-  const { data, error } = await sb.from('tasks').update(patch).eq('id', t.id).select('id, text, done, due_date, priority').single()
+  const save = () => sb.from('tasks').update(patch).eq('id', t.id).select('id, text, done, due_date, priority').single()
+  let { data, error } = await save()
+  if (urgentRefused(error, patch.priority)) { patch.priority = 'high'; ({ data, error } = await save()) }
   if (error) throw new ToolError(error.message)
   if (patch.done === true) await logActivity(userId, 'task', `Task done: ${t.text}`, 'task', t.id)
   await touchClient(t.client_id)

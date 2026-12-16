@@ -59,9 +59,11 @@ export async function buildQuestions(userId: string, max = 30): Promise<Q[]> {
     const contacts = pp.people.filter(p => p.client_id === c.id)
     const who = contacts[0] || { name: c.name, email: c.email }
     const emails = [...new Set([...contacts.map(p => String(p.email).toLowerCase()), String(c.email || '').toLowerCase()].filter(e => e.includes('@')))].slice(0, 5)
-    const mail = await searchMessageMeta(userId, `(${emails.map(e => `from:${e}`).join(' OR ')}) newer_than:120d -in:drafts`, 3).catch(() => [])
-    const last = mail[0]
-    qs.push({ topic: 'email', question: contacts[0] ? `When did ${first(who.name)} from ${c.name} last email me?` : `When did ${c.name} last email me?`, evidence: last ? `Newest email from ${emails.join(', ')} in the last 120 days: ${say(new Date(last.internalDate))} from ${last.from}, subject "${last.subject}". (Others at the company may have written since; answering about them is fine if the answer is clear about who.)` : `No email from ${emails.join(', ')} in the last 120 days.` })
+    // Last 120 days first, then all of Gmail: an older last email is still the right answer. A failed search is not "no email", so skip the question.
+    const from = `(${emails.map(e => `from:${e}`).join(' OR ')}) -in:drafts`
+    const mail = emails.length ? await searchMessageMeta(userId, `${from} newer_than:120d`, 3).then(m => m.length ? m : searchMessageMeta(userId, from, 3)).catch(() => null) : null
+    const last = mail?.[0]
+    if (mail) qs.push({ topic: 'email', question: contacts[0] ? `When did ${first(who.name)} from ${c.name} last email me?` : `When did ${c.name} last email me?`, evidence: last ? `Newest email from ${emails.join(', ')}: ${dayOf(new Date(last.internalDate)).slice(0, 4)}, ${say(new Date(last.internalDate))} from ${last.from}, subject "${last.subject}". (Others at the company may have written since; answering about them is fine if the answer is clear about who.)` : `No email from ${emails.join(', ')} anywhere in Gmail.` })
     const ci = (invoices || []).filter(i => i.client_id === c.id)
     qs.push({ topic: 'money', question: `Does ${c.name} owe us anything?`, evidence: `${c.name} unpaid invoices: ${inv(ci.filter(i => i.status !== 'draft'))}. Drafts not sent: ${inv(ci.filter(i => i.status === 'draft'))}.` })
     const next = events.find((e: any) => new Date(e.start).getTime() > Date.now() && prepClient(e, { clients: [c], people: contacts })?.c)
