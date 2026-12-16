@@ -17,8 +17,8 @@ const WAIT_FOR_SPEECH_MS = 10000
 // Quiet needed before Jarvis takes it as finished. Shorter once the browser has closed the
 // phrase (a final result) and it reads as a whole request; longer mid-sentence so a
 // thinking pause ("so we'll see... what I do now") doesn't cut him off.
-const PAUSE_MS = 3200
-const PAUSE_DONE_MS = 1700
+const PAUSE_MS = 2600
+const PAUSE_DONE_MS = 1150
 const TRAILING = /\b(and|or|but|so|the|a|an|to|for|with|about|of|on|in|at|my|his|her|their|is|are|was|if|then|like|um|uh|also)$/i
 
 // ── voices ──
@@ -124,7 +124,7 @@ export type ListenHandle = { stop: (send?: boolean) => void }
  * Listen until Omar pauses, presses Done, or the time runs out.
  * onUpdate gets the live transcript and the seconds left.
  */
-export function listen(opts: { onUpdate: (text: string, msLeft: number) => void; onDone: (text: string) => void; onError: (msg: string) => void; track?: () => MediaStreamTrack | null }): ListenHandle {
+export function listen(opts: { onUpdate: (text: string, msLeft: number) => void; onDone: (text: string) => void; onError: (msg: string) => void; track?: () => MediaStreamTrack | null; /** how long to wait for him to start talking */ waitMs?: number }): ListenHandle {
   const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
   if (!SR) { opts.onError('Voice input needs Chrome, Edge or Safari.'); return { stop: () => {} } }
   const started = Date.now()
@@ -196,7 +196,7 @@ export function listen(opts: { onUpdate: (text: string, msLeft: number) => void;
     const left = MAX_LISTEN_MS - (now - started)
     opts.onUpdate(text(), Math.max(0, left))
     if (left <= 0) return finish(true)
-    if (!text() && now - started > WAIT_FOR_SPEECH_MS) return finish(true)
+    if (!text() && now - started > (opts.waitMs || WAIT_FOR_SPEECH_MS)) return finish(true)
     const t = text()
     const done = lastFinal && t.split(' ').length >= 3 && !TRAILING.test(t)
     if (t && lastSpeech && now - lastSpeech > (done ? PAUSE_DONE_MS : PAUSE_MS)) return finish(true)

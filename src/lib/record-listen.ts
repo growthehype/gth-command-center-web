@@ -7,8 +7,8 @@ import type { ListenHandle } from './voice'
 
 const MAX_MS = 45000          // longest question
 const WAIT_FOR_SPEECH_MS = 9000
-const END_SILENCE_MS = 1500   // quiet this long after speaking = done
-const THINK_SILENCE_MS = 2600 // a short phrase so far: allow a longer pause to think
+const END_SILENCE_MS = 1150   // quiet this long after speaking = done
+const THINK_SILENCE_MS = 2200 // a short phrase so far: allow a longer pause to think
 
 let sharedCtx: AudioContext | null = null
 function audioCtx(): AudioContext | null {
@@ -51,6 +51,8 @@ export function recordListen(opts: {
   onCaptured?: () => void
   onLevel?: (v: number) => void
   transcribe: (audioBase64: string, mime: string) => Promise<string>
+  /** how long to wait for him to start talking */
+  waitMs?: number
 }): ListenHandle {
   let finished = false
   let stream: MediaStream | null = null
@@ -137,7 +139,7 @@ export function recordListen(opts: {
       const threshold = Math.max(floor * 2.6, 0.012)
       if (level > threshold) { voiced += 50; lastVoice = now; if (voiced >= 150) heardSpeech = true }
       else if (!heardSpeech) { voiced = Math.max(0, voiced - 25); floor = floor * 0.98 + level * 0.02 }
-      if (!heardSpeech && now - started > WAIT_FOR_SPEECH_MS) return stop(false)
+      if (!heardSpeech && now - started > (opts.waitMs || WAIT_FOR_SPEECH_MS)) return stop(false)
       const spoke = lastVoice - started
       if (heardSpeech && lastVoice && now - lastVoice > (spoke < 2500 ? THINK_SILENCE_MS : END_SILENCE_MS)) return stop(true)
     }, 50)

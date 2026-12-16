@@ -9,7 +9,7 @@ import { primeSpeech, listen, canListen, type ListenHandle } from '@/lib/voice'
 import { IS_TOUCH_DEVICE } from '@/lib/device'
 import { recordListen, canRecord, primeRecorder } from '@/lib/record-listen'
 import { listMics, chosenMicId, savedMicId, saveMicId, openMic, type Mic as MicDevice } from '@/lib/mic'
-import { speakJarvis, stopJarvis, primeAudio, voiceLevel, startWake, resetVoiceProblems, setVoiceEconomy, JARVIS_VOICES, savedJarvisVoice, saveJarvisVoice, VOICE_SPEEDS, savedVoiceSpeed, saveVoiceSpeed, type VoiceSpeed, type WakeHandle, type VoiceProblem } from '@/lib/jarvis-audio'
+import { speakJarvis, speakStream, warmQuickLines, stopJarvis, primeAudio, voiceLevel, startWake, resetVoiceProblems, setVoiceEconomy, JARVIS_VOICES, savedJarvisVoice, saveJarvisVoice, VOICE_SPEEDS, savedVoiceSpeed, saveVoiceSpeed, type VoiceSpeed, type WakeHandle, type VoiceProblem } from '@/lib/jarvis-audio'
 import Reactor, { type ReactorState } from '@/components/jarvis/Reactor'
 import AgentAvatar, { LOOKS, type AgentKey } from '@/components/jarvis/AgentAvatar'
 import CountUp from '@/components/ui/CountUp'
@@ -51,7 +51,7 @@ type VoiceStatus = { configured: boolean; ok?: boolean; tier?: string | null; us
 const IS_PHONE = IS_TOUCH_DEVICE
 const PREF = IS_PHONE ? 'gth_jarvis_prefs_phone_v1' : 'gth_jarvis_prefs_v2'
 // Jarvis only talks when spoken to: alerts show on screen and go to the bell, silently
-const DEFAULT_PREFS = { wake: !IS_PHONE, followUp: true, economy: false, speakAlerts2: false, briefings: true }
+const DEFAULT_PREFS = { wake: !IS_PHONE, followUp: true, bargeIn: !IS_PHONE, economy: false, speakAlerts2: false, briefings: true }
 const loadPrefs = () => { try { return { ...DEFAULT_PREFS, ...JSON.parse(localStorage.getItem(PREF) || '{}') } } catch { return { ...DEFAULT_PREFS } } }
 const savePrefs = (p: any) => { try { localStorage.setItem(PREF, JSON.stringify(p)) } catch { /* private mode */ } }
 
@@ -133,6 +133,47 @@ async function api(body: any) {
   return j
 }
 
+/** Lines Jarvis says while he works. Kept ready so they play the moment they're needed. */
+const QUICK_LINES = ['Checking your inbox.', 'Looking at your calendar.', 'Pulling up the numbers.', 'Writing that now.', 'Checking the ads.', 'Checking the scores.', 'Checking the sites.', 'On it.', 'Checking the Command Center.', 'One second.', 'Looking that up.', 'Checking your tasks.']
+type Src = { label: string; url?: string; page?: string; client_id?: string }
+const DEVICE = IS_TOUCH_DEVICE ? (/android/i.test(navigator.userAgent) || /Linux/.test(navigator.userAgent) ? 'android' : 'iphone') : 'desktop'
+
+/** Ask with the answer streamed back as it's written, so Jarvis can start talking straight away. */
+async function askStream(body: any, on: { ack: (t: string) => void; delta: (t: string) => void }, signal: AbortSignal) {
+  const { data: { session } } = await supabase.auth.getSession()
+  const r = await fetch('/api/voice', { method: 'POST', signal, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session?.access_token || ''}` }, body: JSON.stringify({ ...body, stream: true, device: DEVICE }) })
+  if (!/event-stream/.test(r.headers.get('content-type') || '') || !r.body) {
+    const j = await r.json().catch(() => ({}))
+    if (!r.ok) throw new Error(j.error || 'Command Center did not answer.')
+    if (j.answer) on.delta(j.answer)
+    return j
+  }
+  const reader = r.body.getReader()
+  const dec = new TextDecoder()
+  let buf = ''
+  let done: any = null
+  for (;;) {
+    const { value, done: end } = await reader.read()
+    if (end) break
+    buf += dec.decode(value, { stream: true })
+    let k: number
+    while ((k = buf.indexOf('\n\n')) >= 0) {
+      const block = buf.slice(0, k); buf = buf.slice(k + 2)
+      const ev = block.match(/^event: (.*)$/m)?.[1]
+      const data = block.match(/^data: (.*)$/m)?.[1]
+      if (!ev || !data) continue
+      let d: any
+      try { d = JSON.parse(data) } catch { continue }
+      if (ev === 'ack') on.ack(String(d.text || ''))
+      else if (ev === 'delta') on.delta(String(d.text || ''))
+      else if (ev === 'done') done = d
+      else if (ev === 'error') throw new Error(d.error || 'Command Center did not answer.')
+    }
+  }
+  if (!done) throw new Error('The answer got cut off. Ask me again.')
+  return done
+}
+
 export default function Jarvis() {
   const store = useAppStore() as any
   const [state, setState] = useState<ReactorState>('idle')
@@ -141,6 +182,10 @@ export default function Jarvis() {
   const [heard, setHeard] = useState('')
   const [answer, setAnswer] = useState('')
   const [chunk, setChunk] = useState<{ i: number; parts: string[] }>({ i: -1, parts: [] })
+  const [ack, setAck] = useState('')
+  const [streaming, setStreaming] = useState(false)
+  const [sources, setSources] = useState<Src[]>([])
+  const abortRef = useRef<AbortController | null>(null)
   const [note, setNote] = useState('')
   const [error, setError] = useState('')
   const [history, setHistory] = useState<Turn[]>([])
@@ -425,7 +470,7 @@ export default function Jarvis() {
 
   const say = useCallback(async (text: string) => {
     wakeRef.current?.pause()
-    setChunk({ i: -1, parts: [] })
+    setChunk({ i: -1, parts: [] }); setSources([]); setStreaming(false)
     const r = await speakJarvis(text, {
       voiceId,
       onStart: () => setState('speaking'),
@@ -440,6 +485,8 @@ export default function Jarvis() {
   sayRef.current = say
   const halt = useCallback(() => {
     reqRef.current++
+    abortRef.current?.abort(); abortRef.current = null
+    setStreaming(false)
     stopJarvis()
     listenRef.current?.stop(false); listenRef.current = null
     setChunk(c => ({ ...c, i: c.parts.length }))
@@ -466,28 +513,64 @@ export default function Jarvis() {
       return
     }
     stopJarvis(); listenRef.current?.stop(false); listenRef.current = null
+    abortRef.current?.abort()
     wakeRef.current?.pause()
     const my = ++reqRef.current
-    setError(''); setNote(n => (n.startsWith('Using the device') || n.startsWith('That voice') ? n : '')); setHeard(q); setAnswer(''); setChunk({ i: -1, parts: [] }); setState('thinking')
+    const ctl = new AbortController(); abortRef.current = ctl
+    setError(''); setNote(n => (n.startsWith('Using the device') || n.startsWith('That voice') ? n : '')); setHeard(q); setAnswer(''); setAck(''); setSources([]); setChunk({ i: -1, parts: [] }); setState('thinking')
+    const t0 = performance.now()
+    let firstAudio = 0
+    let shown = ''
+    let lineSaid = ''
+    // Jarvis talks while the answer is still being written
+    const voice = speakStream({
+      voiceId,
+      onStart: () => { if (my !== reqRef.current) return; if (!firstAudio) firstAudio = Math.round(performance.now() - t0); setState('speaking') },
+      onChunk: (i, parts) => { if (my === reqRef.current) setChunk({ i, parts }) },
+      onProblem: p => setNote(PROBLEM[p as Exclude<VoiceProblem, ''>] || ''),
+    })
+    setStreaming(true)
     try {
       const mcur = musicRef.current
-      const j = await api({ question: q, music: mcur ? { active: mcur.active(), playing: mcur.state.playing, title: mcur.current()?.title || '' } : null, persona: 'jarvis', style: JARVIS_VOICES.find(v => v.id === voiceId)?.style, history, now: new Date().toLocaleString('en-CA', { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Edmonton' }) })
+      const j = await askStream({ question: q, music: mcur ? { active: mcur.active(), playing: mcur.state.playing, title: mcur.current()?.title || '' } : null, persona: 'jarvis', style: JARVIS_VOICES.find(v => v.id === voiceId)?.style, history, now: new Date().toLocaleString('en-CA', { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Edmonton' }) }, {
+        ack: t => { if (my !== reqRef.current || !t || shown) return; lineSaid = t; setAck(t); voice.line(t) },
+        delta: t => {
+          if (my !== reqRef.current) return
+          const c = t.replace(/\s*\n+\s*/g, ' ')
+          if (!shown) { const lead = c.replace(/^\s+/, ''); shown = lead; voice.push(lead) } else { shown += c; voice.push(c) }
+          setAnswer(shown)
+        },
+      }, ctl.signal)
       if (my !== reqRef.current) return
-      setAnswer(j.answer)
-      setHistory(h => [...h, { role: 'user' as const, content: q }, { role: 'assistant' as const, content: j.answer }].slice(-8))
+      const final = String(j.answer || shown).trim()
+      if (!shown.trim()) voice.push(final)
+      voice.end()
+      setStreaming(false)
+      setAnswer(final)
+      setSources(Array.isArray(j.sources) ? j.sources : [])
+      setHistory(h => [...h, { role: 'user' as const, content: q }, { role: 'assistant' as const, content: final }].slice(-8))
       if (j.changed?.length) { store.refreshTasks?.(); store.refreshProjects?.(); store.refreshActivity?.(); store.refreshClients?.(); loadHud() }
       runActions(j.actions || [])
-      await say(j.answer)
-      // Conversation mode: only when Jarvis asked something does he keep listening for the reply
-      const asked = /\?\s*["')\]]*\s*$/.test(String(j.answer || '').trim())
-      if (my === reqRef.current && prefsRef.current.followUp && asked) window.setTimeout(() => {
-        if (stateRef.current !== 'idle' || my !== reqRef.current) return
-        // With "Hey Jarvis" on, reopen that listener for a reply; without it, open the mic directly
-        if (wakeRef.current) wakeRef.current.arm(7000); else if ((canListen() || phoneListening()) && audioOk.current) pushToTalkRef.current?.(true)
-      }, 350)
-    } catch (e: any) {
+      const r = await voice.done
       if (my !== reqRef.current) return
+      if (firstAudio && j.metric_id) api({ mode: 'metric', id: j.metric_id, first_audio_ms: firstAudio }).catch(() => {})
+      if (r === 'blocked') { pendingSay.current = final; setNote('Click anywhere once and Jarvis will read this out. (Browsers need one click before a page can play sound.)'); setChunk(c => ({ ...c, i: c.parts.length })); backToIdle(); return }
+      setChunk(c => ({ ...c, i: c.parts.length }))
+      backToIdle()
+      // Conversation mode: keep listening for a few seconds after each answer, no "Hey Jarvis" needed
+      const asked = /\?\s*["')\]]*\s*$/.test(final)
+      if (prefsRef.current.followUp) window.setTimeout(() => {
+        if (stateRef.current !== 'idle' || my !== reqRef.current) return
+        if (wakeRef.current) wakeRef.current.arm(asked ? 9000 : 7000)
+        else if ((canListen() || phoneListening()) && audioOk.current) pushToTalkRef.current?.(true, !asked)
+      }, 300)
+      void lineSaid
+    } catch (e: any) {
+      voice.end(); stopJarvis(); setStreaming(false)
+      if (my !== reqRef.current || e?.name === 'AbortError') return
       setError(e.message); backToIdle()
+    } finally {
+      if (abortRef.current === ctl) abortRef.current = null
     }
   }, [history, say, store, loadHud, backToIdle, go, voiceId])
 
@@ -609,7 +692,7 @@ export default function Jarvis() {
     try { const j = await api({ mode: 'yahoo_auth' }); window.location.href = j.url } catch (e: any) { setIntegMsg(e.message) }
   }
 
-  const pushToTalkRef = useRef<((f?: boolean) => void) | null>(null)
+  const pushToTalkRef = useRef<((f?: boolean, strict?: boolean) => void) | null>(null)
   const askRef = useRef(ask)
   askRef.current = ask
   const startWakeWord = useCallback(() => {
@@ -671,7 +754,9 @@ export default function Jarvis() {
   }, [settings, refreshMics])
   const pickMic = (id: string) => { setMicPick(id); saveMicId(id) }
 
-  const pushToTalk = (followUp = false) => {
+  /** strict: a follow-up after a plain answer, so a word or two of room noise is ignored */
+  const pushToTalk = (followUp = false, strict = false) => {
+    const worthIt = (t: string) => !strict || t.replace(/[^\w\s']/g, ' ').trim().split(/\s+/).filter(Boolean).length >= 2 || isCloser(t)
     if (!followUp && state === 'listening') { listenRef.current?.stop(true); return }
     const phone = phoneListening()
     if (!phone && !canListen()) { setNote('Voice input needs Chrome, Edge or Safari. Type below instead.'); return }
@@ -685,14 +770,16 @@ export default function Jarvis() {
       onUpdate: () => {},
       onLevel: v => { micLevel.current = v; micAt.current = Date.now() },
       onCaptured: () => { if (my === reqRef.current) { setHeard('…'); setState('thinking') } },
-      onDone: t => { listenRef.current = null; if (my !== reqRef.current) return; if (t) ask(t); else { setHeard(''); backToIdle() } },
+      onDone: t => { listenRef.current = null; if (my !== reqRef.current) return; if (t && worthIt(t)) ask(t); else { setHeard(''); backToIdle() } },
       onError: m => { listenRef.current = null; if (/not allowed to transcribe|ElevenLabs key|transcription credits/i.test(m)) sttOk = false; if (my !== reqRef.current) return; setHeard(''); setError(m); backToIdle() },
       transcribe: async (audio, mime) => (await api({ mode: 'transcribe', audio, mime })).text || '',
+      waitMs: followUp ? 8000 : undefined,
     }) : listen({
       onUpdate: t => setHeard(t),
-      onDone: t => { listenRef.current = null; if (t) ask(t); else backToIdle() },
+      onDone: t => { listenRef.current = null; if (t && worthIt(t)) ask(t); else { if (strict) setHeard(''); backToIdle() } },
       onError: m => { listenRef.current = null; setError(m); backToIdle() },
       track: () => (micTrack.current && micTrack.current.readyState === 'live' ? micTrack.current : null),
+      waitMs: followUp ? 8000 : undefined,
     }) }
     if (MOBILE && wakeRef.current) window.setTimeout(begin, 350); else begin()
   }
@@ -703,6 +790,7 @@ export default function Jarvis() {
     if (voiceOn.current) return
     voiceOn.current = true
     setNeedsMic(false)
+    warmQuickLines(QUICK_LINES)
     if (!MOBILE) openMicMeter()
     if (loadPrefs().wake) startWakeWord()
   }, [startWakeWord])
@@ -762,7 +850,25 @@ export default function Jarvis() {
       api({ mode: 'voice_status' }).then(setVstatus).catch(() => {})
     } catch (e: any) { setKeyMsg(e.message) }
   }
-  const setPref = (k: 'wake' | 'followUp' | 'economy' | 'speakAlerts2' | 'briefings', v: boolean) => {
+  // Interrupt by talking: if Omar starts speaking while Jarvis talks, Jarvis stops and listens.
+  // The first moment of each answer measures how much of Jarvis's own voice the mic picks up,
+  // so speakers without a headset don't set it off.
+  useEffect(() => {
+    if (state !== 'speaking' || MOBILE || prefs.bargeIn === false || !voiceOn.current) return
+    const began = Date.now()
+    let bleed = 0, hot = 0
+    const t = window.setInterval(() => {
+      if (Date.now() - micAt.current > 300) return
+      const mic = micLevel.current, out = voiceLevel()
+      if (Date.now() - began < 700) { if (out > 0.05) bleed = Math.max(bleed, Math.min(2, mic / out)); return }
+      const need = Math.max(0.32, out * bleed * 1.5 + 0.12)
+      hot = mic > need ? hot + 1 : 0
+      if (hot >= 6) { clearInterval(t); halt(); pushToTalkRef.current?.(true) }
+    }, 50)
+    return () => clearInterval(t)
+  }, [state, prefs.bargeIn, halt])
+
+  const setPref = (k: 'wake' | 'followUp' | 'bargeIn' | 'economy' | 'speakAlerts2' | 'briefings', v: boolean) => {
     const p = { ...prefs, [k]: v }; setPrefs(p); savePrefs(p)
     if (k === 'wake') { if (v && voiceOn.current) startWakeWord(); if (!v) stopWakeWord() }
   }
@@ -771,8 +877,9 @@ export default function Jarvis() {
     const t = `${heard} ${answer}`.toLowerCase()
     return (hud?.team || []).filter(a => new RegExp(`\\b${a.name.toLowerCase()}\\b`).test(t)).map(a => a.id)
   }, [heard, answer, hud])
-  const statusLabel = state === 'boot' ? 'Standing by' : state === 'armed' ? 'Listening, go ahead' : state === 'listening' ? 'Listening' : state === 'thinking' ? 'Checking the Command Center' : state === 'speaking' ? 'Speaking' : needsMic ? 'Click anywhere to turn on voice' : wakeOn ? 'Say "Hey Jarvis"' : 'Tap the mic or press space'
-  const parts = chunk.parts.length ? chunk.parts : answer ? [answer] : []
+  const statusLabel = state === 'boot' ? 'Standing by' : state === 'armed' ? 'Listening, go ahead' : state === 'listening' ? 'Listening' : state === 'thinking' ? (ack ? ack.replace(/\.$/, '') : 'Checking the Command Center') : state === 'speaking' ? 'Speaking' : needsMic ? 'Click anywhere to turn on voice' : wakeOn ? 'Say "Hey Jarvis"' : 'Tap the mic or press space'
+  // While the answer is still arriving, show it as it comes; once it's all in, follow along with the voice
+  const parts: { t: string; i: number }[] = streaming || !chunk.parts.length ? (answer ? [{ t: answer, i: -2 }] : []) : chunk.parts.map((t, i) => ({ t, i })).filter(x => x.t !== ack)
   const maxMonth = useMemo(() => Math.max(1, ...(hud?.monthly || []).map(m => m.collected)), [hud])
   const usedPct = vstatus?.limit ? Math.min(100, Math.round(((vstatus.used || 0) / vstatus.limit) * 100)) : null
   const voiceName = JARVIS_VOICES.find(v => v.id === voiceId)?.name || 'Yard'
@@ -885,9 +992,16 @@ export default function Jarvis() {
           <div className="jv-reminder" aria-hidden="true"><em>Daily Reminder</em><b>Good things</b><em>are coming.</em></div>
           <div className="jv-dialog">
             {heard && <p className="jv-heard">“{heard.replace(/^["“”']+|["“”']+$/g, '')}”</p>}
-            {state === 'thinking' && <div className="jv-scan"><i /></div>}
-            {parts.length > 0 && state !== 'thinking' && (
-              <p className="jv-answer">{parts.map((p, i) => <span key={i} className={state === 'speaking' ? (i === chunk.i ? 'is-now' : i > chunk.i ? 'is-next' : '') : ''}>{p} </span>)}</p>
+            {state === 'thinking' && !answer && <div className="jv-scan"><i /></div>}
+            {parts.length > 0 && (
+              <p className={`jv-answer${streaming ? ' is-live' : ''}`}>{parts.map(p => <span key={p.i} className={state === 'speaking' && p.i >= 0 ? (p.i === chunk.i ? 'is-now' : p.i > chunk.i ? 'is-next' : '') : ''}>{p.t} </span>)}</p>
+            )}
+            {sources.length > 0 && !streaming && (
+              <div className="jv-sources" aria-label="Where this came from">
+                {sources.map((x, i) => x.url
+                  ? <a key={i} href={x.url} target="_blank" rel="noreferrer">{x.label} <ArrowUpRight size={11} /></a>
+                  : <button key={i} onClick={() => { if (x.client_id) store.setSelectedClientId?.(x.client_id); if (x.page) go(x.page) }}>{x.label} <ArrowUpRight size={11} /></button>)}
+              </div>
             )}
             {error && <p className="jv-err">{error}</p>}
             {note && !error && <p className="jv-note">{note}</p>}
@@ -1228,7 +1342,8 @@ export default function Jarvis() {
             : <button className="jv-link" onClick={enablePush}>Turn on notifications for this {IS_PHONE ? 'phone' : 'computer'}</button>}
           <h4>Behaviour</h4>
           <label className="jv-toggle"><input type="checkbox" checked={prefs.wake} onChange={e => setPref('wake', e.target.checked)} /><span>Listen for "Hey Jarvis"</span></label>
-          <label className="jv-toggle"><input type="checkbox" checked={prefs.followUp} onChange={e => setPref('followUp', e.target.checked)} /><span>When Jarvis asks you something, keep listening for your answer</span></label>
+          <label className="jv-toggle"><input type="checkbox" checked={prefs.followUp} onChange={e => setPref('followUp', e.target.checked)} /><span>Keep the conversation going: after each answer, listen a few more seconds so you can reply without "Hey Jarvis"</span></label>
+          {!IS_PHONE && <label className="jv-toggle"><input type="checkbox" checked={prefs.bargeIn !== false} onChange={e => setPref('bargeIn', e.target.checked)} /><span>Interrupt by talking: start speaking while Jarvis talks and he stops to listen (best with a headset)</span></label>}
           <label className="jv-toggle"><input type="checkbox" checked={!!prefs.economy} onChange={e => setPref('economy', e.target.checked)} /><span>Save voice credits (half the cost, slightly flatter voice)</span></label>
           <p className="jv-hint">{IS_PHONE ? 'Tap the mic to talk. These settings are for this phone only.' : 'Space bar to talk. Escape to stop. These settings are for this computer only; your phone keeps its own.'}</p>
         </div>

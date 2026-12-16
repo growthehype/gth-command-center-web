@@ -252,7 +252,7 @@ function ackFor(names: string[]): string {
   return names.some(n => /^(weather|music|screen_action|teach_jarvis|forget_rule|set_goal|ufc_pick|sports_settings)$/.test(n)) ? '' : 'One second.'
 }
 type Source = { id: string; label: string; url?: string; page?: string; client_id?: string }
-const shortDay = (s: string) => { const d = new Date(s); return isNaN(d.getTime()) ? String(s || '').slice(0, 16) : d.toLocaleDateString('en-CA', { timeZone: 'America/Edmonton', month: 'short', day: 'numeric' }) }
+const shortDay = (s: string) => { const m = String(s || '').match(/^(?:[A-Za-z]{3},\s*)?([A-Za-z]{3}\.? \d{1,2})\b/); if (m) return m[1]; const d = new Date(s); return isNaN(d.getTime()) ? String(s || '').slice(0, 12) : d.toLocaleDateString('en-CA', { timeZone: 'America/Edmonton', month: 'short', day: 'numeric' }) }
 const personOf = (f: string) => (String(f || '').replace(/<.*>/, '').replace(/"/g, '').trim() || String(f || '').split('@')[0]).slice(0, 28)
 function sourcesFor(name: string, input: any, out: any): Omit<Source, 'id'>[] {
   const gmail = (t: string) => `https://mail.google.com/mail/u/0/#all/${encodeURIComponent(t)}`
@@ -667,6 +667,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const kind = b.kind === 'evening' ? 'evening' : 'morning'
         return res.status(200).json({ text: await composeBriefing(user.id, kind) })
       }
+      // The phone/desktop reports when Jarvis's voice actually started, for the speed dashboard
+      if (b.mode === 'metric') {
+        const id = String(b.id || '')
+        const ms = Math.round(Number(b.first_audio_ms))
+        if (/^[0-9a-f-]{36}$/.test(id) && ms > 0 && ms < 120000) await getAdminClient().from('jarvis_metrics').update({ first_audio_ms: ms }).eq('id', id).eq('user_id', user.id)
+        return res.status(200).json({ ok: true })
+      }
       if (b.mode === 'followups') return res.status(200).json(await listFollowUps(user.id))
       if (b.mode === 'set_goal') return res.status(200).json(await setGoal(user.id, { monthly_revenue: Number(b.monthly_revenue) || undefined, mrr: Number(b.mrr) || undefined }))
       if (b.mode === 'followups_decide') {
@@ -794,7 +801,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     ;(res as any).flushHeaders?.()
     send('start', { at: t0 })
   }
-  const metric = (extra: { error?: string; steps?: number }) => getAdminClient().from('jarvis_metrics').insert({ user_id: user.id, kind: agentToken ? 'test' : 'ask', took_ms: Date.now() - t0, first_text_ms: firstText ? firstText - t0 : null, steps: extra.steps ?? null, tools: [...new Set(used)].slice(0, 20), streamed: streaming, error: extra.error ? extra.error.slice(0, 300) : null, device: String(b.device || '').slice(0, 20) || null }).then(() => {}, () => {})
+  let metricId = ''
+  const metric = (extra: { error?: string; steps?: number }) => getAdminClient().from('jarvis_metrics').insert({ user_id: user.id, kind: agentToken ? 'test' : 'ask', took_ms: Date.now() - t0, first_text_ms: firstText ? firstText - t0 : null, steps: extra.steps ?? null, tools: [...new Set(used)].slice(0, 20), streamed: streaming, error: extra.error ? extra.error.slice(0, 300) : null, device: String(b.device || '').slice(0, 20) || null }).select('id').single().then(({ data }) => { metricId = data?.id || '' }, () => {})
   // Text after ⟦ is the hidden list of sources used; it's never shown or spoken
   const cleanAnswer = (t: string) => t.split('⟦')[0].replace(/\s+/g, ' ').trim()
   const pickSources = (full: string, cites: any[]) => {
@@ -845,7 +853,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         spoken += t
         send('delta', { text: t })
       } : undefined
-      try { r = await askClaude({ systemPrompt: systemFull, messages, tools: toolsNow(), maxTokens: 4000, tier: 'write', cache: { systemStable: stable }, onText }) }
+      // The moment a tool call starts, say a short line (before the tool's details are even written)
+      const onTool = streaming ? (name: string) => { if (!ackSent && !spoken.trim()) { const line = ackFor([name === 'web_search' ? 'search_web' : name]); if (line) { ackSent = true; send('ack', { text: name === 'web_search' ? 'Looking that up.' : line }) } } } : undefined
+      try { r = await askClaude({ systemPrompt: systemFull, messages, tools: toolsNow(), maxTokens: 4000, tier: 'write', cache: { systemStable: stable }, onText, onTool }) }
       catch (e: any) {
         // Web search not switched on for this API account: carry on without it
         if (webOk && /web_search|server tool|tool type/i.test(String(e?.message || e))) { webOk = false; i--; continue }
@@ -863,7 +873,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         await incrementCounter(user.id, 'voice')
         const answer = (streaming ? cleanAnswer(spoken) : text) || 'Done. Ask me again if you want the details.'
         await metric({ steps: i + 1 })
-        return finish({ answer, changed, actions, sources: pickSources(full, cites), took_ms: Date.now() - began, first_text_ms: firstText ? firstText - t0 : null, steps: i + 1 })
+        return finish({ answer, changed, actions, sources: pickSources(full, cites), took_ms: Date.now() - began, first_text_ms: firstText ? firstText - t0 : null, steps: i + 1, metric_id: metricId || undefined })
       }
       messages.push({ role: 'assistant', content })
       used.push(...uses.map((u: any) => String(u.name)))

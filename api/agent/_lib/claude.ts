@@ -135,6 +135,8 @@ interface AskClaudeParams {
   cache?: { systemStable: string }
   /** Stream the reply: each piece of text is handed over as soon as Claude writes it */
   onText?: (text: string) => void
+  /** Called the moment Claude starts calling a tool (before its input is written) */
+  onTool?: (name: string) => void
 }
 
 // Current models. If an account can't reach one (404 / not_found), we fall
@@ -148,7 +150,7 @@ const MODEL_FALLBACK = 'claude-sonnet-4-20250514'
  * message comes back in the same shape as a normal call (text, tool_use, server tool
  * blocks), so the agent loop doesn't care which one ran.
  */
-async function callMessagesStream(apiKey: string, body: any, onText: (t: string) => void): Promise<{ ok: boolean; status: number; data: any }> {
+async function callMessagesStream(apiKey: string, body: any, onText: (t: string) => void, onTool?: (name: string) => void): Promise<{ ok: boolean; status: number; data: any }> {
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
@@ -169,7 +171,7 @@ async function callMessagesStream(apiKey: string, body: any, onText: (t: string)
       case 'message_start': Object.assign(msg, ev.message, { content: [] }); break
       case 'content_block_start': {
         const b = { ...ev.content_block }
-        if (b.type === 'tool_use' || b.type === 'server_tool_use') { partial[ev.index] = ''; b.input = b.input && Object.keys(b.input).length ? b.input : {} }
+        if (b.type === 'tool_use' || b.type === 'server_tool_use') { partial[ev.index] = ''; b.input = b.input && Object.keys(b.input).length ? b.input : {}; try { onTool?.(String(b.name || '')) } catch { /* caller's problem */ } }
         if (b.type === 'text') { b.text = b.text || ''; if (b.text) onText(b.text) }
         msg.content[ev.index] = b
         break
@@ -269,7 +271,7 @@ export async function askClaude(params: AskClaudeParams): Promise<any> {
     }
   }
 
-  const call = (b: any) => (params.onText ? callMessagesStream(apiKey, b, params.onText) : callMessages(apiKey, b))
+  const call = (b: any) => (params.onText ? callMessagesStream(apiKey, b, params.onText, params.onTool) : callMessages(apiKey, b))
   let r = await call(body)
 
   // Self-heal on request shapes a model doesn't accept, then retry once.

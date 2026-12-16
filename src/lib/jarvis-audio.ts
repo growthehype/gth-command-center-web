@@ -117,7 +117,7 @@ export function savedVoiceSpeed(): VoiceSpeed {
 export function saveVoiceSpeed(id: VoiceSpeed) { try { localStorage.setItem(SPEED_KEY, id) } catch { /* private mode */ } }
 const speedOf = () => VOICE_SPEEDS.find(x => x.id === savedVoiceSpeed()) || VOICE_SPEEDS[1]
 
-async function fetchChunk(text: string, prev: string, next: string, voiceId: string): Promise<{ url?: string; problem?: VoiceProblem }> {
+async function fetchChunk(text: string, prev: string, next: string, voiceId: string, keep = false): Promise<{ url?: string; problem?: VoiceProblem }> {
   const { data: { session: s } } = await supabase.auth.getSession()
   const r = await fetch('/api/voice', {
     method: 'POST',
@@ -127,7 +127,7 @@ async function fetchChunk(text: string, prev: string, next: string, voiceId: str
   if (!r.ok) { const j = await r.json().catch(() => ({})); return { problem: (j.error || 'tts_failed') as VoiceProblem } }
   const blob = await r.blob()
   const url = URL.createObjectURL(blob)
-  urls.push(url)
+  if (!keep) urls.push(url)
   return { url }
 }
 
@@ -191,6 +191,122 @@ export async function speakJarvis(text: string, opts: { voiceId?: string; onStar
     if (!ok) return useDevice('tts_failed')
   }
   return 'done'
+}
+
+// ── Streaming speech: talk while the answer is still being written ──
+const ABBR = /\b(?:Dr|Mr|Mrs|Ms|St|Ave|Inc|Ltd|vs|etc|e\.g|i\.e|No|approx)\.$/i
+/** Short lines said while Jarvis works ("Checking your inbox."), fetched once and kept for the visit. */
+const quick = new Map<string, Promise<{ url?: string; problem?: VoiceProblem }>>()
+// Kept in the browser's cache too, so opening the app again doesn't spend voice credits on them
+async function cachedLine(k: string, text: string, voiceId: string): Promise<{ url?: string; problem?: VoiceProblem }> {
+  const key = `/__jarvis-line/${encodeURIComponent(k)}`
+  let box: Cache | null = null
+  try { box = await caches.open('jarvis-lines-v1'); const hit = await box.match(key); if (hit) return { url: URL.createObjectURL(await hit.blob()) } } catch { /* no cache storage here */ }
+  const r = await fetchChunk(text, '', '', voiceId, true)
+  if (r.url && box) { try { const blob = await (await fetch(r.url)).blob(); await box.put(key, new Response(blob, { headers: { 'Content-Type': blob.type || 'audio/mpeg' } })) } catch { /* fine without */ } }
+  return r
+}
+function quickLine(text: string, voiceId: string) {
+  const k = `${voiceId}|${savedVoiceSpeed()}|${economy ? 'e' : 'q'}|${text}`
+  if (!quick.has(k)) quick.set(k, cachedLine(k, text, voiceId).then(r => { if (!r.url) quick.delete(k); return r }))
+  return quick.get(k)!
+}
+/** Warm the short lines so they play the instant they're needed. */
+export function warmQuickLines(lines: string[], voiceId = savedJarvisVoice()) {
+  if (elevenOff) return
+  lines.forEach((l, i) => setTimeout(() => { quickLine(l, voiceSwap[voiceId] || voiceId) }, i * 400))
+}
+
+export type SpeakStream = {
+  /** More of the answer as it arrives */
+  push: (text: string) => void
+  /** A whole line to say on its own right now (the acknowledgment) */
+  line: (text: string) => void
+  /** No more text is coming */
+  end: () => void
+  done: Promise<SpeakResult>
+}
+
+export function speakStream(opts: { voiceId?: string; onStart?: () => void; onChunk?: (i: number, parts: string[]) => void; onProblem?: (p: VoiceProblem) => void } = {}): SpeakStream {
+  stopJarvis()
+  const my = session
+  let voiceId = voiceSwap[opts.voiceId || savedJarvisVoice()] || opts.voiceId || savedJarvisVoice()
+  const parts: string[] = []
+  const isQuick: boolean[] = []
+  let buf = ''
+  let ended = false
+  let wake: (() => void) | null = null
+  const nudge = () => { const w = wake; wake = null; w?.() }
+  const pending: Promise<{ url?: string; problem?: VoiceProblem }>[] = []
+  const want = (i: number) => {
+    if (i < parts.length && !pending[i]) pending[i] = isQuick[i] ? quickLine(parts[i], voiceId) : fetchChunk(parts[i], parts.slice(Math.max(0, i - 1), i).join(' '), '', voiceId)
+    return pending[i]
+  }
+  const add = (p: string, q = false) => { const t = p.replace(/[*_#`>]/g, '').replace(/\s+/g, ' ').trim(); if (!t) return; parts.push(t); isQuick.push(q); want(parts.length - 1); nudge() }
+  // Cut finished sentences off the front of the buffer: the first one alone (fast start), then about two at a time
+  const carve = (final: boolean) => {
+    for (;;) {
+      const re = /[.!?]["')\]]*(?=\s)/g
+      let m: RegExpExecArray | null, cut = -1
+      const spokenSoFar = parts.filter((_, i) => !isQuick[i]).length
+      while ((m = re.exec(buf))) {
+        const upto = buf.slice(0, m.index + m[0].length)
+        if (ABBR.test(upto) || /\d\.$/.test(upto) && /^\s*\d/.test(buf.slice(m.index + m[0].length))) continue
+        cut = m.index + m[0].length
+        if (spokenSoFar === 0 || cut >= 140) break
+      }
+      if (cut < 0 || (spokenSoFar > 0 && cut < 140 && !final)) break
+      add(buf.slice(0, cut)); buf = buf.slice(cut)
+    }
+    if (final && buf.trim()) { add(buf); buf = '' }
+  }
+  const done = (async (): Promise<SpeakResult> => {
+    const a = graph()
+    ctx?.resume?.()
+    let started = false
+    let device = !!elevenOff
+    if (elevenOff) opts.onProblem?.(elevenOff as VoiceProblem)
+    for (let i = 0; ; i++) {
+      while (i >= parts.length && !ended) { await new Promise<void>(r => { wake = r }); if (my !== session) return 'stopped' }
+      if (my !== session) return 'stopped'
+      if (i >= parts.length) break
+      if (!started) { started = true; opts.onStart?.() }
+      opts.onChunk?.(i, parts)
+      if (device) { const r = await deviceSpeak(parts[i], {}); if (r !== 'done') return 'stopped'; continue }
+      const got = await want(i)
+      if (my !== session) return 'stopped'
+      if (!got.url) {
+        if (got.problem === 'voice_needs_plan' && voiceId !== FALLBACK_VOICE) {
+          // This voice needs a paid ElevenLabs plan: use Daniel instead, for the rest of this visit
+          voiceSwap[voiceId] = FALLBACK_VOICE; voiceId = FALLBACK_VOICE
+          pending.length = i
+          opts.onProblem?.('voice_needs_plan'); i--; continue
+        }
+        if (got.problem === 'no_key' || got.problem === 'bad_key' || got.problem === 'out_of_credits' || got.problem === 'not_owner') elevenOff = got.problem
+        opts.onProblem?.(got.problem || 'tts_failed')
+        device = true; i--; continue
+      }
+      want(i + 1); want(i + 2)
+      const ok = await new Promise<boolean | 'blocked'>(resolve => {
+        a.onended = () => resolve(true)
+        a.onerror = () => resolve(false)
+        a.src = got.url!
+        a.playbackRate = speedOf().play
+        try { (a as any).preservesPitch = true } catch { /* older browsers */ }
+        a.play().catch((err: any) => resolve(err?.name === 'NotAllowedError' ? 'blocked' : false))
+      })
+      if (my !== session) return 'stopped'
+      if (ok === 'blocked') return 'blocked'
+      if (!ok) { device = true; i--; continue }
+    }
+    return device ? 'device' : 'done'
+  })()
+  return {
+    push: t => { if (my !== session || ended) return; buf += t; carve(false) },
+    line: t => { if (my !== session || ended) return; add(t, true) },
+    end: () => { if (ended) return; carve(true); ended = true; nudge() },
+    done,
+  }
 }
 
 /** Let ElevenLabs be tried again (after saving a new key). */
