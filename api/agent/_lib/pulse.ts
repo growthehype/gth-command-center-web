@@ -139,8 +139,8 @@ async function scanReplies(userId: string) {
 
 // ── Meeting prep ──────────────────────────────────────────────────
 
-type PrepPeople = { clients: any[]; people: any[] }
-async function prepPeople(userId: string): Promise<PrepPeople> {
+export type PrepPeople = { clients: any[]; people: any[] }
+export async function prepPeople(userId: string): Promise<PrepPeople> {
   const sb = getAdminClient()
   const [{ data: clients }, { data: people }] = await Promise.all([
     sb.from('clients').select('id, name, email, billing_email, website, status').eq('user_id', userId),
@@ -150,7 +150,7 @@ async function prepPeople(userId: string): Promise<PrepPeople> {
 }
 
 /** Which client a calendar event is with: a guest who is one of their contacts wins, then the name in the title. */
-function prepClient(e: any, { clients, people }: PrepPeople) {
+export function prepClient(e: any, { clients, people }: PrepPeople) {
   const t = String(e.title).toLowerCase()
   const guests: string[] = (e.attendees || []).map((a: string) => String(a).toLowerCase())
   const byGuest = people.find(p => guests.includes(String(p.email).toLowerCase()))

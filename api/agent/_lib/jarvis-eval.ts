@@ -1,0 +1,105 @@
+// Nightly self-test: Jarvis answers about 30 real questions, each checked against the
+// records themselves (invoices, tasks, calendar, Gmail). Wrong answers are reported in the
+// morning so they get fixed before Omar trips over them. Read-only: it uses the agent token,
+// which can't change anything.
+import { getAdminClient } from './supabase-admin'
+import { searchMessageMeta } from './gmail-server'
+import { listEvents } from './calendar-server'
+import { askClaude } from './claude'
+import { prepPeople, prepClient, addEvent } from './pulse'
+import { growthStatus } from './growth'
+
+const TZ = 'America/Edmonton'
+const money = (n: number) => '$' + Number(n || 0).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const dayOf = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: TZ })
+const say = (d: Date) => d.toLocaleString('en-CA', { timeZone: TZ, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+const first = (n: string) => String(n || '').trim().split(/\s+/)[0]
+
+type Q = { topic: string; question: string; evidence: string }
+
+/** Questions Omar really asks, each with the facts that answer it, pulled straight from the source. */
+export async function buildQuestions(userId: string, max = 30): Promise<Q[]> {
+  const sb = getAdminClient()
+  const today = dayOf(new Date())
+  const tomorrow = dayOf(new Date(Date.now() + 86400000))
+  const in30 = dayOf(new Date(Date.now() + 30 * 86400000))
+  const [{ data: clients }, { data: invoices }, { data: tasks }, pp, events] = await Promise.all([
+    sb.from('clients').select('id, name, status').eq('user_id', userId),
+    sb.from('invoices').select('num, amount, status, due_date, client_id').eq('user_id', userId).in('status', ['draft', 'sent', 'overdue']),
+    sb.from('tasks').select('text, due_date, client_id, tags').eq('user_id', userId).eq('done', false),
+    prepPeople(userId),
+    listEvents(userId, today, in30).catch(() => [] as any[]),
+  ])
+  const name = new Map((clients || []).map(c => [c.id, c.name]))
+  const inv = (rows: any[]) => rows.length ? rows.map(i => `${i.num} ${name.get(i.client_id) || ''} ${money(i.amount)} ${i.status}${i.due_date ? ` due ${i.due_date}` : ''}`).join('; ') : 'none'
+  const unpaid = (invoices || []).filter(i => i.status !== 'draft')
+  const drafts = (invoices || []).filter(i => i.status === 'draft')
+  const evOn = (d: string) => events.filter((e: any) => String(e.start || '').slice(0, 10) === d || dayOf(new Date(e.start)) === d)
+  const evList = (rows: any[]) => rows.length ? rows.map((e: any) => `${e.title} at ${say(new Date(e.start))}`).join('; ') : 'nothing booked'
+  const overdue = (tasks || []).filter(t => t.due_date && t.due_date < today)
+
+  const qs: Q[] = [
+    { topic: 'money', question: 'Who owes us money right now?', evidence: `Unpaid invoices (sent or overdue): ${inv(unpaid)}` },
+    { topic: 'money', question: 'Do I have any invoice drafts that haven\'t gone out?', evidence: `Invoice drafts: ${inv(drafts)}. Note: hosting invoices that send themselves on a schedule may be drafts on purpose.` },
+    { topic: 'calendar', question: "What's on my calendar today?", evidence: `Today (${today}): ${evList(evOn(today))}` },
+    { topic: 'calendar', question: "What's on my calendar tomorrow?", evidence: `Tomorrow (${tomorrow}): ${evList(evOn(tomorrow))}` },
+    { topic: 'tasks', question: 'How many overdue tasks do I have?', evidence: `${overdue.length} open tasks are past their due date${overdue.length ? `: ${overdue.slice(0, 12).map(t => `${t.text} (due ${t.due_date}${t.client_id ? `, ${name.get(t.client_id) || ''}` : ''})`).join('; ')}` : ''}` },
+  ]
+  try { const g: any = await growthStatus(userId); qs.push({ topic: 'money', question: "What's our monthly recurring revenue?", evidence: `Growth status: ${JSON.stringify(g).slice(0, 1200)}` }) } catch { /* skip */ }
+
+  // Client questions, for the active clients with a contact on file, busiest first
+  const active = (clients || []).filter(c => c.status === 'active')
+  const score = (id: string) => (tasks || []).filter(t => t.client_id === id).length + (invoices || []).filter(i => i.client_id === id).length * 2
+  const picks = active.filter(c => pp.people.some(p => p.client_id === c.id)).sort((a, b) => score(b.id) - score(a.id)).slice(0, 6)
+  for (const c of picks) {
+    const contacts = pp.people.filter(p => p.client_id === c.id)
+    const who = contacts[0]
+    const emails = contacts.map(p => String(p.email).toLowerCase()).slice(0, 5)
+    const mail = await searchMessageMeta(userId, `(${emails.map(e => `from:${e}`).join(' OR ')}) newer_than:120d -in:drafts`, 3).catch(() => [])
+    const last = mail[0]
+    qs.push({ topic: 'email', question: `When did ${first(who.name)} from ${c.name} last email me?`, evidence: last ? `Newest email from ${c.name}'s contacts in the last 120 days: ${say(new Date(Number(last.internalDate)))} from ${last.from}, subject "${last.subject}"` : `No email from ${emails.join(', ')} in the last 120 days.` })
+    const ci = (invoices || []).filter(i => i.client_id === c.id)
+    qs.push({ topic: 'money', question: `Does ${c.name} owe us anything?`, evidence: `${c.name} unpaid invoices: ${inv(ci.filter(i => i.status !== 'draft'))}. Drafts not sent: ${inv(ci.filter(i => i.status === 'draft'))}.` })
+    const next = events.find((e: any) => new Date(e.start).getTime() > Date.now() && prepClient(e, { clients: [c], people: contacts })?.c)
+    qs.push({ topic: 'calendar', question: `When's my next meeting with ${c.name}?`, evidence: next ? `Next event with them in the next 30 days: ${next.title} at ${say(new Date(next.start))}` : 'No meeting with them in the next 30 days on the calendar.' })
+    const ct = (tasks || []).filter(t => t.client_id === c.id)
+    qs.push({ topic: 'tasks', question: `What's open for ${c.name}?`, evidence: `${ct.length} open tasks for ${c.name}: ${ct.slice(0, 12).map(t => `${t.text}${t.due_date ? ` (due ${t.due_date})` : ''}${(t.tags || []).includes('waiting') ? ' [waiting on them]' : ''}`).join('; ') || 'none'}` })
+  }
+  return qs.slice(0, max)
+}
+
+async function judge(q: Q, answer: string) {
+  const tool = { name: 'verdict', description: 'Report the verdict.', input_schema: { type: 'object', properties: { verdict: { type: 'string', enum: ['right', 'partly', 'wrong', 'cant_tell'] }, note: { type: 'string', description: 'One short sentence: what was wrong or missing. Empty when right.' } }, required: ['verdict'] } }
+  const r = await askClaude({
+    systemPrompt: `You check a voice assistant's answers against the records. "right": every fact it states matches the evidence and it gives the key fact. "partly": it misses something that matters or is vague where the evidence is clear. "wrong": it states something the evidence contradicts (a wrong date, amount, person, or says nothing is there when something is, or the reverse). "cant_tell": the evidence doesn't cover what it said. Small wording, rounding, and extra true detail are fine. Today is ${dayOf(new Date())} (Edmonton).`,
+    messages: [{ role: 'user', content: `QUESTION: ${q.question}\nEVIDENCE FROM THE RECORDS: ${q.evidence}\nASSISTANT'S ANSWER: ${answer}` }],
+    tools: [tool], maxTokens: 300, tier: 'write',
+  })
+  const t = (r?.content || []).find((c: any) => c.type === 'tool_use')?.input || {}
+  return { verdict: String(t.verdict || 'cant_tell'), note: String(t.note || '').slice(0, 300) }
+}
+
+/** Run it: ask each question through the real Jarvis (read-only), judge, save, report. */
+export async function runSelfTest(userId: string, ask: (question: string) => Promise<{ answer: string; took_ms: number }>, opts: { max?: number; report?: boolean } = {}) {
+  const run = `eval-${new Date().toISOString().slice(0, 16)}`
+  const qs = await buildQuestions(userId, opts.max || 30)
+  const rows: any[] = []
+  for (let i = 0; i < qs.length; i += 6) {
+    const batch = await Promise.all(qs.slice(i, i + 6).map(async q => {
+      const t0 = Date.now()
+      let answer = ''
+      try { answer = (await ask(q.question)).answer } catch (e: any) { answer = `ERROR: ${String(e?.message || e).slice(0, 200)}` }
+      const took = Date.now() - t0
+      const v = answer.startsWith('ERROR:') ? { verdict: 'wrong', note: answer } : await judge(q, answer).catch(() => ({ verdict: 'cant_tell', note: 'Judge failed.' }))
+      return { user_id: userId, run_id: run, question: q.question, topic: q.topic, evidence: q.evidence.slice(0, 2000), answer: answer.slice(0, 2000), verdict: v.verdict, note: v.note, took_ms: took }
+    }))
+    rows.push(...batch)
+  }
+  await getAdminClient().from('jarvis_evals').insert(rows)
+  const right = rows.filter(r => r.verdict === 'right').length
+  const bad = rows.filter(r => r.verdict === 'wrong' || r.verdict === 'partly')
+  const avg = Math.round(rows.reduce((s, r) => s + r.took_ms, 0) / Math.max(1, rows.length) / 100) / 10
+  const summary = `${right} of ${rows.length} right, average ${avg}s.${bad.length ? ` Needs fixing: ${bad.slice(0, 5).map(r => `"${r.question}" (${r.note || r.verdict})`).join('; ')}` : ' Nothing wrong.'}`
+  if (opts.report !== false) await addEvent(userId, { kind: 'self_test', source_id: run, title: `Jarvis self-test: ${right} of ${rows.length} right`, body: summary, data: { run }, push: false })
+  return { run, total: rows.length, right, wrong: rows.filter(r => r.verdict === 'wrong').length, partly: rows.filter(r => r.verdict === 'partly').length, avg_s: avg, bad: bad.map(r => ({ q: r.question, verdict: r.verdict, note: r.note, answer: r.answer.slice(0, 240) })) }
+}
