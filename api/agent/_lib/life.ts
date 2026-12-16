@@ -93,7 +93,7 @@ const WMO: Record<number, string> = {
 }
 
 /** Weather now and the next few days. Sherwood Park unless another place's coordinates are given. */
-export async function weather(lat = 53.5412, lon = -113.2957, place = 'Sherwood Park') {
+export async function weather(lat = 53.5412, lon = -113.2957, place = 'Sherwood Park', hoursAhead = 24) {
   const q = new URLSearchParams({
     latitude: String(lat), longitude: String(lon), timezone: TZ, forecast_days: '4',
     current: 'temperature_2m,apparent_temperature,weather_code,wind_speed_10m,precipitation',
@@ -102,13 +102,14 @@ export async function weather(lat = 53.5412, lon = -113.2957, place = 'Sherwood 
   })
   const j = await timed(`https://api.open-meteo.com/v1/forecast?${q}`)
   const c = j.current || {}, d = j.daily || {}, h = j.hourly || {}
-  // The next 24 hours, hour by hour (times are local, Edmonton)
+  // The next hours, hour by hour (times are local, Edmonton). 24 by default, up to 96.
   const nowKey = new Date().toLocaleString('sv-SE', { timeZone: TZ }).slice(0, 13)
   const start = Math.max(0, (h.time || []).findIndex((t: string) => t.slice(0, 13) >= nowKey))
-  const hours = (h.time || []).slice(start, start + 24).map((t: string, k: number) => {
+  const hours = (h.time || []).slice(start, start + Math.max(6, Math.min(96, hoursAhead))).map((t: string, k: number) => {
     const i = start + k
     const hr = Number(t.slice(11, 13))
-    return { at: t, time: `${hr % 12 || 12} ${hr < 12 ? 'a.m.' : 'p.m.'}${t.slice(0, 10) !== nowKey.slice(0, 10) ? ' tomorrow' : ''}`, temp: Math.round(h.temperature_2m[i]), feels_like: Math.round(h.apparent_temperature[i]), sky: WMO[h.weather_code[i]] || '', wind_kmh: Math.round(h.wind_speed_10m[i]), chance_of_precip: h.precipitation_probability?.[i] ?? null }
+    const day = t.slice(0, 10) === nowKey.slice(0, 10) ? '' : ` ${new Date(`${t.slice(0, 10)}T12:00:00Z`).toLocaleDateString('en-CA', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' }).replace(/\./g, '')}`
+    return { at: t, time: `${hr % 12 || 12} ${hr < 12 ? 'a.m.' : 'p.m.'}${day}`, temp: Math.round(h.temperature_2m[i]), feels_like: Math.round(h.apparent_temperature[i]), sky: WMO[h.weather_code[i]] || '', wind_kmh: Math.round(h.wind_speed_10m[i]), chance_of_precip: h.precipitation_probability?.[i] ?? null }
   })
   return {
     place,
@@ -142,14 +143,14 @@ export async function headingOut(userId: string, a: { what?: string; minutes_out
   const { listEvents } = await import('./calendar-server')
   const what = String(a.what || '').toLowerCase()
   const today = new Date().toLocaleDateString('en-CA', { timeZone: TZ })
-  const tomorrow = new Date(Date.now() + 86400000).toLocaleDateString('en-CA', { timeZone: TZ })
-  const evs = await listEvents(userId, today, tomorrow).catch(() => [] as any[])
+  const later = new Date(Date.now() + 2 * 86400000).toLocaleDateString('en-CA', { timeZone: TZ })
+  const evs = await listEvents(userId, today, later).catch(() => [] as any[])
   // The event he means: matching words, starting within the next 12 hours (or happening now)
   const words = what.split(/[^a-z0-9]+/).filter(w => w.length > 2 && !/^(the|for|game|going|heading|out|now|my|to)$/.test(w))
-  const soon = evs.filter((e: any) => e.start && new Date(e.end || e.start).getTime() > Date.now() && new Date(e.start).getTime() - Date.now() < 12 * 3600000)
+  const soon = evs.filter((e: any) => e.start && new Date(e.end || e.start).getTime() > Date.now() && new Date(e.start).getTime() - Date.now() < 36 * 3600000)
   const ev = soon.find((e: any) => words.some(w => `${e.title} ${e.location || ''}`.toLowerCase().includes(w))) || (/game|oilers|hockey/.test(what) ? soon.find((e: any) => /oilers|game|hockey|rogers/i.test(`${e.title} ${e.location || ''}`)) : null)
   const where = ev?.location ? await placeFor(ev.location) : null
-  const w = await (where ? weather(where.lat, where.lon, where.place) : weather())
+  const w = await (where ? weather(where.lat, where.lon, where.place, 48) : weather(undefined, undefined, undefined, 48))
   const pick = (iso: string | undefined) => { if (!iso) return null; const key = new Date(iso).toLocaleString('sv-SE', { timeZone: TZ }).slice(0, 13); return w.hours.find((h: any) => h.at.slice(0, 13) >= key) || null }
   const out: any = { place: w.place, now: w.now }
   if (ev) {
