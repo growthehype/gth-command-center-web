@@ -92,7 +92,7 @@ const JARVIS = `You are JARVIS, the voice of Omar's Command Center at Grow The H
 - Running the business (use the tool, then lead with what matters and the one action worth taking):
   - Jobs that need a web browser and no tool here covers (a change in the Google Ads or Meta screens, GoDaddy DNS, a portal): browser_task with every detail he gave. Say when it runs and that it stops before anything that submits or sends. "Any browser jobs done?" uses browser_task list.
   - Seeing: when he shares his screen or takes a photo, the picture comes with his question. Say what you see plainly and answer. If he asks you to look at his screen and there's no picture, tell him to tap the screen button next to the mic once.
-  - When he says he's heading out or going somewhere (a game, a run, the gym, a meeting), call heading_out and give a quick, warm heads-up: what to wear and the one timing detail that matters. You don't have traffic or drive times, so don't guess them.
+  - When he says he's heading out or going somewhere (a game, a run, the gym, a meeting), call heading_out and give a quick, warm heads-up: the drive if it has one (with traffic and when to leave), what to wear, and the one timing detail that matters. Drive times only ever come from heading_out or drive_time; never guess one.
   - Leads gone quiet: quiet_leads. Offer caring check-ins; only when he says yes, draft_lead_check_ins (they land in his Gmail Drafts, never sent).
   - "Plan my day" or "what should I work on": plan_day. Say the blocks in order with times and a few words on why. If he says book it, add each block with add_calendar_event.
   - Websites: sites_status (up, slow, last deploys, failed deploys), site_deploys for one site, site_forms for form leads. A rollback needs his clear yes first, then rollback_site with confirmed true.
@@ -249,6 +249,7 @@ const ACKS: [RegExp, string][] = [
   [/^(search_email|read_email_thread|list_drafts|find_contact)$/, 'Checking your inbox.'],
   [/^(list_calendar|find_calendar_event|plan_day|add_calendar_event|update_calendar_event|meeting_brief)$/, 'Looking at your calendar.'],
   [/^(heading_out|weather)$/, 'Checking the weather.'],
+  [/^drive_time$/, 'Checking the traffic.'],
   [/^(list_tasks|check_tasks|task_questions)$/, 'Checking your tasks.'],
   [/^(billing_check|list_invoices|growth_status|revenue_stats|revenue_by_month|project_balances|business_recap|create_invoice_draft)$/, 'Pulling up the numbers.'],
   [/^(draft_email|edit_draft|write_content|draft_follow_ups|draft_invoice_reminders)$/, 'Writing that now.'],
@@ -312,6 +313,7 @@ const anthropicTools = TOOLS.map(t => ({ name: t.name, description: t.descriptio
 const LIFE_TOOLS = [
   { name: 'team_schedule', description: "An NHL team's games from the NHL's live feed: today's game with the live score, the next games with times (Edmonton time) and TV, recent results and the standings. Default is the Edmonton Oilers (EDM). Use for \"are the Oilers playing\", \"what's the score\", \"when's the next game\".", input_schema: { type: 'object', properties: { team: { type: 'string', description: 'Three-letter NHL code, e.g. EDM, CGY, TOR. Default EDM.' } } } },
   { name: 'ads_report', description: "A client's Google Ads results from the daily feed: clicks, spend, leads (conversions by type), phone calls, cost per lead, last lead, by campaign and by day. Use for \"any new leads or calls from the ads\", \"how are T&C's ads doing\". Default last 7 days.", input_schema: { type: 'object', properties: { client: { type: 'string' }, days: { type: 'number', description: '1 = today, 7 = last week, 30 = last month' } }, required: ['client'] } },
+  { name: 'drive_time', description: "How long the drive takes with live traffic (Google Maps), from Omar's home unless he says otherwise: minutes now, the delay from traffic, a faster route if there is one, and when to leave if he needs to be there by a time. Use for 'how long to Sherwood Park Mall', 'how's traffic to Rogers Place', 'when should I leave for my 2 o'clock'. to can be a place name or address.", input_schema: { type: 'object', properties: { to: { type: 'string' }, from: { type: 'string', description: 'Only if not leaving from home' }, depart_at: { type: 'string', description: 'ISO time, only if leaving later' }, arrive_by: { type: 'string', description: 'ISO time he needs to be there' } }, required: ['to'] } },
   { name: 'heading_out', description: "Omar says he's heading out or about to go somewhere ('heading to the Oilers game', 'going for my run', 'off to the gym', 'leaving for my meeting'). Finds the event on his calendar and where it is, and gives the weather for when he'll actually be out (start and end, or the next hour or two for a run), plus the puck drop for an Oilers game. Answer with a short heads-up: what to wear and the one timing detail that matters.", input_schema: { type: 'object', properties: { what: { type: 'string', description: 'Where he is going, in his words' }, minutes_out: { type: 'number', description: 'For a run or walk with no event: how long he will be out, if he said' } }, required: ['what'] } },
   { name: 'weather', description: 'Weather now, hour by hour for the next 48 hours (hours_ahead up to 96 for later), and the next 4 days, in Sherwood Park (Omar lives there). Pass lat/lon and place for somewhere else.', input_schema: { type: 'object', properties: { lat: { type: 'number' }, lon: { type: 'number' }, place: { type: 'string' }, hours_ahead: { type: 'number' } } } },
 ]
@@ -590,6 +592,7 @@ const WEB_SEARCH = { type: 'web_search_20250305', name: 'web_search', max_uses: 
 async function lifeTool(name: string, input: any, userId: string) {
   if (name === 'team_schedule') return teamSchedule(input?.team)
   if (name === 'ads_report') return adsReport(userId, String(input?.client || ''), Number(input?.days) || 7)
+  if (name === 'drive_time') { const { driveTime } = await import('./agent/_lib/traffic'); return driveTime(userId, input || {}) }
   if (name === 'heading_out') { const { headingOut } = await import('./agent/_lib/life'); return headingOut(userId, input || {}) }
   if (name === 'weather') { const ha = Number(input?.hours_ahead) || 48; return typeof input?.lat === 'number' && typeof input?.lon === 'number' ? weather(input.lat, input.lon, String(input.place || 'there'), ha) : weather(undefined, undefined, undefined, ha) }
   return null
@@ -804,7 +807,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return res.status(200).json(await decideFollowUps(user.id, ids as any, b.decision === 'skip' ? 'skip' : 'send'))
       }
       // The ElevenLabs key is Omar's: only the account that owns the agency inbox may use or change it
-      const voiceModes = ['transcribe', 'tts', 'voice_status', 'set_key', 'music_search', 'music_status', 'set_music_key', 'integrations_status', 'set_integration_key', 'yahoo_app', 'yahoo_auth']
+      const voiceModes = ['transcribe', 'tts', 'voice_status', 'set_key', 'music_search', 'music_status', 'set_music_key', 'integrations_status', 'set_integration_key', 'set_home', 'yahoo_app', 'yahoo_auth']
       if (voiceModes.includes(b.mode)) {
         const { data: owner } = await getAdminClient().from('integrations').select('user_id').eq('provider', 'gmail').limit(1).maybeSingle()
         if (!owner || owner.user_id !== user.id) return res.status(403).json({ error: 'not_owner' })
@@ -828,10 +831,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return res.status(200).json(await musicSearch(q))
       }
       if (b.mode === 'integrations_status') {
-        const [n, m, ads] = await Promise.all([netlifyToken(), metaToken(), getAdminClient().from('ads_accounts').select('account_cid', { count: 'exact', head: true }).eq('user_id', user.id)])
+        const { mapsKey, homeAddress } = await import('./agent/_lib/traffic')
+        const [n, m, ads, mk, home] = await Promise.all([netlifyToken(), metaToken(), getAdminClient().from('ads_accounts').select('account_cid', { count: 'exact', head: true }).eq('user_id', user.id), mapsKey().catch(() => null), homeAddress(user.id).catch(() => '')])
         const { yahooStatus } = await import('./agent/_lib/fantasy')
         const yh = await yahooStatus().catch(() => ({ app: false, connected: false }))
-        return res.status(200).json({ netlify: !!n, meta: !!m, google_ads_accounts: ads.count || 0, yahoo_app: yh.app, yahoo: yh.connected })
+        return res.status(200).json({ netlify: !!n, meta: !!m, google_ads_accounts: ads.count || 0, yahoo_app: yh.app, yahoo: yh.connected, maps: !!mk, home })
+      }
+      if (b.mode === 'set_home') {
+        const { setHomeAddress } = await import('./agent/_lib/traffic')
+        return res.status(200).json(await setHomeAddress(user.id, String(b.address || '')))
       }
       if (b.mode === 'yahoo_app') {
         try { const { saveYahooApp } = await import('./agent/_lib/fantasy'); return res.status(200).json(await saveYahooApp(String(b.id || ''), String(b.secret || ''))) }
@@ -842,16 +850,21 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         catch (e: any) { return res.status(400).json({ error: String(e?.message || e).slice(0, 160) }) }
       }
       if (b.mode === 'set_integration_key') {
-        const name = b.name === 'meta' ? 'meta_token' : b.name === 'netlify' ? 'netlify_token' : ''
+        const name = b.name === 'meta' ? 'meta_token' : b.name === 'netlify' ? 'netlify_token' : b.name === 'maps' ? 'maps_key' : ''
         if (!name) return res.status(400).json({ error: 'Unknown connection' })
         const k = String(b.key || '').trim()
         if (k) {
           if (k.length < 20 || k.length > 600 || /\s/.test(k)) return res.status(400).json({ error: "That doesn't look like a token." })
           // Try it before saving, so a bad paste never replaces a working token
-          const ok = name === 'netlify_token'
-            ? (await fetch('https://api.netlify.com/api/v1/user', { headers: { Authorization: `Bearer ${k}` } })).ok
-            : (await fetch(`https://graph.facebook.com/v23.0/me/adaccounts?fields=account_id&limit=1&access_token=${encodeURIComponent(k)}`)).ok
-          if (!ok) return res.status(400).json({ error: name === 'netlify_token' ? 'Netlify refused that token.' : 'Meta refused that token, or it has no ads_read access.' })
+          if (name === 'maps_key') {
+            const { testMapsKey } = await import('./agent/_lib/traffic')
+            try { await testMapsKey(k) } catch (e: any) { return res.status(400).json({ error: String(e?.message || e).slice(0, 160) }) }
+          } else {
+            const ok = name === 'netlify_token'
+              ? (await fetch('https://api.netlify.com/api/v1/user', { headers: { Authorization: `Bearer ${k}` } })).ok
+              : (await fetch(`https://graph.facebook.com/v23.0/me/adaccounts?fields=account_id&limit=1&access_token=${encodeURIComponent(k)}`)).ok
+            if (!ok) return res.status(400).json({ error: name === 'netlify_token' ? 'Netlify refused that token.' : 'Meta refused that token, or it has no ads_read access.' })
+          }
         }
         const { error } = await getAdminClient().rpc('integration_key_set', { n: name, k })
         if (error) return res.status(500).json({ error: 'Could not save it.' })

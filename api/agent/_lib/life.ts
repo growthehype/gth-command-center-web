@@ -162,9 +162,19 @@ export async function headingOut(userId: string, a: { what?: string; minutes_out
     const mins = Math.max(15, Math.min(240, Number(a.minutes_out) || 60))
     out.next_hours = w.hours.slice(0, Math.ceil(mins / 60) + 1)
   }
+  // Drive time with traffic, when Google Maps is connected and the event has a place
+  if (ev?.location) {
+    try {
+      const { driveTime } = await import('./traffic')
+      const d: any = await driveTime(userId, { to: ev.location, arrive_by: ev.start })
+      if (d?.minutes) out.drive = d
+    } catch { /* drive time is a bonus */ }
+  }
   if (/oilers|hockey|game|rogers/i.test(`${what} ${ev?.title || ''}`)) {
     try { const g = await teamSchedule('EDM'); if (g?.today) out.game = { opponent: g.today.opponent, when: g.today.when, home: g.today.home, venue: (g.today as any).venue || null, state: g.today.state } } catch { /* the game feed is a bonus */ }
   }
-  out.say = 'Two or three short sentences, like a friend at the door: what to wear for the feels-like temperature and wind for the whole time he is out (say the coldest part, e.g. the walk back after the game), any snow or rain, and the one timing detail that matters (puck drop, when it ends). No traffic: you do not have traffic or drive times, so never guess them.'
+  out.say = out.drive?.minutes
+    ? 'Two to four short sentences, like a friend at the door: the drive (minutes with traffic, any delay, a faster route if there is one, and when to leave), then what to wear for the feels-like temperature and wind for the whole time he is out (say the coldest part, e.g. the walk back after the game), and any snow or rain.'
+    : 'Two or three short sentences, like a friend at the door: what to wear for the feels-like temperature and wind for the whole time he is out (say the coldest part, e.g. the walk back after the game), any snow or rain, and the one timing detail that matters (puck drop, when it ends). There is no drive time here, so never guess one.'
   return out
 }

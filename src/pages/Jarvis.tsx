@@ -134,7 +134,7 @@ async function api(body: any) {
 }
 
 /** Lines Jarvis says while he works. Kept ready so they play the moment they're needed. */
-const QUICK_LINES = ['Checking your inbox.', 'Looking at your calendar.', 'Pulling up the numbers.', 'Writing that now.', 'Checking the ads.', 'Checking the scores.', 'Checking the sites.', 'On it.', 'Checking the Command Center.', 'One second.', 'Looking that up.', 'Checking your tasks.', 'Checking the weather.']
+const QUICK_LINES = ['Checking your inbox.', 'Looking at your calendar.', 'Pulling up the numbers.', 'Writing that now.', 'Checking the ads.', 'Checking the scores.', 'Checking the sites.', 'On it.', 'Checking the Command Center.', 'One second.', 'Looking that up.', 'Checking your tasks.', 'Checking the weather.', 'Checking the traffic.']
 type Src = { label: string; url?: string; page?: string; client_id?: string }
 type Growth = { score: number | null; basis: string | null; week_change: number | null; trend: number[]; helper: { kind: string; status: string; baseline: number | null; started_at: string } | null; lessons: number; playbook_since: string | null; best?: number | null; last_fired?: string | null }
 type Pic = { data: string; media_type: string; url: string; from: 'screen' | 'camera' }
@@ -244,7 +244,9 @@ export default function Jarvis() {
   const [music, setMusic] = useState<MusicState | null>(null)
   const [mstatus, setMstatus] = useState<{ configured: boolean } | null>(null)
   const [ytInput, setYtInput] = useState('')
-  const [integ, setInteg] = useState<{ netlify: boolean; meta: boolean; google_ads_accounts: number; yahoo_app?: boolean; yahoo?: boolean } | null>(null)
+  const [integ, setInteg] = useState<{ netlify: boolean; meta: boolean; google_ads_accounts: number; yahoo_app?: boolean; yahoo?: boolean; maps?: boolean; home?: string } | null>(null)
+  const [mapsInput, setMapsInput] = useState('')
+  const [homeInput, setHomeInput] = useState<string | null>(null)
   const [nfInput, setNfInput] = useState('')
   const [metaInput, setMetaInput] = useState('')
   const [integMsg, setIntegMsg] = useState('')
@@ -724,12 +726,12 @@ export default function Jarvis() {
     } catch (e: any) { setYtMsg(e.message) }
   }
 
-  const saveIntegration = async (name: 'netlify' | 'meta', clear = false) => {
+  const saveIntegration = async (name: 'netlify' | 'meta' | 'maps', clear = false) => {
     setIntegMsg('')
     try {
-      const j = await api({ mode: 'set_integration_key', name, key: clear ? '' : (name === 'netlify' ? nfInput : metaInput).trim() })
-      if (name === 'netlify') setNfInput(''); else setMetaInput('')
-      setIntegMsg(j.saved ? `${name === 'netlify' ? 'Netlify' : 'Meta'} connected.` : 'Removed.')
+      const j = await api({ mode: 'set_integration_key', name, key: clear ? '' : (name === 'netlify' ? nfInput : name === 'maps' ? mapsInput : metaInput).trim() })
+      if (name === 'netlify') setNfInput(''); else if (name === 'maps') setMapsInput(''); else setMetaInput('')
+      setIntegMsg(j.saved ? `${name === 'netlify' ? 'Netlify' : name === 'maps' ? 'Google Maps' : 'Meta'} connected.` : 'Removed.')
       api({ mode: 'integrations_status' }).then(setInteg).catch(() => {})
     } catch (e: any) { setIntegMsg(e.message) }
   }
@@ -1449,6 +1451,16 @@ export default function Jarvis() {
             <button type="submit" disabled={!metaInput.trim()}>Save</button>
           </form>
           {integ?.meta && <button className="jv-link" onClick={() => saveIntegration('meta', true)}>Disconnect Meta</button>}
+          <p className="jv-hint">Drive times with traffic (Google Maps) {integ?.maps ? 'connected: ask "how long to Sherwood Park Mall?"' : <>not connected. In <a href="https://console.cloud.google.com/apis/library/routes.googleapis.com" target="_blank" rel="noreferrer">Google Cloud</a>, enable the Routes API, create an API key limited to it, set a daily limit of 100 requests, then paste the key here. The first 5,000 traffic lookups a month are free.</>}</p>
+          <form className="jv-key" onSubmit={e => { e.preventDefault(); if (mapsInput.trim()) saveIntegration('maps') }}>
+            <input type="password" autoComplete="off" value={mapsInput} onChange={e => setMapsInput(e.target.value)} placeholder={integ?.maps ? 'Replace Google Maps key' : 'Google Maps key (AIza…)'} aria-label="Google Maps key" />
+            <button type="submit" disabled={!mapsInput.trim()}>Save</button>
+          </form>
+          {integ?.maps && <button className="jv-link" onClick={() => saveIntegration('maps', true)}>Disconnect Google Maps</button>}
+          <form className="jv-key" onSubmit={async e => { e.preventDefault(); const v = (homeInput ?? integ?.home ?? '').trim(); try { await api({ mode: 'set_home', address: v }); setIntegMsg(v ? 'Home address saved. Drive times start from there.' : 'Home address removed.'); setHomeInput(null); api({ mode: 'integrations_status' }).then(setInteg).catch(() => {}) } catch (err: any) { setIntegMsg(err.message) } }}>
+            <input type="text" autoComplete="street-address" value={homeInput ?? integ?.home ?? ''} onChange={e => setHomeInput(e.target.value)} placeholder="Home address (where drives start)" aria-label="Home address" />
+            <button type="submit" disabled={homeInput === null}>Save</button>
+          </form>
           <p className="jv-hint">Yahoo Fantasy {integ?.yahoo ? 'connected: ask "how\'s my team doing?"' : integ?.yahoo_app ? 'app saved. Press Connect and sign in to Yahoo.' : <>not connected. At <a href="https://developer.yahoo.com/apps/create/" target="_blank" rel="noreferrer">Yahoo Developer, Create an App</a>: type Web Application, redirect URI <code>https://app.growthehype.ca/api/voice</code>, API permissions Fantasy Sports Read. Paste the Client ID and Client Secret here.</>}</p>
           {!integ?.yahoo && (
             <form className="jv-key jv-key-2" onSubmit={e => { e.preventDefault(); saveYahoo() }}>
