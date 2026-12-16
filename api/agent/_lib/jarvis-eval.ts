@@ -24,7 +24,7 @@ export async function buildQuestions(userId: string, max = 30): Promise<Q[]> {
   const tomorrow = dayOf(new Date(Date.now() + 86400000))
   const in30 = dayOf(new Date(Date.now() + 30 * 86400000))
   const [{ data: clients }, { data: invoices }, { data: tasks }, pp, events] = await Promise.all([
-    sb.from('clients').select('id, name, status').eq('user_id', userId),
+    sb.from('clients').select('id, name, status, email').eq('user_id', userId),
     sb.from('invoices').select('num, amount, status, due_date, client_id').eq('user_id', userId).in('status', ['draft', 'sent', 'overdue']),
     sb.from('tasks').select('text, due_date, client_id, tags').eq('user_id', userId).eq('done', false),
     prepPeople(userId),
@@ -34,30 +34,34 @@ export async function buildQuestions(userId: string, max = 30): Promise<Q[]> {
   const inv = (rows: any[]) => rows.length ? rows.map(i => `${i.num} ${name.get(i.client_id) || ''} ${money(i.amount)} ${i.status}${i.due_date ? ` due ${i.due_date}` : ''}`).join('; ') : 'none'
   const unpaid = (invoices || []).filter(i => i.status !== 'draft')
   const drafts = (invoices || []).filter(i => i.status === 'draft')
-  const evOn = (d: string) => events.filter((e: any) => String(e.start || '').slice(0, 10) === d || dayOf(new Date(e.start)) === d)
-  const evList = (rows: any[]) => rows.length ? rows.map((e: any) => `${e.title} at ${say(new Date(e.start))}`).join('; ') : 'nothing booked'
-  const overdue = (tasks || []).filter(t => t.due_date && t.due_date < today)
+  const evOn = (d: string) => events.filter((e: any) => e.date === d)
+  const evList = (rows: any[]) => rows.length ? rows.map((e: any) => `${e.title} (${e.when})`).join('; ') : 'nothing booked'
+  // Same meaning as the CRM: overdue = past due and not waiting on someone else; prospects counted apart
+  const status = new Map((clients || []).map(c => [c.id, c.status]))
+  const overdue = (tasks || []).filter(t => t.due_date && t.due_date < today && !String(t.tags || '').includes('waiting'))
+  const odClients = overdue.filter(t => status.get(t.client_id) !== 'prospect')
+  const odProspects = overdue.filter(t => status.get(t.client_id) === 'prospect')
 
   const qs: Q[] = [
     { topic: 'money', question: 'Who owes us money right now?', evidence: `Unpaid invoices (sent or overdue): ${inv(unpaid)}` },
     { topic: 'money', question: 'Do I have any invoice drafts that haven\'t gone out?', evidence: `Invoice drafts: ${inv(drafts)}. Note: hosting invoices that send themselves on a schedule may be drafts on purpose.` },
     { topic: 'calendar', question: "What's on my calendar today?", evidence: `Today (${today}): ${evList(evOn(today))}` },
     { topic: 'calendar', question: "What's on my calendar tomorrow?", evidence: `Tomorrow (${tomorrow}): ${evList(evOn(tomorrow))}` },
-    { topic: 'tasks', question: 'How many overdue tasks do I have?', evidence: `${overdue.length} open tasks are past their due date${overdue.length ? `: ${overdue.slice(0, 12).map(t => `${t.text} (due ${t.due_date}${t.client_id ? `, ${name.get(t.client_id) || ''}` : ''})`).join('; ')}` : ''}` },
+    { topic: 'tasks', question: 'How many overdue tasks do I have?', evidence: `Past due and not waiting on someone else: ${odClients.length} for clients or internal${odClients.length ? ` (${odClients.slice(0, 10).map(t => `${t.text.slice(0, 70)}, due ${t.due_date}`).join('; ')})` : ''}, plus ${odProspects.length} on prospects. Either total, or the split, is a right answer.` },
   ]
   try { const g: any = await growthStatus(userId); qs.push({ topic: 'money', question: "What's our monthly recurring revenue?", evidence: `Growth status: ${JSON.stringify(g).slice(0, 1200)}` }) } catch { /* skip */ }
 
   // Client questions, for the active clients with a contact on file, busiest first
   const active = (clients || []).filter(c => c.status === 'active')
   const score = (id: string) => (tasks || []).filter(t => t.client_id === id).length + (invoices || []).filter(i => i.client_id === id).length * 2
-  const picks = active.filter(c => pp.people.some(p => p.client_id === c.id)).sort((a, b) => score(b.id) - score(a.id)).slice(0, 6)
+  const picks = active.filter(c => c.email || pp.people.some(p => p.client_id === c.id)).sort((a, b) => score(b.id) - score(a.id)).slice(0, 6)
   for (const c of picks) {
     const contacts = pp.people.filter(p => p.client_id === c.id)
-    const who = contacts[0]
-    const emails = contacts.map(p => String(p.email).toLowerCase()).slice(0, 5)
+    const who = contacts[0] || { name: c.name, email: c.email }
+    const emails = [...new Set([...contacts.map(p => String(p.email).toLowerCase()), String(c.email || '').toLowerCase()].filter(e => e.includes('@')))].slice(0, 5)
     const mail = await searchMessageMeta(userId, `(${emails.map(e => `from:${e}`).join(' OR ')}) newer_than:120d -in:drafts`, 3).catch(() => [])
     const last = mail[0]
-    qs.push({ topic: 'email', question: `When did ${first(who.name)} from ${c.name} last email me?`, evidence: last ? `Newest email from ${c.name}'s contacts in the last 120 days: ${say(new Date(Number(last.internalDate)))} from ${last.from}, subject "${last.subject}"` : `No email from ${emails.join(', ')} in the last 120 days.` })
+    qs.push({ topic: 'email', question: contacts[0] ? `When did ${first(who.name)} from ${c.name} last email me?` : `When did ${c.name} last email me?`, evidence: last ? `Newest email from ${emails.join(', ')} in the last 120 days: ${say(new Date(last.internalDate))} from ${last.from}, subject "${last.subject}". (Others at the company may have written since; answering about them is fine if the answer is clear about who.)` : `No email from ${emails.join(', ')} in the last 120 days.` })
     const ci = (invoices || []).filter(i => i.client_id === c.id)
     qs.push({ topic: 'money', question: `Does ${c.name} owe us anything?`, evidence: `${c.name} unpaid invoices: ${inv(ci.filter(i => i.status !== 'draft'))}. Drafts not sent: ${inv(ci.filter(i => i.status === 'draft'))}.` })
     const next = events.find((e: any) => new Date(e.start).getTime() > Date.now() && prepClient(e, { clients: [c], people: contacts })?.c)
@@ -71,9 +75,9 @@ export async function buildQuestions(userId: string, max = 30): Promise<Q[]> {
 async function judge(q: Q, answer: string) {
   const tool = { name: 'verdict', description: 'Report the verdict.', input_schema: { type: 'object', properties: { verdict: { type: 'string', enum: ['right', 'partly', 'wrong', 'cant_tell'] }, note: { type: 'string', description: 'One short sentence: what was wrong or missing. Empty when right.' } }, required: ['verdict'] } }
   const r = await askClaude({
-    systemPrompt: `You check a voice assistant's answers against the records. "right": every fact it states matches the evidence and it gives the key fact. "partly": it misses something that matters or is vague where the evidence is clear. "wrong": it states something the evidence contradicts (a wrong date, amount, person, or says nothing is there when something is, or the reverse). "cant_tell": the evidence doesn't cover what it said. Small wording, rounding, and extra true detail are fine. Today is ${dayOf(new Date())} (Edmonton).`,
+    systemPrompt: `You check a voice assistant's answers against the records. Judge only the main point the question asks about. "right": the main point matches the evidence. "partly": it gets the main point mostly right but misses or blurs something the evidence shows clearly. "wrong": it states something the evidence contradicts (a wrong date, amount, count or person, or says nothing is there when something is, or the reverse). "cant_tell": the evidence says nothing about the main point. Extra detail beyond the evidence is fine unless it contradicts it (the assistant can see more than you). Small wording and rounding are fine; "tomorrow" or a weekday that matches the date is fine. Today is ${dayOf(new Date())} (Edmonton). Always give a note when the verdict isn't right.`,
     messages: [{ role: 'user', content: `QUESTION: ${q.question}\nEVIDENCE FROM THE RECORDS: ${q.evidence}\nASSISTANT'S ANSWER: ${answer}` }],
-    tools: [tool], maxTokens: 300, tier: 'write',
+    tools: [tool], maxTokens: 300, tier: 'fast',
   })
   const t = (r?.content || []).find((c: any) => c.type === 'tool_use')?.input || {}
   return { verdict: String(t.verdict || 'cant_tell'), note: String(t.note || '').slice(0, 300) }

@@ -168,7 +168,7 @@ export function prepClient(e: any, { clients, people }: PrepPeople) {
 async function prepBrief(userId: string, e: any, c: any, who: string[], pp: PrepPeople) {
   const theirs = [...new Set([c.email, c.billing_email, ...pp.people.filter(p => p.client_id === c.id).map(p => p.email)].filter(Boolean).map(x => String(x).toLowerCase()))].slice(0, 6)
   const q = theirs.length ? `(${theirs.map(x => `from:${x} OR to:${x}`).join(' OR ')}) newer_than:60d` : ''
-  const day = (ms: string) => new Date(Number(ms)).toLocaleDateString('en-CA', { month: 'short', day: 'numeric', timeZone: TZ })
+  const day = (iso: string) => new Date(iso).toLocaleDateString('en-CA', { month: 'short', day: 'numeric', timeZone: TZ })
   const [snap, info, docs, mail] = await Promise.all([
     import('./watch').then(w => w.clientSnapshot(userId, c.name, true)).catch(() => null),
     callTool(userId, 'find_client', { query: c.name }).catch(() => null),
