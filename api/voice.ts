@@ -313,7 +313,7 @@ const LIFE_TOOLS = [
   { name: 'team_schedule', description: "An NHL team's games from the NHL's live feed: today's game with the live score, the next games with times (Edmonton time) and TV, recent results and the standings. Default is the Edmonton Oilers (EDM). Use for \"are the Oilers playing\", \"what's the score\", \"when's the next game\".", input_schema: { type: 'object', properties: { team: { type: 'string', description: 'Three-letter NHL code, e.g. EDM, CGY, TOR. Default EDM.' } } } },
   { name: 'ads_report', description: "A client's Google Ads results from the daily feed: clicks, spend, leads (conversions by type), phone calls, cost per lead, last lead, by campaign and by day. Use for \"any new leads or calls from the ads\", \"how are T&C's ads doing\". Default last 7 days.", input_schema: { type: 'object', properties: { client: { type: 'string' }, days: { type: 'number', description: '1 = today, 7 = last week, 30 = last month' } }, required: ['client'] } },
   { name: 'heading_out', description: "Omar says he's heading out or about to go somewhere ('heading to the Oilers game', 'going for my run', 'off to the gym', 'leaving for my meeting'). Finds the event on his calendar and where it is, and gives the weather for when he'll actually be out (start and end, or the next hour or two for a run), plus the puck drop for an Oilers game. Answer with a short heads-up: what to wear and the one timing detail that matters.", input_schema: { type: 'object', properties: { what: { type: 'string', description: 'Where he is going, in his words' }, minutes_out: { type: 'number', description: 'For a run or walk with no event: how long he will be out, if he said' } }, required: ['what'] } },
-  { name: 'weather', description: 'Weather now, hour by hour for the next 24 hours, and the next 4 days, in Sherwood Park (Omar lives there). Pass lat/lon and place for somewhere else. hours_ahead (up to 96) for a time further out, e.g. Thursday night.', input_schema: { type: 'object', properties: { lat: { type: 'number' }, lon: { type: 'number' }, place: { type: 'string' }, hours_ahead: { type: 'number' } } } },
+  { name: 'weather', description: 'Weather now, hour by hour for the next 48 hours (hours_ahead up to 96 for later), and the next 4 days, in Sherwood Park (Omar lives there). Pass lat/lon and place for somewhere else.', input_schema: { type: 'object', properties: { lat: { type: 'number' }, lon: { type: 'number' }, place: { type: 'string' }, hours_ahead: { type: 'number' } } } },
 ]
 // Growth, follow-ups, briefings, quality: the chief-of-staff tools
 const OPS_READ = [
@@ -591,7 +591,7 @@ async function lifeTool(name: string, input: any, userId: string) {
   if (name === 'team_schedule') return teamSchedule(input?.team)
   if (name === 'ads_report') return adsReport(userId, String(input?.client || ''), Number(input?.days) || 7)
   if (name === 'heading_out') { const { headingOut } = await import('./agent/_lib/life'); return headingOut(userId, input || {}) }
-  if (name === 'weather') { const ha = Number(input?.hours_ahead) || 24; return typeof input?.lat === 'number' && typeof input?.lon === 'number' ? weather(input.lat, input.lon, String(input.place || 'there'), ha) : weather(undefined, undefined, undefined, ha) }
+  if (name === 'weather') { const ha = Number(input?.hours_ahead) || 48; return typeof input?.lat === 'number' && typeof input?.lon === 'number' ? weather(input.lat, input.lon, String(input.place || 'there'), ha) : weather(undefined, undefined, undefined, ha) }
   return null
 }
 
