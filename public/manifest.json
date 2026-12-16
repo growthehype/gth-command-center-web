@@ -50,5 +50,46 @@
       "purpose": "monochrome"
     }
   ],
-  "id": "/"
+  "id": "/",
+  "shortcuts": [
+    {
+      "name": "Talk to Jarvis",
+      "short_name": "Talk",
+      "description": "Open Jarvis already listening",
+      "url": "/?jarvis=talk",
+      "icons": [
+        {
+          "src": "/icons/gth-white-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "What's on today",
+      "short_name": "Today",
+      "description": "Jarvis reads out today",
+      "url": "/?jarvis=today",
+      "icons": [
+        {
+          "src": "/icons/gth-white-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Who owes us",
+      "short_name": "Money",
+      "description": "Unpaid invoices, read out",
+      "url": "/?jarvis=money",
+      "icons": [
+        {
+          "src": "/icons/gth-white-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
+  ]
 }

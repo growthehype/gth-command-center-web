@@ -885,6 +885,25 @@ export default function Jarvis() {
   }, [startWakeWord])
   activateVoiceRef.current = activateVoice
 
+  // Opened from a home screen shortcut: listen right away, or ask the question it stands for
+  const launched = useRef(false)
+  useEffect(() => {
+    if (launched.current) return
+    const p = new URLSearchParams(window.location.search)
+    const what = p.get('jarvis')
+    if (!what) return
+    launched.current = true
+    p.delete('jarvis')
+    window.history.replaceState(null, '', `${window.location.pathname}${p.toString() ? `?${p}` : ''}${window.location.hash}`)
+    const go = () => {
+      primeAudio(); audioOk.current = true
+      if (what === 'talk') pushToTalkRef.current?.()
+      else if (what === 'today') askRef.current("What's on today?")
+      else if (what === 'money') askRef.current('Who owes us money?')
+    }
+    window.setTimeout(go, 600)
+  }, [])
+
   // No button to press: if the mic was allowed before, start listening for "Hey Jarvis" straight away
   useEffect(() => {
     let cancelled = false

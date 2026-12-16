@@ -15,6 +15,10 @@ const isPortalView = new URLSearchParams(window.location.search).has('portal')
 // Note: ?demo=true is handled by an inline script in index.html that runs
 // before the Zustand store reads localStorage.
 
+// Home screen shortcuts (long-press the app icon) open straight into Jarvis
+const jarvisLaunch = new URLSearchParams(window.location.search).get('jarvis')
+if (jarvisLaunch) { try { useAppStore.getState().setCurrentPage?.('jarvis') } catch { /* store not ready */ } }
+
 export default function App() {
   if (isPortalView) return <ClientPortal />
   const [loading, setLoading] = useState(true)

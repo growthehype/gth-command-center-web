@@ -91,6 +91,7 @@ const JARVIS = `You are JARVIS, the voice of Omar's Command Center at Grow The H
 - Running the business (use the tool, then lead with what matters and the one action worth taking):
   - Jobs that need a web browser and no tool here covers (a change in the Google Ads or Meta screens, GoDaddy DNS, a portal): browser_task with every detail he gave. Say when it runs and that it stops before anything that submits or sends. "Any browser jobs done?" uses browser_task list.
   - Seeing: when he shares his screen or takes a photo, the picture comes with his question. Say what you see plainly and answer. If he asks you to look at his screen and there's no picture, tell him to tap the screen button next to the mic once.
+  - Leads gone quiet: quiet_leads. Offer caring check-ins; only when he says yes, draft_lead_check_ins (they land in his Gmail Drafts, never sent).
   - "Plan my day" or "what should I work on": plan_day. Say the blocks in order with times and a few words on why. If he says book it, add each block with add_calendar_event.
   - Websites: sites_status (up, slow, last deploys, failed deploys), site_deploys for one site, site_forms for form leads. A rollback needs his clear yes first, then rollback_site with confirmed true.
   - Google Ads: ads_report for the numbers, ads_insights for what to change (wasted search terms as negative keywords, budget-limited campaigns, campaigns spending with no leads). Give the dollar amounts. Changes in Google Ads are made by Omar or in a Claude chat with the browser; say exactly what to change.
@@ -252,6 +253,7 @@ const ACKS: [RegExp, string][] = [
   [/^(nfl_scores|team_schedule|fantasy_team|fantasy_lineup_check|fantasy_waivers|ufc_card)$/, 'Checking the scores.'],
   [/^(sites_status|site_deploys|site_forms|rollback_site)$/, 'Checking the sites.'],
   [/^(content_plan|content_calendar)$/, 'On it.'],
+  [/^(quiet_leads|draft_lead_check_ins)$/, 'Checking your inbox.'],
   [/^(client_snapshot|client_watch|client_health|find_client|get_overview|list_tasks|list_projects|check_tasks|task_questions)$/, 'Checking the Command Center.'],
 ]
 function ackFor(names: string[]): string {
@@ -328,6 +330,7 @@ const OPS_READ = [
   { name: 'site_deploys', description: 'Recent Netlify deploys for one site (by client name or domain), with errors.', input_schema: { type: 'object', properties: { site: { type: 'string' } }, required: ['site'] } },
   { name: 'site_forms', description: 'Form submissions on the Netlify sites (contact forms, quote requests), newest first. Pass a site to narrow it.', input_schema: { type: 'object', properties: { site: { type: 'string' }, days: { type: 'number' } } } },
   { name: 'ads_insights', description: 'Google Ads health check for one client or all: this week against last (spend, leads, cost per lead), campaigns spending with no leads, search terms costing money with no leads (negative keyword ideas), campaigns limited by budget, campaigns that stopped showing. Use for "how are the ads doing", "where are we wasting money", "what should I change in T&C\'s ads".', input_schema: { type: 'object', properties: { client: { type: 'string' } } } },
+  { name: 'quiet_leads', description: "Leads (prospects) Omar emailed last who haven't replied in a week or more, with when and what he sent. Use for 'which leads went quiet', 'who hasn't gotten back to me'.", input_schema: { type: 'object', properties: { min_days: { type: 'number' } } } },
   { name: 'meta_live', description: "A client's Meta (Facebook/Instagram) ads live from Meta right now: today's spend and clicks, and the last 7 days for every ad set and ad with status, daily budget, spend, link clicks, landing page visits, cost per visit, CTR and frequency, with their ids. Use for 'how are Jasper's ads doing today', 'is the Hinton video still running', and before any change.", input_schema: { type: 'object', properties: { client: { type: 'string' } }, required: ['client'] } },
   { name: 'meta_report', description: 'Meta (Facebook and Instagram) ads for a client: spend, results (leads, message chats, purchases), cost per result, this week against last, by campaign, and campaigns spending with no results.', input_schema: { type: 'object', properties: { client: { type: 'string' }, days: { type: 'number' } } } },
   { name: 'content_calendar', description: 'Posts planned in the coming days for a client or everyone: date, format, platform, hook.', input_schema: { type: 'object', properties: { client: { type: 'string' }, days: { type: 'number' } } } },
@@ -360,6 +363,7 @@ async function browserTask(userId: string, input: any) {
   const { data } = await sb.from('browser_jobs').select('id, task, site, status, result, created_at, updated_at').eq('user_id', userId).neq('status', 'cancelled').order('created_at', { ascending: false }).limit(10)
   return { jobs: data || [] }
 }
+const LEAD_CHECKIN_TOOL = { name: 'draft_lead_check_ins', description: "Write caring check-ins to quiet leads, in the same Gmail thread, and leave them in Omar's Gmail Drafts after Iris checks them. Never sends. Use only when he asks for check-ins (all quiet leads, or the ones he names).", input_schema: { type: 'object', properties: { leads: { type: 'array', items: { type: 'string' } }, max: { type: 'number' } } } }
 const META_CHANGE_TOOL = { name: 'meta_change', description: "Change a Meta ad set or ad by voice: pause it, turn it back on, or set an ad set's daily budget (up to $500). Always two steps: call with the id from meta_live and the action; it gives you the exact question to ask. Ask it and stop. Only after Omar's next message is a clear yes, call again with confirmed true. Never change anything he didn't ask for.", input_schema: { type: 'object', properties: { id: { type: 'string' }, action: { type: 'string', enum: ['pause', 'activate', 'daily_budget'] }, daily_budget: { type: 'number', description: 'Dollars per day, for daily_budget' }, confirmed: { type: 'boolean' } }, required: ['id', 'action'] } }
 const SEND_DRAFT_TOOL = { name: 'send_draft', description: "Send one of Omar's Gmail drafts, by voice. Always two steps: first call with just draft_id (from list_drafts); it checks the draft and tells you what to ask. Ask Omar that one question and stop. Only when his next message is a clear yes, call again with confirmed true. Never pass confirmed true in the same turn you read it back. If he says anything but yes, don't send.", input_schema: { type: 'object', properties: { draft_id: { type: 'string' }, confirmed: { type: 'boolean' } }, required: ['draft_id'] } }
 const OPS_WRITE = [
@@ -470,6 +474,7 @@ async function opsTool(name: string, input: any, userId: string) {
   if (name === 'edit_draft') return editDraft(userId, input || {})
   if (name === 'find_contact') return findContact(userId, { name: String(input?.name || ''), client: input?.client ? String(input.client) : undefined, heard_email: input?.heard_email ? String(input.heard_email) : undefined })
   if (name === 'list_drafts') return listDrafts(userId, String(input?.find || ''))
+  if (name === 'quiet_leads') { const { quietLeads } = await import('./agent/_lib/quiet-leads'); return quietLeads(userId, Number(input?.min_days) || 7) }
   if (name === 'meta_live') { const { metaLive } = await import('./agent/_lib/meta-live'); return metaLive(userId, input || {}) }
   if (name === 'meeting_brief') { const { previewMeetingPrep } = await import('./agent/_lib/pulse'); return previewMeetingPrep(userId, Number(input?.days) || 7) }
   if (name === 'client_snapshot') { const { clientSnapshot } = await import('./agent/_lib/watch'); return clientSnapshot(userId, String(input?.client || ''), !!input?.fresh) }
@@ -665,6 +670,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
       return res.status(200).json(await runSelfTest(user.id, ask, { max: Math.min(30, Number(b.max) || 30), report: b.report !== false }))
     } catch (e: any) { return res.status(500).json({ error: String(e?.message || e).slice(0, 300) }) }
+  }
+  if (agentToken && b.mode === 'quiet_leads') {
+    try { const { quietLeads } = await import('./agent/_lib/quiet-leads'); return res.status(200).json(await quietLeads(user.id, Number(b.min_days) || 7)) } catch (e: any) { return res.status(200).json({ error: String(e?.message || e).slice(0, 300) }) }
   }
   if (agentToken && b.mode === 'meta_check') {
     try { const { metaLive } = await import('./agent/_lib/meta-live'); return res.status(200).json(await metaLive(user.id, { client: String(b.client || 'Jasper') })) } catch (e: any) { return res.status(200).json({ error: String(e?.message || e).slice(0, 300) }) }
@@ -936,7 +944,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const opsNames = new Set([...OPS_READ, ...OPS_WRITE].map(t => t.name))
     const crmTools = (agentToken ? anthropicTools.filter(t => READ_ONLY.has(t.name)) : anthropicTools).filter(t => !opsNames.has(t.name))
     let webOk = true
-    const toolsNow = () => [...crmTools, ...LIFE_TOOLS, ...OPS_READ, ...(agentToken ? [] : [SCREEN_TOOL, MUSIC_TOOL, SEND_DRAFT_TOOL, BROWSER_TOOL, META_CHANGE_TOOL, ...OPS_WRITE]), ...(webOk ? [WEB_SEARCH] : [])]
+    const toolsNow = () => [...crmTools, ...LIFE_TOOLS, ...OPS_READ, ...(agentToken ? [] : [SCREEN_TOOL, MUSIC_TOOL, SEND_DRAFT_TOOL, BROWSER_TOOL, META_CHANGE_TOOL, LEAD_CHECKIN_TOOL, ...OPS_WRITE]), ...(webOk ? [WEB_SEARCH] : [])]
     const actions: ScreenAction[] = []
     // Always end with something spoken: if the work ran long or came back without words,
     // ask for a short wrap-up of what was done instead of "I didn't catch that".
@@ -995,6 +1003,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           if (u.name === 'music') {
             actions.push({ kind: 'music', action: String(u.input?.action || ''), query: String(u.input?.query || '') } as any)
             results.push({ type: 'tool_result', tool_use_id: u.id, content: JSON.stringify({ done: true, now: b.music || null }) })
+            return results[0]
+          }
+          if (u.name === 'draft_lead_check_ins') {
+            if (agentToken) throw new ToolError('Read only')
+            const { draftLeadCheckIns } = await import('./agent/_lib/quiet-leads')
+            const out = await draftLeadCheckIns(user.id, u.input || {})
+            if (out.in_gmail_drafts.length) changed.push('draft_lead_check_ins')
+            results.push({ type: 'tool_result', tool_use_id: u.id, content: tagSources('draft_email', {}, out) + JSON.stringify(out).slice(0, 4000) })
             return results[0]
           }
           if (u.name === 'meta_change') {
