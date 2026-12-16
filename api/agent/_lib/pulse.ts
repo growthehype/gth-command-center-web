@@ -139,41 +139,87 @@ async function scanReplies(userId: string) {
 
 // ── Meeting prep ──────────────────────────────────────────────────
 
+type PrepPeople = { clients: any[]; people: any[] }
+async function prepPeople(userId: string): Promise<PrepPeople> {
+  const sb = getAdminClient()
+  const [{ data: clients }, { data: people }] = await Promise.all([
+    sb.from('clients').select('id, name, email, billing_email, website, status').eq('user_id', userId),
+    sb.from('contacts').select('name, email, client_id').eq('user_id', userId).not('email', 'is', null).limit(800),
+  ])
+  return { clients: clients || [], people: people || [] }
+}
+
+/** Which client a calendar event is with: a guest who is one of their contacts wins, then the name in the title. */
+function prepClient(e: any, { clients, people }: PrepPeople) {
+  const t = String(e.title).toLowerCase()
+  const guests: string[] = (e.attendees || []).map((a: string) => String(a).toLowerCase())
+  const byGuest = people.find(p => guests.includes(String(p.email).toLowerCase()))
+  const c = (byGuest && clients.find(c => c.id === byGuest.client_id)) || clients.find(c => {
+    const nm = c.name.toLowerCase()
+    const key = nm.split(/\s+/).filter((w: string) => w.length >= 4 && !/^(the|and|centre|center|group|inc|ltd|llp)$/.test(w))
+    const dom = String(c.email || c.website || '').toLowerCase().replace(/^https?:\/\//, '').split(/[@/]/).pop() || ''
+    return t.includes(nm) || key.some((w: string) => t.includes(w)) || guests.some((a: string) => a === String(c.email || '').toLowerCase() || (dom.includes('.') && a.endsWith('@' + dom.replace(/^www\./, ''))))
+  })
+  const who = people.filter(p => guests.includes(String(p.email).toLowerCase())).map(p => p.name)
+  return c ? { c, who } : null
+}
+
+/** About 20 seconds, spoken: who, the one thing that matters, money, their last email, what to get out of it. */
+async function prepBrief(userId: string, e: any, c: any, who: string[], pp: PrepPeople) {
+  const theirs = [...new Set([c.email, c.billing_email, ...pp.people.filter(p => p.client_id === c.id).map(p => p.email)].filter(Boolean).map(x => String(x).toLowerCase()))].slice(0, 6)
+  const q = theirs.length ? `(${theirs.map(x => `from:${x} OR to:${x}`).join(' OR ')}) newer_than:60d` : ''
+  const day = (ms: string) => new Date(Number(ms)).toLocaleDateString('en-CA', { month: 'short', day: 'numeric', timeZone: TZ })
+  const [snap, info, docs, mail] = await Promise.all([
+    import('./watch').then(w => w.clientSnapshot(userId, c.name, true)).catch(() => null),
+    callTool(userId, 'find_client', { query: c.name }).catch(() => null),
+    callTool(userId, 'get_client_documents', { client: c.name }).catch(() => null),
+    q ? searchMessageMeta(userId, q, 6).catch(() => []) : Promise.resolve([]),
+  ])
+  const r = await askClaude({
+    systemPrompt: `You are Jarvis, Omar's chief of staff at Grow The Hype. Write the spoken brief he hears about 10 minutes before a client meeting. It must take about 20 seconds to say: 50 to 65 words, four or five short sentences, no lists or headings. In this order: who it's with and what we do for them; the one thing that matters most right now (what's open, late or waiting, with the real number or date); money only if something is owed either way; the last thing they emailed about; and one thing to get out of this meeting. Use only the facts given, never guess. Say amounts and dates the way a person would. Canadian spelling.`,
+    messages: [{ role: 'user', content: `TODAY: ${localNow().date}\nMEETING: ${e.title} at ${e.when}${who.length ? ` with ${who.join(', ')}` : ''}${c.status && c.status !== 'active' ? ` (they are a ${c.status})` : ''}\nLIVE SNAPSHOT: ${JSON.stringify(snap).slice(0, 5000)}\nCLIENT RECORD: ${JSON.stringify(info).slice(0, 3500)}\nAGREEMENT/FILES: ${JSON.stringify(docs).slice(0, 2500)}\nRECENT EMAILS (both ways, newest first): ${mail.map((m: any) => `${day(m.internalDate)} ${/grow ?the ?hype|omar/i.test(m.from) ? 'Omar' : m.from}: ${m.subject}: ${m.snippet}`).join(' | ').slice(0, 1600)}` }],
+    maxTokens: 400, tier: 'write',
+  }).catch(() => null)
+  return (r?.content || []).filter((x: any) => x.type === 'text').map((x: any) => x.text).join('').trim()
+}
+
 async function meetingPrep(userId: string) {
   const { date } = localNow()
   const evs = await listEvents(userId, date, date).catch(() => [] as any[])
   const now = Date.now()
-  const soon = evs.filter((e: any) => e.start && new Date(e.start).getTime() - now > 4 * 60000 && new Date(e.start).getTime() - now < 20 * 60000 && !/^(snax|opie)\b/i.test(e.title))
+  // The pulse runs every five minutes, so this catches each meeting once, about 10 minutes out
+  const soon = evs.filter((e: any) => e.start && new Date(e.start).getTime() - now > 5 * 60000 && new Date(e.start).getTime() - now < 16 * 60000 && !/^(snax|opie)\b/i.test(e.title))
   if (!soon.length) return 0
   const sb = getAdminClient()
-  const { data: clients } = await sb.from('clients').select('id, name, email, billing_email, website').eq('user_id', userId)
+  const pp = await prepPeople(userId)
   let n = 0
   for (const e of soon) {
-    const t = String(e.title).toLowerCase()
-    const c = (clients || []).find(c => {
-      const nm = c.name.toLowerCase()
-      const key = nm.split(/\s+/).filter((w: string) => w.length >= 4 && !/^(the|and|centre|center|group|inc|ltd|llp)$/.test(w))
-      const dom = String(c.email || c.website || '').toLowerCase().replace(/^https?:\/\//, '').split(/[@/]/).pop() || ''
-      return t.includes(nm) || key.some((w: string) => t.includes(w)) || (e.attendees || []).some((a: string) => a === String(c.email || '').toLowerCase() || (dom.includes('.') && a.endsWith('@' + dom.replace(/^www\./, ''))))
-    })
-    if (!c) continue
+    const m = prepClient(e, pp)
+    if (!m) continue
     const { data: known } = await sb.from('jarvis_events').select('id').eq('user_id', userId).eq('source_id', `prep:${e.id}`).maybeSingle()
     if (known) continue
-    const [info, docs, mail] = await Promise.all([
-      callTool(userId, 'find_client', { query: c.name }).catch(() => null),
-      callTool(userId, 'get_client_documents', { client: c.name }).catch(() => null),
-      c.email ? searchMessageMeta(userId, `from:${c.email} newer_than:45d`, 3).catch(() => []) : Promise.resolve([]),
-    ])
-    const r = await askClaude({
-      systemPrompt: `You are Jarvis, Omar's chief of staff at Grow The Hype. Write a spoken meeting brief he hears 10 minutes before a client meeting. About 90 words, plain sentences, no lists or headings. Cover: who it's with and what we're doing for them (from the agreement), what's open or waiting, anything they owe or we owe, the last thing they emailed about, and one smart thing to ask or get from this meeting. Only use the facts given. Write amounts as a person would say them.`,
-      messages: [{ role: 'user', content: `MEETING: ${e.title} at ${e.when}\nCLIENT RECORD: ${JSON.stringify(info).slice(0, 5000)}\nAGREEMENT/FILES: ${JSON.stringify(docs).slice(0, 3000)}\nRECENT EMAILS FROM THEM: ${mail.map((m: any) => `${m.subject}: ${m.snippet}`).join(' | ').slice(0, 1200)}` }],
-      maxTokens: 500, tier: 'write',
-    }).catch(() => null)
-    const brief = (r?.content || []).filter((x: any) => x.type === 'text').map((x: any) => x.text).join('').trim()
+    const brief = await prepBrief(userId, e, m.c, m.who, pp)
     if (!brief) continue
-    if (await addEvent(userId, { kind: 'meeting_prep', source_id: `prep:${e.id}`, client_id: c.id, title: `Meeting prep: ${e.title}`, body: brief, data: { when: e.when, client: c.name } })) n++
+    const time = String(e.when || '').match(/\d{1,2}:\d{2}\s*[ap]\.?m\.?/i)?.[0] || ''
+    if (await addEvent(userId, { kind: 'meeting_prep', source_id: `prep:${e.id}`, client_id: m.c.id, title: `Before your ${time ? time + ' ' : ''}meeting: ${m.c.name}`.slice(0, 120), body: brief, data: { when: e.when, client: m.c.name, with: m.who, event: e.title } })) n++
   }
   return n
+}
+
+/** The brief for the next client meeting in the coming week, without saving or pushing (for testing and "prep me"). */
+export async function previewMeetingPrep(userId: string, days = 7) {
+  const { date } = localNow()
+  const end = new Date(Date.now() + days * 86400000).toLocaleDateString('en-CA', { timeZone: TZ })
+  const evs = await listEvents(userId, date, end).catch(() => [] as any[])
+  const pp = await prepPeople(userId)
+  for (const e of evs.filter((e: any) => e.start && new Date(e.start).getTime() > Date.now())) {
+    const m = prepClient(e, pp)
+    if (!m) continue
+    const t0 = Date.now()
+    const brief = await prepBrief(userId, e, m.c, m.who, pp)
+    return { event: e.title, when: e.when, client: m.c.name, with: m.who, brief, words: brief.split(/\s+/).length, took_ms: Date.now() - t0 }
+  }
+  return { none: true, looked_at: evs.length }
 }
 
 // ── Briefings ─────────────────────────────────────────────────────

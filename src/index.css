@@ -4868,6 +4868,13 @@ button.brf-goal:hover { border-color: var(--color-border-hard); }
 .jv-pets em { font-style: normal; font-size: 11px; opacity: .55; }
 
 /* Jarvis: things it opens and pulls up */
+/* Settings: what Jarvis remembers */
+.jv-mem { list-style: none; margin: 4px 0 10px; padding: 0; display: grid; gap: 6px; max-height: 260px; overflow-y: auto; }
+.jv-mem li { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border-radius: 10px; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.07); font-size: 12.5px; line-height: 1.45; }
+.jv-mem li span { flex: 1; min-width: 0; }
+.jv-mem li em { display: block; font-style: normal; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; opacity: .45; margin-bottom: 2px; }
+.jv-mem li .jv-icon { flex: none; width: 26px; height: 26px; opacity: .55; }
+.jv-mem li .jv-icon:hover { opacity: 1; }
 /* Where an answer came from: small chips under it, tap to open */
 .jv-sources { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 12px; animation: jv-fade-up .35s ease both; }
 .jv-sources a, .jv-sources button { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 10px; border-radius: 999px; border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.05); color: rgba(255,255,255,.72); font-family: inherit; font-size: 11.5px; font-weight: 500; line-height: 1; text-decoration: none; cursor: pointer; transition: background .15s, color .15s, border-color .15s; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

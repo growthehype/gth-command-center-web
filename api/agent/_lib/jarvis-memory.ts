@@ -44,6 +44,49 @@ export async function forgetRule(userId: string, words: string) {
   return { removed: rules.length - keep.length }
 }
 
+// ── Facts: things Omar tells Jarvis that stay true ("Emma prefers mornings", "Tarin's busy season is spring") ──
+export type Fact = { id: string; fact: string; about: string; at: string }
+const SECRET = /\b(password|passcode|pin|sin|social insurance|credit card|card number|account number|routing|api key|token)\b/i
+
+export async function getFacts(userId: string): Promise<Fact[]> {
+  return getJson<Fact[]>(userId, 'jarvis_facts', [])
+}
+export async function rememberFact(userId: string, a: { fact: string; about?: string }) {
+  const fact = String(a.fact || '').replace(/\s+/g, ' ').trim().slice(0, 280)
+  if (fact.length < 8) return { saved: false, note: 'Say the fact in a sentence.' }
+  if (SECRET.test(fact) || /\d{3}[- ]?\d{3}[- ]?\d{3}/.test(fact)) return { saved: false, note: 'Passwords, card or ID numbers are never saved.' }
+  const about = String(a.about || 'general').slice(0, 60)
+  const facts = await getFacts(userId)
+  const key = fact.toLowerCase().replace(/[^a-z0-9 ]/g, '')
+  if (facts.some(f => f.fact.toLowerCase().replace(/[^a-z0-9 ]/g, '') === key)) return { saved: true, note: 'Already remembered.' }
+  const next = [{ id: Math.random().toString(36).slice(2, 10), fact, about, at: new Date().toISOString() }, ...facts].slice(0, 120)
+  await setJson(userId, 'jarvis_facts', next)
+  return { saved: true, facts: next.length }
+}
+export async function forgetFact(userId: string, words: string) {
+  const w = String(words || '').toLowerCase().trim()
+  if (!w) return { removed: 0 }
+  const facts = await getFacts(userId)
+  const keep = facts.filter(f => !(f.id === w || f.fact.toLowerCase().includes(w)))
+  await setJson(userId, 'jarvis_facts', keep)
+  return { removed: facts.length - keep.length }
+}
+
+/** Everything Jarvis remembers, for the settings panel. */
+export async function memoryList(userId: string) {
+  const [rules, facts] = await Promise.all([getRules(userId), getFacts(userId)])
+  return { rules: rules.map((r, i) => ({ i, rule: r.rule, area: r.area, at: r.at })), facts }
+}
+/** Remove one item from the settings panel: a rule by its position and text, or a fact by id. */
+export async function memoryDelete(userId: string, kind: 'rule' | 'fact', key: string) {
+  if (kind === 'fact') return forgetFact(userId, key)
+  const rules = await getRules(userId)
+  const keep = rules.filter(r => r.rule !== key)
+  await setJson(userId, 'jarvis_rules', keep)
+  if (keep.length < rules.length) await getAdminClient().from('qa_lessons').update({ active: false }).eq('user_id', userId).eq('lesson', key).then(() => {}, () => {})
+  return { removed: rules.length - keep.length }
+}
+
 type Done = { at: string; tool: string; what: string }
 
 /** One line per thing Jarvis did, newest first, kept for a day. */
@@ -55,11 +98,12 @@ export async function noteDone(userId: string, tool: string, input: any, out: an
 }
 
 export async function contextBlock(userId: string): Promise<string> {
-  const [rules, recent] = await Promise.all([getRules(userId), getJson<Done[]>(userId, 'jarvis_recent', [])])
+  const [rules, recent, facts] = await Promise.all([getRules(userId), getJson<Done[]>(userId, 'jarvis_recent', []), getFacts(userId)])
   const fresh = recent.filter(d => Date.now() - new Date(d.at).getTime() < 24 * 3600000).slice(0, 10)
   const tz = (iso: string) => new Date(iso).toLocaleTimeString('en-CA', { timeZone: 'America/Edmonton', hour: 'numeric', minute: '2-digit' })
   return [
     rules.length ? `Rules Omar has taught you. Always follow them, they beat anything above:\n${rules.map(r => `- ${r.rule}`).join('\n')}` : '',
+    facts.length ? `Things Omar has told you that stay true (use them, don't recite them):\n${facts.slice(0, 80).map(f => `- ${f.about && f.about !== 'general' ? `${f.about}: ` : ''}${f.fact}`).join('\n')}` : '',
     fresh.length ? `What you did lately (use this for "that", "it", "the draft", "send it"):\n${fresh.map(d => `- ${tz(d.at)} ${d.tool}: ${d.what}`).join('\n')}` : '',
   ].filter(Boolean).join('\n\n')
 }

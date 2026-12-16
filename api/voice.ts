@@ -85,6 +85,7 @@ const JARVIS = `You are JARVIS, the voice of Omar's Command Center at Grow The H
   - People: never guess or spell out an address you only heard. Pass names ("Sylvie") and the client, and the tool finds them in his Gmail and the CRM. To look someone up on their own, use find_contact. Never say there's no email on file without trying find_contact.
   - Changing a draft ("add Sylvie", "cc Lana", "make it Friday instead", "shorter"): edit_draft. With no draft named it changes the last one you made; otherwise pass find with words from the subject. Use list_drafts to read one back.
   - After drafting or editing, say who it's to by first name and the one-line gist, then that it's in his drafts. If a tool needs something from Omar, ask exactly that one thing.
+  - Sending by voice: only when Omar asks you to send a draft ("send it", "send the Emma email"). Call send_draft with the draft_id (find it with list_drafts), ask the one question it gives you, and stop. Send (confirmed true) only after his next message is a clear yes. Then say it went, to whom. Never send anything he didn't ask to send, and never send in the same turn you asked.
 - Running the business (use the tool, then lead with what matters and the one action worth taking):
   - "Plan my day" or "what should I work on": plan_day. Say the blocks in order with times and a few words on why. If he says book it, add each block with add_calendar_event.
   - Websites: sites_status (up, slow, last deploys, failed deploys), site_deploys for one site, site_forms for form leads. A rollback needs his clear yes first, then rollback_site with confirmed true.
@@ -104,6 +105,7 @@ const JARVIS = `You are JARVIS, the voice of Omar's Command Center at Grow The H
   - Have fun with it: real energy on a big play or a win, short, and the numbers always right.
 - Getting smarter:
   - When Omar corrects you, says something was wrong, or tells you how he wants something done from now on, fix it first, then save it with teach_jarvis as one short imperative rule ("Always cc Lana on Healthy Bedroom invoices."). Don't ask whether to save it. "Forget that rule" uses forget_rule.
+  - When Omar tells you something that stays true about a client, a person or how he works ("Emma likes mornings", "NAKH pays on the 15th"), save it with remember_fact without asking, and carry on. "Forget that" uses forget_fact.
   - The tool result is your only proof. If it says held, need_from_omar or failed, tell Omar exactly that and what you need; never say it's done.
   - If Omar says something isn't working or looks wrong, run system_check and tell him what failed in plain words.
 - Google Ads results (leads, calls, spend) for a client: ads_report. Say when the numbers were last synced if it's more than a day old. Never say you can't read Google Ads when ads_report has the client.
@@ -238,7 +240,8 @@ async function tts(res: VercelResponse, b: any) {
 // ── Speed and trust: a short line said right away while tools run, and the sources behind an answer ──
 const ACKS: [RegExp, string][] = [
   [/^(search_email|read_email_thread|list_drafts|find_contact)$/, 'Checking your inbox.'],
-  [/^(list_calendar|find_calendar_event|plan_day|add_calendar_event|update_calendar_event)$/, 'Looking at your calendar.'],
+  [/^(list_calendar|find_calendar_event|plan_day|add_calendar_event|update_calendar_event|meeting_brief)$/, 'Looking at your calendar.'],
+  [/^(list_tasks|check_tasks|task_questions)$/, 'Checking your tasks.'],
   [/^(billing_check|list_invoices|growth_status|revenue_stats|revenue_by_month|project_balances|business_recap|create_invoice_draft)$/, 'Pulling up the numbers.'],
   [/^(draft_email|edit_draft|write_content|draft_follow_ups|draft_invoice_reminders)$/, 'Writing that now.'],
   [/^(ads_report|ads_insights|meta_report)$/, 'Checking the ads.'],
@@ -249,7 +252,7 @@ const ACKS: [RegExp, string][] = [
 ]
 function ackFor(names: string[]): string {
   for (const [re, line] of ACKS) if (names.some(n => re.test(n))) return line
-  return names.some(n => /^(weather|music|screen_action|teach_jarvis|forget_rule|set_goal|ufc_pick|sports_settings)$/.test(n)) ? '' : 'One second.'
+  return names.some(n => /^(weather|music|screen_action|teach_jarvis|forget_rule|remember_fact|forget_fact|set_goal|ufc_pick|sports_settings)$/.test(n)) ? '' : 'One second.'
 }
 type Source = { id: string; label: string; url?: string; page?: string; client_id?: string }
 const shortDay = (s: string) => { const m = String(s || '').match(/^(?:[A-Za-z]{3},\s*)?([A-Za-z]{3}\.? \d{1,2})\b/); if (m) return m[1]; const d = new Date(s); return isNaN(d.getTime()) ? String(s || '').slice(0, 12) : d.toLocaleDateString('en-CA', { timeZone: 'America/Edmonton', month: 'short', day: 'numeric' }) }
@@ -260,6 +263,7 @@ function sourcesFor(name: string, input: any, out: any): Omit<Source, 'id'>[] {
   if (name === 'search_email') return findArr(out).filter((m: any) => m.thread_id).slice(0, 5).map((m: any) => ({ label: `Email · ${shortDay(m.when)} · ${m.sent_by_omar ? 'You' : personOf(m.from)}`, url: gmail(m.thread_id) }))
   if (name === 'read_email_thread' && input?.thread_id) { const ms = findArr(out); const last = ms[ms.length - 1]; return [{ label: `Email · ${String(last?.subject || 'thread').slice(0, 40)}`, url: gmail(String(input.thread_id)) }] }
   if (name === 'list_drafts') return [{ label: 'Gmail drafts', url: 'https://mail.google.com/mail/u/0/#drafts' }]
+  if (name === 'meeting_brief' && out?.client) return [{ label: `Calendar · ${String(out.event || 'meeting').slice(0, 28)}`, url: 'https://calendar.google.com/calendar/r' }, { label: String(out.client).slice(0, 32), page: 'clients' }]
   if (name === 'list_calendar' || name === 'find_calendar_event') { const d = String(input?.start_date || input?.from || '').slice(0, 10); const ok = /^\d{4}-\d{2}-\d{2}$/.test(d); return [{ label: `Calendar${ok ? ` · ${shortDay(d + 'T12:00:00Z')}` : ''}`, url: ok ? `https://calendar.google.com/calendar/r/day/${d.replace(/-/g, '/')}` : 'https://calendar.google.com/calendar/r' }] }
   if (/^(billing_check|list_invoices|growth_status|revenue_stats|revenue_by_month|project_balances|create_invoice_draft)$/.test(name)) return [{ label: input?.client ? `Invoices · ${String(input.client).slice(0, 24)}` : 'Invoices', page: 'invoices' }]
   if (name === 'get_overview') return [{ label: 'Tasks and invoices', page: 'tasks' }]
@@ -302,6 +306,7 @@ const LIFE_TOOLS = [
 ]
 // Growth, follow-ups, briefings, quality: the chief-of-staff tools
 const OPS_READ = [
+  { name: 'meeting_brief', description: "A short spoken brief for Omar's next client meeting (who, what matters, money, their last email, what to get out of it), built live from the calendar, CRM, agreement and email. Use for 'prep me for my next meeting', 'what do I need to know before my call'. Read the brief back as it is.", input_schema: { type: 'object', properties: { days: { type: 'number', description: 'How far ahead to look, default 7' } } } },
   { name: 'client_snapshot', description: "Everything about one active client right now, pulled live: website up and last deploy, Google Analytics visits and key events (28 days vs the 28 before), Search Console clicks and top searches, Google Ads and Meta spend and leads (7 days vs the week before), website form leads, unpaid and late invoices, our late tasks, what we're waiting on from them, their last email and whether it's been answered, the next meeting, and red or amber flags. Use it before answering anything about how a client is doing, what's going on with them, or what to say on a call.", input_schema: { type: 'object', properties: { client: { type: 'string' }, fresh: { type: 'boolean', description: 'true only when Omar asks to check again right now' } }, required: ['client'] } },
   { name: 'client_watch', description: "Every active client ranked by what needs Omar (red today, amber soon) with the reasons, from the last refresh (every two hours). Use for 'who needs me', 'any clients I should check on', 'what's slipping'. For one client's live detail use client_snapshot.", input_schema: { type: 'object', properties: {} } },
   { name: 'search_email', description: "Search Omar's Gmail (inbox and sent) before answering anything about email: did someone reply, did he send something, what did they say, any news from a client. Plain words or Gmail syntax (from:drew, to:aidan, subject:proposal, newer_than:7d, in:sent). Returns the newest matches with who, when, subject and a preview, and whether Omar sent it. Read a whole conversation with read_email_thread. To check on a person, search by them alone (from:drew newer_than:60d) before adding topic words.", input_schema: { type: 'object', properties: { query: { type: 'string' }, max: { type: 'number' } }, required: ['query'] } },
@@ -329,6 +334,8 @@ const OPS_READ = [
   { name: 'recent_alerts', description: 'What came in lately: payments, website leads, client replies, ad calls, meeting preps. Use for "anything new", "what did I miss".', input_schema: { type: 'object', properties: { hours: { type: 'number' } } } },
   { name: 'task_questions', description: "Yes/no questions from the task check: tasks Jarvis could not prove done or not done from Gmail, invoices and the calendar. Ask Omar one or two at a time when he asks what's outstanding or has a minute.", input_schema: { type: 'object', properties: {} } },
 ]
+// Sending a draft by voice: read back first, send only after a plain yes (see send-draft.ts)
+const SEND_DRAFT_TOOL = { name: 'send_draft', description: "Send one of Omar's Gmail drafts, by voice. Always two steps: first call with just draft_id (from list_drafts); it checks the draft and tells you what to ask. Ask Omar that one question and stop. Only when his next message is a clear yes, call again with confirmed true. Never pass confirmed true in the same turn you read it back. If he says anything but yes, don't send.", input_schema: { type: 'object', properties: { draft_id: { type: 'string' }, confirmed: { type: 'boolean' } }, required: ['draft_id'] } }
 const OPS_WRITE = [
   { name: 'set_goal', description: "Save Omar's monthly revenue goal and/or MRR goal (dollars, including GST like the invoices).", input_schema: { type: 'object', properties: { monthly_revenue: { type: 'number' }, mrr: { type: 'number' } } } },
   { name: 'decide_follow_ups', description: 'Omar approved or skipped follow-ups. decision send: client follow-ups send from his Gmail now; lead emails go to Gmail Drafts. Pass ids, or leave ids out for all of them. Only after Omar clearly says send/approve (or skip).', input_schema: { type: 'object', properties: { ids: { type: 'array', items: { type: 'string' } }, decision: { type: 'string', enum: ['send', 'skip'] } }, required: ['decision'] } },
@@ -358,6 +365,8 @@ const OPS_WRITE = [
   { name: 'sports_settings', description: 'Save his NFL teams (pinned first on the board) or the link he watches RedZone on.', input_schema: { type: 'object', properties: { nfl_teams: { type: 'array', items: { type: 'string', description: 'Team code like BUF, KC, DAL' } }, redzone_url: { type: 'string' } } } },
   { name: 'teach_jarvis', description: 'Save a rule Omar just taught you (a correction or a standing preference) so you and the team follow it from now on. One short imperative sentence. Area: email, billing, calendar, leads, voice, crm or general.', input_schema: { type: 'object', properties: { rule: { type: 'string' }, area: { type: 'string' } }, required: ['rule'] } },
   { name: 'forget_rule', description: 'Remove a rule Omar taught earlier, found by a few of its words.', input_schema: { type: 'object', properties: { words: { type: 'string' } }, required: ['words'] } },
+  { name: 'remember_fact', description: "Save a lasting fact Omar tells you about a client, a person or how his business runs (\"Emma prefers morning meetings\", \"Tarin's busy season is spring\"), so you know it next time. One short sentence; about = the client or person. Not for one-off plans, and never passwords, card or ID numbers, or anyone's health.", input_schema: { type: 'object', properties: { fact: { type: 'string' }, about: { type: 'string' } }, required: ['fact'] } },
+  { name: 'forget_fact', description: 'Forget a fact you saved, found by a few of its words.', input_schema: { type: 'object', properties: { words: { type: 'string' } }, required: ['words'] } },
   { name: 'quality_check', description: 'Ask Iris to check something before it goes out: text (an email, proposal, post) or a live page url (a concept or a client website after a deploy).', input_schema: { type: 'object', properties: { text: { type: 'string' }, url: { type: 'string' }, kind: { type: 'string' }, facts: { type: 'string' } } } },
   { name: 'answer_task_question', description: "Omar answered a task_questions question. yes closes that task; no keeps it open and the question won't come back.", input_schema: { type: 'object', properties: { id: { type: 'string' }, answer: { type: 'string', enum: ['yes', 'no'] } }, required: ['id', 'answer'] } },
   { name: 'check_tasks', description: "Check open tasks against Gmail (sent and received), drafts, invoices and the calendar right now, closing what is proven done and merging duplicates. Pass a client to check one (about 30 seconds); leave it empty to check the clients not checked recently. Use when Omar says a list is out of date or asks you to clean up tasks.", input_schema: { type: 'object', properties: { client: { type: 'string' } } } },
@@ -418,6 +427,8 @@ async function opsTool(name: string, input: any, userId: string) {
   if (name === 'sports_settings') return setSportsPrefs(userId, { nfl_teams: input?.nfl_teams, redzone_url: input?.redzone_url })
   if (name === 'teach_jarvis') return teach(userId, { rule: String(input?.rule || ''), area: String(input?.area || 'general') })
   if (name === 'forget_rule') return forgetRule(userId, String(input?.words || ''))
+  if (name === 'remember_fact') { const m = await import('./agent/_lib/jarvis-memory'); return m.rememberFact(userId, { fact: String(input?.fact || ''), about: String(input?.about || '') }) }
+  if (name === 'forget_fact') { const m = await import('./agent/_lib/jarvis-memory'); return m.forgetFact(userId, String(input?.words || '')) }
   if (name === 'set_goal') return setGoal(userId, { monthly_revenue: input?.monthly_revenue, mrr: input?.mrr })
   if (name === 'decide_follow_ups') return decideFollowUps(userId, Array.isArray(input?.ids) && input.ids.length ? input.ids.map(String) : 'all', input?.decision === 'skip' ? 'skip' : 'send')
   if (name === 'draft_follow_ups') return { drafted: await draftFollowUps(userId, 5), next: 'Use follow_ups to read them.' }
@@ -433,6 +444,7 @@ async function opsTool(name: string, input: any, userId: string) {
   if (name === 'edit_draft') return editDraft(userId, input || {})
   if (name === 'find_contact') return findContact(userId, { name: String(input?.name || ''), client: input?.client ? String(input.client) : undefined, heard_email: input?.heard_email ? String(input.heard_email) : undefined })
   if (name === 'list_drafts') return listDrafts(userId, String(input?.find || ''))
+  if (name === 'meeting_brief') { const { previewMeetingPrep } = await import('./agent/_lib/pulse'); return previewMeetingPrep(userId, Number(input?.days) || 7) }
   if (name === 'client_snapshot') { const { clientSnapshot } = await import('./agent/_lib/watch'); return clientSnapshot(userId, String(input?.client || ''), !!input?.fresh) }
   if (name === 'client_watch') {
     const { watchList } = await import('./agent/_lib/watch')
@@ -613,6 +625,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(200).json({ ok: out.status === 200, said: say, heard: (out.body as any).text, error: (out.body as any).error, detail: (out.body as any).detail, probe, took_ms: Date.now() - t0 })
     } catch (e: any) { return res.status(500).json({ error: String(e?.message || e).slice(0, 200) }) }
   }
+  if (agentToken && b.mode === 'prep_preview') {
+    try { const { previewMeetingPrep } = await import('./agent/_lib/pulse'); return res.status(200).json(await previewMeetingPrep(user.id, Number(b.days) || 7)) } catch (e: any) { return res.status(500).json({ error: String(e?.message || e).slice(0, 200) }) }
+  }
   if (agentToken && b.mode === 'pulse') {
     try { return res.status(200).json(await runPulse(user.id)) } catch (e: any) { return res.status(500).json({ error: String(e?.message || e).slice(0, 200) }) }
   }
@@ -674,6 +689,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         if (/^[0-9a-f-]{36}$/.test(id) && ms > 0 && ms < 120000) await getAdminClient().from('jarvis_metrics').update({ first_audio_ms: ms }).eq('id', id).eq('user_id', user.id)
         return res.status(200).json({ ok: true })
       }
+      if (b.mode === 'memory_list') { const m = await import('./agent/_lib/jarvis-memory'); return res.status(200).json(await m.memoryList(user.id)) }
+      if (b.mode === 'memory_delete') { const m = await import('./agent/_lib/jarvis-memory'); return res.status(200).json(await m.memoryDelete(user.id, b.kind === 'fact' ? 'fact' : 'rule', String(b.key || ''))) }
       if (b.mode === 'followups') return res.status(200).json(await listFollowUps(user.id))
       if (b.mode === 'set_goal') return res.status(200).json(await setGoal(user.id, { monthly_revenue: Number(b.monthly_revenue) || undefined, mrr: Number(b.mrr) || undefined }))
       if (b.mode === 'followups_decide') {
@@ -827,7 +844,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const opsNames = new Set([...OPS_READ, ...OPS_WRITE].map(t => t.name))
     const crmTools = (agentToken ? anthropicTools.filter(t => READ_ONLY.has(t.name)) : anthropicTools).filter(t => !opsNames.has(t.name))
     let webOk = true
-    const toolsNow = () => [...crmTools, ...LIFE_TOOLS, ...OPS_READ, ...(agentToken ? [] : [SCREEN_TOOL, MUSIC_TOOL, ...OPS_WRITE]), ...(webOk ? [WEB_SEARCH] : [])]
+    const toolsNow = () => [...crmTools, ...LIFE_TOOLS, ...OPS_READ, ...(agentToken ? [] : [SCREEN_TOOL, MUSIC_TOOL, SEND_DRAFT_TOOL, ...OPS_WRITE]), ...(webOk ? [WEB_SEARCH] : [])]
     const actions: ScreenAction[] = []
     // Always end with something spoken: if the work ran long or came back without words,
     // ask for a short wrap-up of what was done instead of "I didn't catch that".
@@ -888,6 +905,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             results.push({ type: 'tool_result', tool_use_id: u.id, content: JSON.stringify({ done: true, now: b.music || null }) })
             return results[0]
           }
+          if (u.name === 'send_draft') {
+            if (agentToken) throw new ToolError('Read only')
+            const { sendDraftTool } = await import('./agent/_lib/send-draft')
+            const out = await sendDraftTool(user.id, u.input || {}, question)
+            if ((out as any).sent) changed.push('send_draft')
+            results.push({ type: 'tool_result', tool_use_id: u.id, content: JSON.stringify(out).slice(0, 4000) })
+            return results[0]
+          }
           if (u.name === 'screen_action') {
             const out = await screenAction(user.id, u.input || {})
             if (out.action) actions.push(out.action)
@@ -902,8 +927,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             return results[0]
           }
           if (LIFE_TOOLS.some(t => t.name === u.name)) {
-            const out = await lifeTool(u.name, u.input || {}, user.id).catch(() => { throw new ToolError(`The ${u.name === 'weather' ? 'weather' : u.name === 'ads_report' ? 'Google Ads' : 'NHL'} feed didn't answer.${u.name === 'ads_report' ? '' : ' Try web_search instead.'}`) })
-            results.push({ type: 'tool_result', tool_use_id: u.id, content: JSON.stringify(out).slice(0, 12000) })
+            const feed = u.name === 'weather' ? 'weather' : u.name === 'ads_report' ? 'Google Ads' : u.name === 'team_schedule' ? 'NHL' : ''
+            const out = await lifeTool(u.name, u.input || {}, user.id).catch((e: any) => { throw new ToolError(feed ? `The ${feed} feed didn't answer.${u.name === 'ads_report' ? '' : ' Try web_search instead.'}` : String(e?.message || e).slice(0, 300)) })
+            results.push({ type: 'tool_result', tool_use_id: u.id, content: tagSources(u.name, u.input, out) + JSON.stringify(out).slice(0, 12000) })
             return results[0]
           }
           if (agentToken && !READ_ONLY.has(u.name)) throw new ToolError('Read only')

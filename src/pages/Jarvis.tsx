@@ -185,6 +185,7 @@ export default function Jarvis() {
   const [ack, setAck] = useState('')
   const [streaming, setStreaming] = useState(false)
   const [sources, setSources] = useState<Src[]>([])
+  const [mem, setMem] = useState<{ rules: { rule: string; area: string }[]; facts: { id: string; fact: string; about: string }[] } | null>(null)
   const abortRef = useRef<AbortController | null>(null)
   const [note, setNote] = useState('')
   const [error, setError] = useState('')
@@ -746,6 +747,11 @@ export default function Jarvis() {
     navigator.mediaDevices?.addEventListener?.('devicechange', switchMic)
     return () => { window.removeEventListener('gth-mic-changed', switchMic); navigator.mediaDevices?.removeEventListener?.('devicechange', switchMic) }
   }, [refreshMics, startWakeWord])
+  useEffect(() => { if (settings) api({ mode: 'memory_list' }).then(setMem).catch(() => setMem(null)) }, [settings])
+  const forgetMem = async (kind: 'rule' | 'fact', key: string) => {
+    setMem(m => m && ({ rules: kind === 'rule' ? m.rules.filter(r => r.rule !== key) : m.rules, facts: kind === 'fact' ? m.facts.filter(f => f.id !== key) : m.facts }))
+    await api({ mode: 'memory_delete', kind, key }).catch(() => api({ mode: 'memory_list' }).then(setMem).catch(() => {}))
+  }
   useEffect(() => {
     if (!settings) return
     refreshMics()
@@ -1340,6 +1346,13 @@ export default function Jarvis() {
             : pushState === 'blocked' ? <p className="jv-hint">Notifications are blocked for this site. Allow them in the browser's site settings, then come back here.</p>
             : pushState === 'unsupported' ? <p className="jv-hint">This browser can't receive notifications. On iPhone, add the app to your home screen first.</p>
             : <button className="jv-link" onClick={enablePush}>Turn on notifications for this {IS_PHONE ? 'phone' : 'computer'}</button>}
+          <h4>What Jarvis remembers</h4>
+          {!mem ? <p className="jv-hint">Loading…</p> : !mem.rules.length && !mem.facts.length ? <p className="jv-hint">Nothing yet. Tell him how you like things done ("always cc Lana on Healthy Bedroom invoices") or something that stays true ("Emma prefers mornings") and he keeps it.</p> : (
+            <ul className="jv-mem">
+              {mem.rules.map(r => <li key={'r' + r.rule}><span><em>Rule</em>{r.rule}</span><button className="jv-icon" aria-label="Forget this rule" onClick={() => forgetMem('rule', r.rule)}><Trash2 size={13} /></button></li>)}
+              {mem.facts.map(f => <li key={f.id}><span><em>{f.about && f.about !== 'general' ? f.about : 'Fact'}</em>{f.fact}</span><button className="jv-icon" aria-label="Forget this" onClick={() => forgetMem('fact', f.id)}><Trash2 size={13} /></button></li>)}
+            </ul>
+          )}
           <h4>Behaviour</h4>
           <label className="jv-toggle"><input type="checkbox" checked={prefs.wake} onChange={e => setPref('wake', e.target.checked)} /><span>Listen for "Hey Jarvis"</span></label>
           <label className="jv-toggle"><input type="checkbox" checked={prefs.followUp} onChange={e => setPref('followUp', e.target.checked)} /><span>Keep the conversation going: after each answer, listen a few more seconds so you can reply without "Hey Jarvis"</span></label>
