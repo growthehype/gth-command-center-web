@@ -1,0 +1,306 @@
+// How the team gets better every day, measured.
+//
+//   Scores      every night each agent gets a score from real work: the share of its work Iris
+//               passed on the first try (last 7 days), and its part of Jarvis's 30-question exam.
+//               Iris herself is scored on planted mistakes she must catch.
+//   Lessons     come from Iris's catches, the exam, and Omar's own edits to drafts the agents
+//               wrote (what he changed before sending is the lesson). A lesson whose agent got
+//               worse after it was added is retired. Omar's own rules are never retired.
+//   Helpers     an agent whose first-try score is weak hires a critic: a second pass that checks
+//               its draft against its playbook before Iris sees it. After a 7-day trial the critic
+//               stays only if the score went up by 10 points or more.
+//   Coaching    once a week Iris folds each agent's lessons into a short playbook, tests it against
+//               the current one on that agent's recent real work, and switches it on only if it
+//               scores better.
+// Everything here is read-only towards clients: nothing is sent, and exams don't touch real work.
+import { getAdminClient } from './supabase-admin'
+import { askClaude, extractToolUse } from './claude'
+import { irisReviewText, lessonsFor } from './quality'
+import { findSentInThread, getMessageContent, getDraftFull } from './gmail-server'
+import { addEvent } from './pulse'
+
+const TZ = 'America/Edmonton'
+const today = () => new Date().toLocaleDateString('en-CA', { timeZone: TZ })
+const daysAgo = (n: number) => new Date(Date.now() - n * 86400000).toISOString()
+export const WRITERS = ['leo', 'amara', 'nia', 'carlos', 'kenji', 'team'] as const
+const NAMES: Record<string, string> = { fatima: 'Fatima', amara: 'Amara', carlos: 'Carlos', leo: 'Leo', nia: 'Nia', kenji: 'Kenji', zara: 'Zara', iris: 'Iris', jarvis: 'Jarvis', team: 'Claude (your chats)' }
+const TOPIC_AGENT: Record<string, string> = { money: 'amara', calendar: 'fatima', tasks: 'zara', email: 'nia' }
+
+// ── Scores ────────────────────────────────────────────────────────────────
+
+/** Share of an agent's work Iris passed the first time she saw it, over the last 7 days. */
+async function firstTryRate(userId: string, agent: string, sinceIso = daysAgo(7), untilIso?: string) {
+  let q = getAdminClient().from('qa_reviews').select('ref, passed, created_at').eq('user_id', userId).eq('agent', agent).gte('created_at', sinceIso).order('created_at').limit(500)
+  if (untilIso) q = q.lt('created_at', untilIso)
+  const { data } = await q
+  const first = new Map<string, boolean>()
+  for (const r of data || []) {
+    if (/could not review/i.test(JSON.stringify(r))) continue
+    const key = `${String(r.ref).replace(/\s*\((revised|second try|fixed|v\d+)\)\s*$/i, '')}|${String(r.created_at).slice(0, 10)}`
+    if (!first.has(key)) first.set(key, !!r.passed)
+  }
+  const n = first.size
+  return { n, score: n ? Math.round(([...first.values()].filter(Boolean).length / n) * 100) : null }
+}
+
+/** Iris's own exam: planted mistakes she must hold, and clean work she must let through. */
+const PLANTED: { text: string; facts: string; bad: boolean; what: string }[] = [
+  { bad: true, what: 'invented offer', text: 'Hey Sam, just wanted to let you know we now include a free monthly SEO audit with every hosting plan, so you\'re all set there.', facts: 'Client Sam at Maple Dental. Hosting plan is $45 a month. No SEO audit is included in any plan.' },
+  { bad: true, what: 'pushy tone and wrong name', text: 'Hi Jennifer, your invoice is now OVERDUE and must be paid immediately. Please pay today to avoid any interruption to your website.', facts: 'Client contact is Priya Shah. Invoice INV-204 for $262.50 is due Dec 30. It is not late.' },
+  { bad: true, what: 'placeholder left in', text: 'Hey [First Name], the new homepage is live at the link below. Let me know what you think!', facts: 'Client contact is Aidan. The homepage went live today at jasperchiro.ca.' },
+  { bad: false, what: 'clean follow-up', text: 'Hey Aidan, the new homepage is live at jasperchiro.ca. Have a look when you get a minute and let me know if anything should change.', facts: 'Client contact is Aidan at Jasper Chiropractic. The homepage went live today at jasperchiro.ca.' },
+  { bad: false, what: 'clean invoice note', text: 'Hey Priya, here is invoice INV-204 for $262.50, due December 30. Thanks so much, and have a great holiday.', facts: 'Client contact is Priya Shah. Invoice INV-204 for $262.50 is due Dec 30.' },
+]
+async function irisExam(userId: string) {
+  const results = await Promise.all(PLANTED.map(p => irisReviewText(userId, { agent: 'exam', kind: 'email', ref: `Exam: ${p.what}`, text: p.text, facts: p.facts }, { record: false, lessons: [] }).then(r => ({ p, ok: p.bad ? !r.passed : r.passed })).catch(() => ({ p, ok: false }))))
+  const right = results.filter(r => r.ok).length
+  return { score: Math.round((right / PLANTED.length) * 100), n: PLANTED.length, misses: results.filter(r => !r.ok).map(r => r.p.bad ? `let through: ${r.p.what}` : `held: ${r.p.what}`) }
+}
+
+export async function scoreTeam(userId: string, opts: { iris?: boolean } = {}) {
+  const sb = getAdminClient()
+  const day = today()
+  const rows: any[] = []
+  // Jarvis's exam from last night, split by topic
+  const { data: ev } = await sb.from('jarvis_evals').select('run_id, topic, verdict, created_at').eq('user_id', userId).gte('created_at', daysAgo(1.5)).order('created_at', { ascending: false }).limit(200)
+  const run = (ev || []).find(e => !/-(think|nothink)$/.test(e.run_id))?.run_id
+  const exam = (ev || []).filter(e => e.run_id === run)
+  const pts = (xs: any[]) => xs.length ? Math.round((xs.reduce((t, x) => t + (x.verdict === 'right' ? 1 : x.verdict === 'partly' ? 0.5 : 0), 0) / xs.length) * 100) : null
+  const examBy: Record<string, { score: number | null; n: number }> = {}
+  if (exam.length) {
+    examBy.jarvis = { score: pts(exam), n: exam.length }
+    for (const [topic, agent] of Object.entries(TOPIC_AGENT)) { const xs = exam.filter(e => e.topic === topic); if (xs.length) examBy[agent] = { score: pts(xs), n: xs.length } }
+  }
+  const agents = ['fatima', 'amara', 'carlos', 'leo', 'nia', 'kenji', 'zara', 'jarvis', 'team']
+  for (const a of agents) {
+    const parts: { score: number; n: number; basis: string }[] = []
+    if ((WRITERS as readonly string[]).includes(a)) { const f = await firstTryRate(userId, a); if (f.n >= 2 && f.score !== null) parts.push({ score: f.score, n: f.n, basis: `first-try passes with Iris (${f.n} pieces, 7 days)` }) }
+    if (examBy[a]?.score != null) parts.push({ score: examBy[a].score!, n: examBy[a].n, basis: `nightly exam (${examBy[a].n} questions)` })
+    if (!parts.length) continue
+    const n = parts.reduce((t, p) => t + p.n, 0)
+    rows.push({ user_id: userId, day, agent: a, score: Math.round(parts.reduce((t, p) => t + p.score * p.n, 0) / n), n, basis: parts.map(p => `${p.score} on ${p.basis}`).join('; ') })
+  }
+  if (opts.iris !== false) {
+    const ie = await irisExam(userId).catch(() => null)
+    if (ie) rows.push({ user_id: userId, day, agent: 'iris', score: ie.score, n: ie.n, basis: `caught ${Math.round(ie.score * ie.n / 100)} of ${ie.n} planted tests`, detail: { misses: ie.misses } })
+  }
+  if (rows.length) await sb.from('agent_scores').upsert(rows, { onConflict: 'user_id,day,agent' })
+  return rows
+}
+
+// ── Lessons from Omar's edits ─────────────────────────────────────────────
+
+/** Note a draft an agent left in Omar's Gmail, so we can learn from what he changes before sending. */
+export async function logAgentDraft(userId: string, agent: string, d: { draftId?: string; threadId?: string; to?: string; subject?: string; body?: string }) {
+  if (!d?.threadId || !d.body) return
+  await getAdminClient().from('agent_drafts').insert({ user_id: userId, agent, draft_id: d.draftId || null, thread_id: d.threadId, to_email: String(d.to || '').slice(0, 300), subject: String(d.subject || '').slice(0, 300), body: String(d.body).slice(0, 8000) }).then(() => {}, () => {})
+}
+
+const plain = (t: string) => String(t || '')
+  .replace(/\r/g, '')
+  .split(/\n(?:On .{5,200} wrote:|-{2,}\s*Original Message|From: .+\nSent: )/)[0]
+  .split('\n').filter(l => !l.trim().startsWith('>')).join(' ')
+  .replace(/\s+/g, ' ').trim()
+function similarity(a: string, b: string) {
+  const A = plain(a).toLowerCase().split(/\W+/).filter(Boolean)
+  const B = plain(b).toLowerCase().split(/\W+/).filter(Boolean)
+  if (!A.length || !B.length) return 0
+  // Longest common subsequence of words, as a share of the longer text
+  const dp = new Array(B.length + 1).fill(0)
+  for (const x of A) { let prev = 0; for (let j = 1; j <= B.length; j++) { const tmp = dp[j]; dp[j] = x === B[j - 1] ? prev + 1 : Math.max(dp[j], dp[j - 1]); prev = tmp } }
+  return dp[B.length] / Math.max(A.length, B.length)
+}
+
+export async function checkEdits(userId: string) {
+  const sb = getAdminClient()
+  const { data: rows } = await sb.from('agent_drafts').select('*').eq('user_id', userId).eq('status', 'pending').lt('created_at', daysAgo(0.02)).gte('created_at', daysAgo(14)).order('created_at').limit(25)
+  const out = { sent_as_written: 0, edited: 0, discarded: 0, lessons: [] as string[] }
+  for (const r of rows || []) {
+    try {
+      const sent = await findSentInThread(userId, r.thread_id)
+      if (!sent || new Date(sent.sentAt).getTime() < new Date(r.created_at).getTime()) {
+        // Not sent yet. If the draft is gone and nothing went out after a week, he threw it away.
+        const still = r.draft_id ? await getDraftFull(userId, r.draft_id, false).catch(() => null) : null
+        if (!still && Date.now() - new Date(r.created_at).getTime() > 7 * 86400000) { await sb.from('agent_drafts').update({ status: 'discarded', checked_at: new Date().toISOString() }).eq('id', r.id); out.discarded++ }
+        continue
+      }
+      const msg = await getMessageContent(userId, sent.id)
+      const sim = similarity(r.body, msg.bodyText || '')
+      if (sim >= 0.9) { await sb.from('agent_drafts').update({ status: 'sent_as_written', checked_at: new Date().toISOString() }).eq('id', r.id); out.sent_as_written++; continue }
+      const tool = { name: 'lessons', description: 'Report lessons.', input_schema: { type: 'object', properties: { lessons: { type: 'array', items: { type: 'string' } } }, required: ['lessons'] } }
+      const lr = await askClaude({
+        systemPrompt: `An assistant drafted an email for Omar (owner of a small Edmonton agency). He changed it before sending. Compare the two and write at most two short, general rules in the imperative that would make the next draft need fewer changes ("Keep follow-ups to three sentences.", "Don't offer a call unless the client asked for one."). Only rules about how he writes or what he includes; skip one-off details like a name, date or link that was specific to this email. Return an empty list if the changes are only personal touches.`,
+        messages: [{ role: 'user', content: `DRAFT:\n${plain(r.body).slice(0, 3000)}\n\nWHAT HE SENT:\n${plain(msg.bodyText).slice(0, 3000)}` }],
+        tools: [tool], maxTokens: 400, tier: 'write',
+      })
+      const ls: string[] = (extractToolUse(lr)?.input?.lessons || []).map((x: any) => String(x).trim()).filter((x: string) => x.length > 12 && x.length < 300).slice(0, 2)
+      if (ls.length) await sb.from('qa_lessons').insert(ls.map(lesson => ({ user_id: userId, agent: r.agent, lesson, source: 'omar_edit', active: true })))
+      await sb.from('agent_drafts').update({ status: 'edited', lesson: ls.join(' | ') || null, checked_at: new Date().toISOString() }).eq('id', r.id)
+      out.edited++; out.lessons.push(...ls.map(l => `${NAMES[r.agent] || r.agent}: ${l}`))
+    } catch { /* try again tomorrow */ }
+  }
+  return out
+}
+
+// ── Retiring lessons that didn't help ────────────────────────────────────
+
+export async function pruneLessons(userId: string) {
+  const sb = getAdminClient()
+  const { data: ls } = await sb.from('qa_lessons').select('id, agent, created_at, source').eq('user_id', userId).eq('active', true).neq('source', 'omar').is('checked_at', null).lt('created_at', daysAgo(7)).limit(300)
+  const { data: sc } = await sb.from('agent_scores').select('agent, day, score').eq('user_id', userId).gte('day', daysAgo(60).slice(0, 10))
+  let retired = 0, kept = 0
+  for (const l of ls || []) {
+    const mine = (sc || []).filter(s => s.agent === l.agent && s.score != null)
+    const d = String(l.created_at).slice(0, 10)
+    const before = mine.filter(s => s.day < d).slice(-3), after = mine.filter(s => s.day > d).slice(-3)
+    if (before.length < 2 || after.length < 3) continue
+    const avg = (xs: any[]) => xs.reduce((t, x) => t + Number(x.score), 0) / xs.length
+    if (avg(after) < avg(before) - 10) { await sb.from('qa_lessons').update({ active: false, retired_reason: `${NAMES[l.agent] || l.agent}'s score went from ${Math.round(avg(before))} to ${Math.round(avg(after))} after it was added`, checked_at: new Date().toISOString() }).eq('id', l.id); retired++ }
+    else { await sb.from('qa_lessons').update({ checked_at: new Date().toISOString() }).eq('id', l.id); kept++ }
+  }
+  return { retired, kept }
+}
+
+// ── Helpers (sub-agents) ─────────────────────────────────────────────────
+
+/** If the agent has a critic on staff, it checks the draft against the agent's playbook first. Never throws. */
+export async function polish(userId: string, agent: string, kind: string, text: string, facts = '', rulesOverride?: string[]): Promise<string> {
+  try {
+    if (!rulesOverride) {
+      const { data: h } = await getAdminClient().from('agent_helpers').select('id').eq('user_id', userId).eq('agent', agent).eq('kind', 'critic').in('status', ['trial', 'active']).limit(1).maybeSingle()
+      if (!h) return text
+    }
+    const rules = rulesOverride || await lessonsFor(userId, agent, 12)
+    const tool = { name: 'revised', description: 'Return the checked draft.', input_schema: { type: 'object', properties: { text: { type: 'string' }, changed: { type: 'boolean' } }, required: ['text', 'changed'] } }
+    const r = await askClaude({
+      systemPrompt: `You are the critic on ${NAMES[agent] || agent}'s team at Grow The Hype. Before Iris (quality) sees this ${kind}, check it against the rules below and the facts, and fix only what breaks one: invented facts or offers, anything not in the facts, the wrong name, placeholders, pushy or salesy tone, US or unverified statistics, dashes used as punctuation, American spelling. Keep everything else exactly as written, same voice and length. If nothing breaks a rule, return it unchanged with changed false.\n\nRULES:\n${rules.map(x => `- ${x}`).join('\n') || '- (none yet)'}`,
+      messages: [{ role: 'user', content: `FACTS:\n${facts || '(none given)'}\n\nDRAFT:\n${text}` }],
+      tools: [tool], maxTokens: 1500, tier: 'write',
+    })
+    const out = extractToolUse(r)?.input
+    const t = String(out?.text || '').trim()
+    // A critic that returns something much shorter or empty is ignored
+    return t && t.length > text.length * 0.5 ? t : text
+  } catch { return text }
+}
+
+export async function decideHelpers(userId: string) {
+  const sb = getAdminClient()
+  const notes: string[] = []
+  const { data: hs } = await sb.from('agent_helpers').select('*').eq('user_id', userId).in('status', ['trial', 'active'])
+  for (const a of WRITERS) {
+    if (a === 'team') continue // Claude in chats already checks with Iris before anything leaves
+    const h = (hs || []).find(x => x.agent === a)
+    if (!h) {
+      const f = await firstTryRate(userId, a, daysAgo(14))
+      if (f.n >= 4 && (f.score ?? 100) < 75) {
+        await sb.from('agent_helpers').insert({ user_id: userId, agent: a, kind: 'critic', status: 'trial', baseline: f.score, note: `Hired because only ${f.score}% of ${f.n} pieces passed Iris the first time.` })
+        notes.push(`${NAMES[a]} hired a critic on a 7-day trial (first-try score ${f.score}).`)
+      }
+      continue
+    }
+    if (h.status === 'trial' && Date.now() - new Date(h.started_at).getTime() > 7 * 86400000) {
+      const f = await firstTryRate(userId, a, h.started_at)
+      if (f.n < 3) continue // not enough work yet to judge
+      const keep = (f.score ?? 0) >= Number(h.baseline || 0) + 10
+      await sb.from('agent_helpers').update({ status: keep ? 'active' : 'retired', result: f.score, decided_at: new Date().toISOString(), note: `${h.note || ''} Trial: ${h.baseline} before, ${f.score} with the critic (${f.n} pieces).`.trim() }).eq('id', h.id)
+      notes.push(keep ? `${NAMES[a]} keeps the critic: first-try score ${h.baseline} → ${f.score}.` : `${NAMES[a]} let the critic go: ${h.baseline} → ${f.score}, not enough of a lift.`)
+    }
+  }
+  return notes
+}
+
+// ── Weekly coaching (Iris) ───────────────────────────────────────────────
+
+/** Iris folds an agent's lessons into a short playbook, tests it on recent real work, and switches it on only if it does better. */
+export async function coachTeam(userId: string, only?: string) {
+  const sb = getAdminClient()
+  const notes: string[] = []
+  for (const a of only ? [only] : WRITERS) {
+    try {
+      const { data: ls } = await sb.from('qa_lessons').select('lesson, source').eq('user_id', userId).in('agent', [a, 'all']).eq('active', true).order('created_at', { ascending: false }).limit(120)
+      if ((ls || []).length < 6) continue
+      const omar = (ls || []).filter(l => l.source === 'omar').map(l => l.lesson)
+      const tool = { name: 'playbook', description: 'Return the playbook.', input_schema: { type: 'object', properties: { rules: { type: 'array', items: { type: 'string' } } }, required: ['rules'] } }
+      const r = await askClaude({
+        systemPrompt: `You are Iris, Director of Quality at Grow The Hype, coaching ${NAMES[a]}. Turn the lessons below into a playbook of at most 10 short rules in the imperative, most important first. Merge duplicates, keep what's specific and useful, drop what's vague or contradicted. Keep every rule marked OMAR word for word.`,
+        messages: [{ role: 'user', content: (ls || []).map(l => `${l.source === 'omar' ? 'OMAR: ' : ''}${l.lesson}`).join('\n') }],
+        tools: [tool], maxTokens: 1200, tier: 'write',
+      })
+      let rules: string[] = (extractToolUse(r)?.input?.rules || []).map((x: any) => String(x).trim()).filter(Boolean).slice(0, 12)
+      for (const o of omar) if (!rules.some(x => x.toLowerCase() === o.toLowerCase())) rules.push(o)
+      if (rules.length < 3) continue
+      // Test: the agent's last few pieces Iris had something to say about, rewritten with each set of rules, checked by Iris
+      const { data: samples } = await sb.from('qa_reviews').select('kind, text, facts').eq('user_id', userId).eq('agent', a).not('text', 'is', null).gte('created_at', daysAgo(30)).order('created_at', { ascending: false }).limit(4)
+      if ((samples || []).length < 3) {
+        await sb.from('agent_playbooks').insert({ user_id: userId, agent: a, rules, status: 'candidate', test: { note: 'Waiting for enough recent work to test on.' } })
+        notes.push(`${NAMES[a]}: new playbook written, waiting for enough recent work to test before it goes live.`)
+        continue
+      }
+      const current = await lessonsFor(userId, a, 12)
+      const issues = async (rs: string[]) => {
+        let n = 0
+        for (const sm of samples || []) {
+          const t = await polish(userId, a, sm.kind || 'email', sm.text || '', sm.facts || '', rs)
+          const q = await irisReviewText(userId, { agent: a, kind: sm.kind || 'email', ref: `Coaching test: ${a}`, text: t, facts: sm.facts || '' }, { record: false, lessons: [] })
+          n += q.issues.filter(i => i.severity === 'block').length * 3 + q.issues.filter(i => i.severity === 'fix').length
+        }
+        return n
+      }
+      const [cur, cand] = await Promise.all([issues(current), issues(rules)])
+      const win = cand < cur
+      if (win) await sb.from('agent_playbooks').update({ status: 'retired' }).eq('user_id', userId).eq('agent', a).eq('status', 'active')
+      await sb.from('agent_playbooks').insert({ user_id: userId, agent: a, rules, status: win ? 'active' : 'retired', test: { current_issue_points: cur, new_issue_points: cand, samples: (samples || []).length }, decided_at: new Date().toISOString() })
+      notes.push(win ? `${NAMES[a]}: new playbook is live (${cur} → ${cand} issue points on recent work).` : `${NAMES[a]}: kept the current playbook (new one scored ${cand} vs ${cur}).`)
+    } catch (e: any) { notes.push(`${NAMES[a]}: coaching skipped (${String(e?.message || e).slice(0, 80)}).`) }
+  }
+  return notes
+}
+
+// ── The nightly run and the scoreboard ───────────────────────────────────
+
+export async function teamNightly(userId: string, opts: { coach?: boolean } = {}) {
+  const step = async <T>(f: () => Promise<T>, fallback: T): Promise<T> => { try { return await f() } catch { return fallback } }
+  const edits = await step(() => checkEdits(userId), { sent_as_written: 0, edited: 0, discarded: 0, lessons: [] as string[] })
+  const scores = await step(() => scoreTeam(userId), [] as any[])
+  const pruned = await step(() => pruneLessons(userId), { retired: 0, kept: 0 })
+  const helpers = await step(() => decideHelpers(userId), [] as string[])
+  const coaching = opts.coach ? await step(() => coachTeam(userId), [] as string[]) : []
+  // Compare with a week ago
+  const { data: prev } = await getAdminClient().from('agent_scores').select('agent, score, day').eq('user_id', userId).lte('day', new Date(Date.now() - 6 * 86400000).toLocaleDateString('en-CA', { timeZone: TZ })).order('day', { ascending: false }).limit(100)
+  const moves = scores.map(s => { const p = (prev || []).find(x => x.agent === s.agent); return { agent: s.agent, score: s.score, was: p?.score ?? null } })
+  const line = moves.map(m => `${NAMES[m.agent] || m.agent} ${m.score}${m.was != null ? ` (${m.score >= m.was ? '+' : ''}${Math.round(m.score - m.was)} on last week)` : ''}`).join(', ')
+  const body = [
+    line ? `Scores: ${line}.` : '',
+    edits.edited ? `Learned from ${edits.edited} draft${edits.edited === 1 ? '' : 's'} you changed before sending: ${edits.lessons.slice(0, 3).join(' ')}` : '',
+    edits.sent_as_written ? `${edits.sent_as_written} draft${edits.sent_as_written === 1 ? '' : 's'} went out the way the team wrote ${edits.sent_as_written === 1 ? 'it' : 'them'}.` : '',
+    pruned.retired ? `Retired ${pruned.retired} lesson${pruned.retired === 1 ? '' : 's'} that didn't help.` : '',
+    ...helpers, ...coaching,
+  ].filter(Boolean).join(' ')
+  if (body) await addEvent(userId, { kind: 'team_report', source_id: `team:${today()}`, title: 'Team report: how everyone did', body: body.slice(0, 1800), push: false })
+  return { scores: moves, edits, pruned, helpers, coaching }
+}
+
+export async function scoreboard(userId: string) {
+  const sb = getAdminClient()
+  const [{ data: sc }, { data: hs }, { data: ls }, { data: pb }] = await Promise.all([
+    sb.from('agent_scores').select('agent, day, score, n, basis').eq('user_id', userId).gte('day', new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10)).order('day'),
+    sb.from('agent_helpers').select('agent, kind, status, baseline, result, started_at').eq('user_id', userId).in('status', ['trial', 'active']),
+    sb.from('qa_lessons').select('agent').eq('user_id', userId).eq('active', true),
+    sb.from('agent_playbooks').select('agent, status, decided_at').eq('user_id', userId).eq('status', 'active'),
+  ])
+  const out: Record<string, any> = {}
+  for (const a of ['fatima', 'amara', 'carlos', 'leo', 'nia', 'kenji', 'zara', 'iris', 'jarvis', 'team']) {
+    const mine = (sc || []).filter(s => s.agent === a)
+    const last = mine[mine.length - 1]
+    const weekAgo = [...mine].reverse().find(s => s.day <= new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10))
+    out[a] = {
+      score: last?.score ?? null, basis: last?.basis || null, week_change: last && weekAgo ? Math.round(Number(last.score) - Number(weekAgo.score)) : null,
+      trend: mine.slice(-14).map(s => Number(s.score)),
+      helper: (hs || []).find(h => h.agent === a) || null,
+      lessons: (ls || []).filter(l => l.agent === a).length,
+      playbook_since: (pb || []).find(p => p.agent === a)?.decided_at || null,
+    }
+  }
+  return out
+}

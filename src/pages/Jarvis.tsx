@@ -36,7 +36,7 @@ type Hud = {
   follow_ups?: { clients: FollowUp[]; leads: FollowUp[] } | null
   oilers?: { team: string; today: Game | null; next: Game | null; upcoming?: Game[]; recent: Game[]; standing: { record: string; points: number; division_place: number; division: string; streak: string | null } | null } | null
   weather?: { place: string; now: { temp: number; feels_like: number; sky: string }; days: { date: string; high: number; low: number; sky: string }[] } | null
-  team?: { id: AgentKey; name: string; role: string; count: number; headline: string; done: string[]; stats: Record<string, string | number> }[]
+  team?: { id: AgentKey; name: string; role: string; count: number; headline: string; done: string[]; stats: Record<string, string | number>; growth?: Growth | null }[]
 }
 type HealthRow = { client: string; score: number; status: string; reasons: string[] }
 type FollowUp = { id: string; kind: 'client' | 'lead'; client?: string; lead?: string; to: string; subject: string; body: string; about?: string; held?: boolean; iris?: string[] }
@@ -136,6 +136,7 @@ async function api(body: any) {
 /** Lines Jarvis says while he works. Kept ready so they play the moment they're needed. */
 const QUICK_LINES = ['Checking your inbox.', 'Looking at your calendar.', 'Pulling up the numbers.', 'Writing that now.', 'Checking the ads.', 'Checking the scores.', 'Checking the sites.', 'On it.', 'Checking the Command Center.', 'One second.', 'Looking that up.', 'Checking your tasks.']
 type Src = { label: string; url?: string; page?: string; client_id?: string }
+type Growth = { score: number | null; basis: string | null; week_change: number | null; trend: number[]; helper: { kind: string; status: string; baseline: number | null; started_at: string } | null; lessons: number; playbook_since: string | null }
 type Pic = { data: string; media_type: string; url: string; from: 'screen' | 'camera' }
 // Words that mean "look at what I'm showing you"
 const LOOK = /\b(screen|look(ing)? at|see (this|that|it)|what'?s (this|that|on here)|what is (this|that)|read (this|that|it)|on here|this page|this email|this error|this photo|this picture)\b/i
@@ -1272,6 +1273,17 @@ export default function Jarvis() {
               <AgentAvatar agent={a.id} size={112} ring speaking={talkingAbout.includes(a.id) && state === 'speaking'} />
               <div><h3>{a.name}</h3><p>{a.role}</p><span>{a.count} {a.count === 1 ? 'action' : 'actions'} this week</span></div>
             </div>
+            {a.growth && (a.growth.score != null || a.growth.lessons > 0) && (
+              <div className="jv-agent-growth">
+                {a.growth.score != null && <div className="jv-growth-score"><b>{Math.round(a.growth.score)}</b><span>score{a.growth.week_change != null && <em className={a.growth.week_change >= 0 ? 'is-up' : 'is-down'}>{a.growth.week_change >= 0 ? '+' : ''}{a.growth.week_change} this week</em>}</span></div>}
+                {a.growth.trend.length > 1 && (() => { const t = a.growth!.trend, lo = Math.min(...t), hi = Math.max(...t), span = Math.max(1, hi - lo); return <svg className="jv-growth-spark" viewBox={`0 0 ${(t.length - 1) * 10} 30`} preserveAspectRatio="none" aria-hidden="true"><polyline points={t.map((v, i) => `${i * 10},${28 - ((v - lo) / span) * 26}`).join(' ')} /></svg> })()}
+                <ul>
+                  {a.growth.basis && <li>{a.growth.basis}</li>}
+                  <li>{a.growth.lessons} lesson{a.growth.lessons === 1 ? '' : 's'} on file{a.growth.playbook_since ? `, playbook updated ${new Date(a.growth.playbook_since).toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })}` : ''}</li>
+                  {a.growth.helper && <li>Has a {a.growth.helper.kind}{a.growth.helper.status === 'trial' ? ` on a 7-day trial since ${new Date(a.growth.helper.started_at).toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })}` : ' on staff'}</li>}
+                </ul>
+              </div>
+            )}
             {stats.length > 0 && <div className="jv-agent-stats">{stats.slice(0, 4).map(([k, v]) => <div key={k}><b>{String(v)}</b><em>{k.replace(/_/g, ' ')}</em></div>)}</div>}
             <h4>This week</h4>
             {a.done.length ? <ul className="jv-agent-log">{a.done.map((d, i) => <li key={i}>{d}</li>)}</ul> : <p className="jv-hint">Nothing logged for {a.name} yet this week.</p>}

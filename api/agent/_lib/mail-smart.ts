@@ -262,6 +262,8 @@ export async function draftEmail(userId: string, input: any, clientInfo?: any) {
   const facts = `To: ${to.list.map(fmt).join(', ')}${ccList.length ? `; cc ${ccList.map(fmt).join(', ')}` : ''}. ${c ? `Client ${c.name}, contact ${c.contact || 'unknown'}.` : ''} What Omar asked for: ${String(input?.brief || input?.body || '').slice(0, 1500)}`
   const exact = !!input?.body && !input?.brief
   let body = exact ? String(input.body).replace(/<br\s*\/?>/gi, '\n').trim() : await niaWrite(userId, { brief: String(input?.brief || input?.body || ''), greet, subject, thread: threadText, client: clientName })
+  // Nia's critic (if she has one on staff) checks the draft before Iris does
+  if (!exact) body = await (await import('./coaching')).polish(userId, 'nia', 'client email', body, facts).catch(() => body)
   let qa = await irisReviewText(userId, { agent: 'nia', kind: 'client_email', ref: `${clientName || to.list[0].email}: ${subject}`, to: to.list.map(fmt).join(', '), subject, text: body, facts })
   const toFix = qa.issues.filter(i => i.severity !== 'note').map(i => i.what)
   if (!exact && toFix.length) {
@@ -271,6 +273,8 @@ export async function draftEmail(userId: string, input: any, clientInfo?: any) {
   if (!qa.passed) return { drafted: false, held_by: 'Iris', issues: qa.issues.map(i => i.what), body_preview: body.slice(0, 400) }
   const d = await createDraft(userId, { to: to.list.map(fmt).join(', '), cc: ccList.length ? ccList.map(fmt).join(', ') : undefined, subject, body, threadId, replyToMessageId: replyTo })
   await rememberDraft(userId, { id: d.draftId, subject, to: to.list.map(x => x.email).join(', ') }).catch(() => {})
+  // If Omar changes it before sending, what he changed becomes a lesson for Nia
+  if (!exact) await (await import('./coaching')).logAgentDraft(userId, 'nia', { draftId: d.draftId, threadId: d.threadId, to: to.list.map(x => x.email).join(', '), subject, body }).catch(() => {})
   return {
     drafted: true, draft_id: d.draftId, to: to.list.map(x => x.name || x.email), cc: ccList.map(x => x.name || x.email), subject,
     ...(threadId ? { in_thread: true } : {}), ...([...to.fixes, ...cc.fixes].length ? { addresses_found: [...to.fixes, ...cc.fixes] } : {}),

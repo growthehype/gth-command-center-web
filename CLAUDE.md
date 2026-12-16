@@ -1,0 +1,39 @@
+# GTH Command Center: read this before changing anything
+
+Omar's CRM for Grow The Hype. Live at https://app.growthehype.ca. Everything in it is real client data.
+
+## Rules that never bend
+- Don't break the CRM. Every change is type-checked and built before it ships, and nothing touches client data destructively. Back up a table (`create table x_backup_YYYYMMDD as select * from x`) before any bulk update.
+- Nothing is sent to a client or lead without Omar's explicit yes. Agents draft into Gmail Drafts or `pending_messages`; sending happens only on his approval (voice "yes" or a tap).
+- No secrets in code, chat or logs. Keys live in Supabase Vault or Vercel env. Never print `vault.decrypted_secrets` values.
+- Canadian spelling, no dashes as punctuation, no AI phrasing, never invent facts. Every statistic must be Canadian and verified at the source.
+- Never open files that could hold Omar's SIN.
+
+## Stack and shipping
+- React + Vite + Zustand frontend (`src/`), Vercel functions (`api/`, voice.ts has maxDuration 300), Supabase project `lihziucupctxwayijeoc`.
+- Checks before every commit:
+  - API: `npx tsc --noEmit --skipLibCheck --module esnext --moduleResolution bundler --target es2022 --esModuleInterop api/voice.ts api/hosting.ts` (ignore the known `recap.ts:260` error)
+  - Frontend: `npx tsc --noEmit -p tsconfig.app.json` (known errors to ignore: AiPanel.tsx, Sidebar.tsx(101), supabase.ts, Dashboard.tsx(424), Invoices.tsx(73))
+  - `npx vite build`
+- `main` deploys to production on push. Poll: `gh api "repos/growthehype/gth-command-center-web/deployments?sha=$(git rev-parse HEAD)"` until the status is `success`.
+- Unattended or risky work goes on a branch with a pull request (Vercel makes a preview), never straight to `main`.
+- Live tests from Supabase SQL: `net.http_post` to `/api/voice` with header `x-agent-token` read from Vault inside the SQL (never copy the token out). Agent-token calls are read-only for tools. Read results from `net._http_response`.
+- Render check for the Jarvis screen: a temporary `preview-jarvis.html` + `src/__preview.tsx` rendering `<Jarvis/>`, run vite with `VITE_SUPABASE_URL=http://127.0.0.1:9 VITE_SUPABASE_ANON_KEY=dummy`, screenshot with Playwright at 1440x900 and 412x915. Delete both files before committing.
+
+## How the AI team learns (api/agent/_lib/coaching.ts)
+- Agents: Fatima (calendar), Amara (finance), Carlos (creative), Leo (business development), Nia (inbox and emails), Kenji (tech), Zara (accounts), Iris (quality), Jarvis (voice), and `team` = Claude working in Omar's chats.
+- Iris (`quality.ts`) reviews client-facing work; each catch becomes a lesson in `qa_lessons` for the agent responsible (`agentFor` maps role names like "email writer" to a real agent). Agents read their lessons with `lessonsFor`.
+- Nightly (`team_nightly`, 10:40 UTC): scores in `agent_scores`, lessons from Omar's edits to agent drafts (`agent_drafts`), lessons that didn't help are retired (Omar's own rules never are), helpers (a critic) hired or let go in `agent_helpers`. Sundays Iris writes playbooks (`agent_playbooks`) and switches one on only if it beats the current one on recent real work.
+- Jarvis's own exam: `jarvis-eval.ts`, 30 questions nightly (10:10 UTC), lessons in settings `jarvis_eval_lessons`.
+
+## Lessons learned the hard way (add to this list when something bites)
+- The writing model thinks before answering by default. On a small `max_tokens` budget the thinking can use it all and return no text. `askClaude` turns thinking off for jobs of 2000 tokens or less (falls back to low effort), so keep it that way.
+- Plain voice questions run with low effort: it was faster and scored better on the exam than full thinking.
+- Never let the model work out weekdays. Write them into the data ("Tue Dec 22") or give a list of days.
+- Gmail `internalDate` from `searchMessageMeta` is an ISO string, not milliseconds.
+- `listEvents` gives all-day events a `date`, no `start`. Filter by `e.date`, not by parsing `start`.
+- The inbox job must ignore DRAFT messages, or Omar's own drafts look like client emails.
+- Tool results are sliced to about 12k characters: put money and urgent items first in any overview.
+- iOS needs speech recognition started synchronously inside the tap. Android in desktop mode (Galaxy Fold) reports a Linux user agent with touch: use `src/lib/device.ts`.
+- The service worker deletes every cache except its own on update; keep the `jarvis-lines` cache exempt.
+- The Meta token Jarvis uses is read-only and was refused by Meta on Dec 6, 2026 ("API access blocked"). `meta_live` reports that instead of serving stale numbers.

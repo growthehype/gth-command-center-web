@@ -260,6 +260,7 @@ export async function draftStepToGmail(params: { userId: string; stepId: string;
   const existing = step.metadata?.gmail_draft_id as string | undefined
   let d = existing ? await updateDraft(params.userId, existing, { ...mail, threadId: threadId || step.gmail_thread_id || undefined }).catch(() => null) : null
   if (!d) d = await createDraft(params.userId, mail)
+  await import('./coaching').then(m => m.logAgentDraft(params.userId, 'leo', { draftId: d!.draftId, threadId: d!.threadId, to: mail.to, subject: mail.subject, body: mail.body })).catch(() => {})
 
   const now = new Date().toISOString()
   await sb.from('outreach_steps').update({

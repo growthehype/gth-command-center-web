@@ -331,6 +331,7 @@ const OPS_READ = [
   { name: 'site_deploys', description: 'Recent Netlify deploys for one site (by client name or domain), with errors.', input_schema: { type: 'object', properties: { site: { type: 'string' } }, required: ['site'] } },
   { name: 'site_forms', description: 'Form submissions on the Netlify sites (contact forms, quote requests), newest first. Pass a site to narrow it.', input_schema: { type: 'object', properties: { site: { type: 'string' }, days: { type: 'number' } } } },
   { name: 'ads_insights', description: 'Google Ads health check for one client or all: this week against last (spend, leads, cost per lead), campaigns spending with no leads, search terms costing money with no leads (negative keyword ideas), campaigns limited by budget, campaigns that stopped showing. Use for "how are the ads doing", "where are we wasting money", "what should I change in T&C\'s ads".', input_schema: { type: 'object', properties: { client: { type: 'string' } } } },
+  { name: 'team_scores', description: "How the AI team is improving: each agent's score (share of work Iris passed first time and their part of the nightly exam), the change on last week, helpers they've hired (a critic on trial or kept), lessons on file, and when Iris last coached them. Use for 'how's my team doing', 'is Leo getting better', 'who needs help'.", input_schema: { type: 'object', properties: {} } },
   { name: 'quiet_leads', description: "Leads (prospects) Omar emailed last who haven't replied in a week or more, with when and what he sent. Use for 'which leads went quiet', 'who hasn't gotten back to me'.", input_schema: { type: 'object', properties: { min_days: { type: 'number' } } } },
   { name: 'meta_live', description: "A client's Meta (Facebook/Instagram) ads live from Meta right now: today's spend and clicks, and the last 7 days for every ad set and ad with status, daily budget, spend, link clicks, landing page visits, cost per visit, CTR and frequency, with their ids. Use for 'how are Jasper's ads doing today', 'is the Hinton video still running', and before any change.", input_schema: { type: 'object', properties: { client: { type: 'string' } }, required: ['client'] } },
   { name: 'meta_report', description: 'Meta (Facebook and Instagram) ads for a client: spend, results (leads, message chats, purchases), cost per result, this week against last, by campaign, and campaigns spending with no results.', input_schema: { type: 'object', properties: { client: { type: 'string' }, days: { type: 'number' } } } },
@@ -475,6 +476,7 @@ async function opsTool(name: string, input: any, userId: string) {
   if (name === 'edit_draft') return editDraft(userId, input || {})
   if (name === 'find_contact') return findContact(userId, { name: String(input?.name || ''), client: input?.client ? String(input.client) : undefined, heard_email: input?.heard_email ? String(input.heard_email) : undefined })
   if (name === 'list_drafts') return listDrafts(userId, String(input?.find || ''))
+  if (name === 'team_scores') { const { scoreboard } = await import('./agent/_lib/coaching'); return scoreboard(userId) }
   if (name === 'quiet_leads') { const { quietLeads } = await import('./agent/_lib/quiet-leads'); return quietLeads(userId, Number(input?.min_days) || 7) }
   if (name === 'meta_live') { const { metaLive } = await import('./agent/_lib/meta-live'); return metaLive(userId, input || {}) }
   if (name === 'meeting_brief') { const { previewMeetingPrep } = await import('./agent/_lib/pulse'); return previewMeetingPrep(userId, Number(input?.days) || 7) }
@@ -671,6 +673,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
       return res.status(200).json(await runSelfTest(user.id, ask, { max: Math.min(30, Number(b.max) || 30), report: b.report !== false, tag: typeof b.think === 'boolean' ? (b.think ? 'think' : 'nothink') : undefined }))
     } catch (e: any) { return res.status(500).json({ error: String(e?.message || e).slice(0, 300) }) }
+  }
+  // Nightly: scores, lessons from Omar's edits, retiring lessons that didn't help, hiring or letting go of helpers; Sundays, Iris's coaching
+  if (agentToken && b.mode === 'team_nightly') {
+    try { const { teamNightly } = await import('./agent/_lib/coaching'); return res.status(200).json(await teamNightly(user.id, { coach: b.coach === true })) } catch (e: any) { return res.status(500).json({ error: String(e?.message || e).slice(0, 300) }) }
+  }
+  if (agentToken && b.mode === 'team_coach') {
+    try { const { coachTeam } = await import('./agent/_lib/coaching'); return res.status(200).json({ notes: await coachTeam(user.id, b.agent ? String(b.agent) : undefined) }) } catch (e: any) { return res.status(500).json({ error: String(e?.message || e).slice(0, 300) }) }
+  }
+  if (agentToken && b.mode === 'scoreboard') {
+    const { scoreboard } = await import('./agent/_lib/coaching'); return res.status(200).json(await scoreboard(user.id))
   }
   if (agentToken && b.mode === 'quiet_leads') {
     try { const { quietLeads } = await import('./agent/_lib/quiet-leads'); return res.status(200).json(await quietLeads(user.id, Number(b.min_days) || 7)) } catch (e: any) { return res.status(200).json({ error: String(e?.message || e).slice(0, 300) }) }

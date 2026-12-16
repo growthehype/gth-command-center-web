@@ -32,7 +32,7 @@ export async function teach(userId: string, a: { rule: string; area?: string }) 
   const next = [{ rule, area, at: new Date().toISOString() }, ...rules].slice(0, 60)
   await setJson(userId, 'jarvis_rules', next)
   const agent = /email|follow|message|writing/.test(area) ? 'nia' : /invoice|billing|money|payment/.test(area) ? 'amara' : /lead|outreach|prospect/.test(area) ? 'leo' : 'all'
-  await getAdminClient().from('qa_lessons').insert({ user_id: userId, agent, lesson: rule, active: true }).then(() => {}, () => {})
+  await getAdminClient().from('qa_lessons').insert({ user_id: userId, agent, lesson: rule, active: true, source: 'omar' }).then(() => {}, () => {})
   return { saved: true, rules: next.length }
 }
 

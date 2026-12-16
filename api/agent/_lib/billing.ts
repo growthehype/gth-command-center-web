@@ -282,6 +282,7 @@ export async function emailInvoices(userId: string, client: { id: string; name: 
     return { sent: true, to, cc: cc || null, invoices: sorted.map(i => i.num), gmail_id: sent.id, proofread: proofLine, quality: irisLine, final_message: proof.message }
   }
   const d = await createDraft(userId, params)
+  await import('./coaching').then(m => m.logAgentDraft(userId, 'amara', { draftId: d.draftId, threadId: d.threadId, to, subject: proof.subject, body: proof.message })).catch(() => {})
   await sb.from('activity_log').insert({ user_id: userId, type: 'invoice', entity: 'client', entity_id: client.id, description: `${client.name}: email with invoice${sorted.length > 1 ? 's' : ''} ${sorted.map(i => i.num).join(', ')} saved to Gmail Drafts for review. ${proofLine}`, timestamp: new Date().toISOString() }).then(() => {}, () => {})
   return { drafted: true, to, cc: cc || null, invoices: sorted.map(i => i.num), gmail_draft_id: d.draftId, proofread: proofLine, quality: irisLine, final_subject: proof.subject, final_message: proof.message, note: 'In Gmail Drafts with your signature. Not sent.' }
 }

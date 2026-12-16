@@ -307,8 +307,9 @@ export async function draftFollowUps(userId: string, max = 5) {
     const txt = (r?.content || []).filter((x: any) => x.type === 'text').map((x: any) => x.text).join('')
     let j: any = null; try { j = JSON.parse(txt.slice(txt.indexOf('{'), txt.lastIndexOf('}') + 1)) } catch { continue }
     const subject = String(last?.subject ? (/^re:/i.test(last.subject) ? last.subject : `Re: ${last.subject}`) : j.subject || '').slice(0, 160)
-    const body = String(j.body || '').trim()
+    let body = String(j.body || '').trim()
     if (!subject || body.length < 20) continue
+    body = await import('./coaching').then(m => m.polish(userId, 'leo', 'client follow-up email', body, `Client ${c.name}, contact ${c.contact || 'unknown'} (greet ${name}). Waiting on: ${t.text}.`)).catch(() => body)
     const qa = await irisReviewText(userId, { agent: 'leo', kind: 'client_follow_up', ref: `${c.name}: ${t.text}`.slice(0, 160), to: c.email, subject, text: body, facts: `Client ${c.name}, contact ${c.contact || 'unknown'} (greet ${name}). Waiting on: ${t.text}. Last email: ${last ? `${last.subject}: ${last.snippet}` : 'none'}.` })
     await sb.from('pending_messages').insert({ user_id: userId, client_id: c.id, task_id: t.id, to_email: c.email, subject, body, thread_id: last?.threadId || null, reason: t.text, status: qa.passed ? 'pending' : 'held', qa })
     if (qa.passed) n++

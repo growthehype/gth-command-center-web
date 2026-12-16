@@ -188,7 +188,7 @@ export async function hudData(userId: string) {
   const nm = new Map((names || []).map(c => [c.id, c.name]))
   let events: any[] = []
   try { events = await listEvents(userId, t, t) } catch { /* not connected */ }
-  const team = await teamReports(userId, 'week').catch(() => [])
+  const [team, board] = await Promise.all([teamReports(userId, 'week').catch(() => []), import('./coaching').then(m => m.scoreboard(userId)).catch(() => ({} as Record<string, any>))])
   const open = (tasks || []).filter(x => !(x.tags || '').includes('waiting'))
   return {
     today: t,
@@ -215,7 +215,8 @@ export async function hudData(userId: string) {
     revenue_months: (await revenueByMonth(userId, 3).catch(() => ({ months: [] }))).months,
     contracts: await projectBalances(userId).catch(() => null),
     finance_alerts: await financeAlerts(userId).catch(() => []),
-    team: team.map(x => ({ id: x.agent, name: x.name, role: x.role, count: x.count, headline: x.headline, done: x.done, stats: x.stats })),
+    team: team.map(x => ({ id: x.agent, name: x.name, role: x.role, count: x.count, headline: x.headline, done: x.done, stats: x.stats, growth: (board as any)[x.agent] || null })),
+    team_growth: { jarvis: (board as any).jarvis || null, team: (board as any).team || null },
   }
 }
 

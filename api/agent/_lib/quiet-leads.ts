@@ -53,11 +53,13 @@ export async function draftLeadCheckIns(userId: string, input: { leads?: string[
     let body = ''
     try { body = String(JSON.parse(txt.slice(txt.indexOf('{'), txt.lastIndexOf('}') + 1)).body || '').trim() } catch { body = '' }
     if (body.length < 30) { held.push(`${q.lead} (couldn't write it)`); continue }
+    body = await import('./coaching').then(m => m.polish(userId, 'leo', 'lead check-in email', body, `Lead ${q.lead}. Omar's last email ${q.last_sent}: "${q.subject}". No reply since.`)).catch(() => body)
     const subject = /^re:/i.test(q.subject) ? q.subject : `Re: ${q.subject}`
     const qa = await irisReviewText(userId, { agent: 'leo', kind: 'lead_email', ref: `Check-in: ${q.lead}`.slice(0, 160), to: q.to, subject, text: body, facts: `Lead ${q.lead}, contact ${q.contact || 'unknown'}. Omar's last email ${q.last_sent}: "${q.subject}". No reply since.` }).catch(() => null)
     if (!qa?.passed) { held.push(`${q.lead} (Iris: ${(qa?.issues || []).filter((i: any) => i.severity === 'block').map((i: any) => i.what).join('; ') || 'not checked'})`); continue }
     try {
-      await createDraft(userId, { to: q.to, subject, body, threadId: q.thread_id, replyToMessageId: q.message_id || undefined, footerHtml: gthOptOutFooterHtml() })
+      const d = await createDraft(userId, { to: q.to, subject, body, threadId: q.thread_id, replyToMessageId: q.message_id || undefined, footerHtml: gthOptOutFooterHtml() })
+      await import('./coaching').then(m => m.logAgentDraft(userId, 'leo', { draftId: d.draftId, threadId: d.threadId, to: q.to, subject, body })).catch(() => {})
       done.push(q.lead)
     } catch (e: any) { held.push(`${q.lead} (${String(e?.message || e).slice(0, 80)})`) }
   }

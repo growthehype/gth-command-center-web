@@ -794,7 +794,9 @@ async function startWork(userId: string, a: Args) {
     started_at: now.toISOString(), duration_minutes: null, description: desc, notes: desc, billable: true,
   })
   if (error) throw new ToolError(error.message)
-  return { work_id: workId, client: c.name, started_at: now.toISOString(), next: 'Do the work, then call log_work with this work_id as the last step of this reply.' }
+  // What Iris has taught Claude in these chats, so the same catch doesn't happen twice
+  const lessons = await import('./quality').then(m => m.lessonsFor(userId, 'team', 10)).catch(() => [] as string[])
+  return { work_id: workId, client: c.name, started_at: now.toISOString(), next: 'Do the work, then call log_work with this work_id as the last step of this reply.', ...(lessons.length ? { lessons_from_iris: lessons, follow_these: 'Lessons Iris taught you from past catches. Apply them to this work before running quality_check.' } : {}) }
 }
 
 async function logMeasured(userId: string, a: Args) {
@@ -1099,6 +1101,7 @@ export async function callTool(userId: string, name: string, args: Args) {
 }
 
 export const SERVER_INSTRUCTIONS = `This is Omar's Command Center, the CRM for Grow The Hype. Keep it current without being asked:
+- Learn: start_work returns lessons_from_iris, what Iris caught in your past work. Follow them in this work.
 - Quality first: before any client-facing work leaves this chat (an email to send, a proposal, a homepage concept link, a website deploy), run quality_check (text, or the live url after a deploy) and fix what Iris finds. Don't share or send while she says passed: false.
 - Statistics: every stat in anything client-facing (proposals, decks, emails, pages, posts) must be Canadian and verified: it measures Canadians or Canadian businesses, and it carries a named source and date you have confirmed at the source. No US, worldwide or unsourced figures, even from well-known firms. Iris checks every stat with web search and holds anything that fails.
 - When a conversation works on a client (a website, invoice, email, design, plan), update the CRM as you go: add tasks for agreed next steps, mark finished tasks done, move the project's status, and call log_update with one short line on what was done.

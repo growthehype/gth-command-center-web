@@ -9,22 +9,45 @@ import { askClaude } from './claude'
 export type QaIssue = { severity: 'block' | 'fix' | 'note'; agent: string; what: string; lesson?: string }
 export type QaResult = { passed: boolean; issues: QaIssue[]; summary: string; review_id?: string }
 
-/** Lessons Iris has taught an agent, newest first, to put in that agent's instructions. */
-export async function lessonsFor(userId: string, agent: string, limit = 12): Promise<string[]> {
-  // Lessons for everyone ('all') apply to every agent too
+// The agents a lesson can belong to. Iris sometimes names a role ("email writer", "copywriter")
+// instead of an agent; those lessons used to land under names nobody reads, so they now go to
+// whoever wrote the work ('team' is Claude working in Omar's chats).
+const AGENTS = new Set(['fatima', 'amara', 'carlos', 'leo', 'nia', 'kenji', 'zara', 'iris', 'jarvis', 'team', 'all', 'system'])
+export function agentFor(named: string, wroteIt: string) {
+  const n = String(named || '').toLowerCase().trim()
+  if (AGENTS.has(n)) return n
+  const w = String(wroteIt || '').toLowerCase().trim()
+  return AGENTS.has(w) && w !== 'all' ? w : 'team'
+}
+
+/** The raw lessons on file for an agent (and 'all'), newest first. */
+async function rawLessons(userId: string, agent: string, limit = 200): Promise<string[]> {
   const { data } = await getAdminClient().from('qa_lessons').select('lesson').eq('user_id', userId).in('agent', agent === 'all' ? ['all'] : [agent, 'all']).eq('active', true).order('created_at', { ascending: false }).limit(limit)
   return (data || []).map(r => r.lesson)
 }
 
-async function record(userId: string, agent: string, kind: string, ref: string, r: QaResult) {
+/** What an agent should follow: its playbook (once Iris's coaching has proven one better), then
+ *  any lessons learned since, newest first. Without a playbook, the newest lessons. */
+export async function lessonsFor(userId: string, agent: string, limit = 12): Promise<string[]> {
+  try {
+    const { data: pb } = await getAdminClient().from('agent_playbooks').select('rules, decided_at').eq('user_id', userId).eq('agent', agent).eq('status', 'active').order('decided_at', { ascending: false }).limit(1).maybeSingle()
+    if (pb?.rules?.length) {
+      const { data: since } = await getAdminClient().from('qa_lessons').select('lesson').eq('user_id', userId).in('agent', [agent, 'all']).eq('active', true).gt('created_at', pb.decided_at).order('created_at', { ascending: false }).limit(Math.max(2, limit - pb.rules.length))
+      return [...(pb.rules as string[]), ...(since || []).map(r => r.lesson)].slice(0, Math.max(limit, (pb.rules as string[]).length))
+    }
+  } catch { /* fall back to the plain list */ }
+  return rawLessons(userId, agent, limit)
+}
+
+async function record(userId: string, agent: string, kind: string, ref: string, r: QaResult, sample?: { text?: string; facts?: string }) {
   const sb = getAdminClient()
-  const { data } = await sb.from('qa_reviews').insert({ user_id: userId, agent, kind, ref, passed: r.passed, issues: r.issues }).select('id').single()
-  const lessons = r.issues.filter(i => i.lesson && i.severity !== 'note')
+  const { data } = await sb.from('qa_reviews').insert({ user_id: userId, agent, kind, ref, passed: r.passed, issues: r.issues, text: sample?.text ? sample.text.slice(0, 8000) : null, facts: sample?.facts ? sample.facts.slice(0, 3000) : null }).select('id').single()
+  const lessons = r.issues.filter(i => i.lesson && i.severity !== 'note').map(i => ({ ...i, agent: agentFor(i.agent, agent) })).filter(i => i.agent !== 'system')
   if (lessons.length) {
     // Keep lessons unique per agent so the list stays short and useful
-    const known = new Set((await lessonsFor(userId, 'all', 200)).concat(...await Promise.all([...new Set(lessons.map(l => l.agent))].map(a => lessonsFor(userId, a, 200)))).map(s => s.toLowerCase()))
+    const known = new Set((await rawLessons(userId, 'all', 200)).concat(...await Promise.all([...new Set(lessons.map(l => l.agent))].map(a => rawLessons(userId, a, 200)))).map(s => s.toLowerCase()))
     const fresh = lessons.filter(l => !known.has(String(l.lesson).toLowerCase()))
-    if (fresh.length) await sb.from('qa_lessons').insert(fresh.map(l => ({ user_id: userId, agent: l.agent, lesson: String(l.lesson).slice(0, 400), source_review: data?.id || null })))
+    if (fresh.length) await sb.from('qa_lessons').insert(fresh.map(l => ({ user_id: userId, agent: l.agent, lesson: String(l.lesson).slice(0, 400), source_review: data?.id || null, source: 'iris' })))
   }
   return data?.id as string | undefined
 }
@@ -104,12 +127,12 @@ const STAT_RE = /\d+(?:\.\d+)?\s?%|\b\d+(?:\.\d+)?\s?(?:million|billion|M\+?|B\+
 const IRIS_SEARCH = { type: 'web_search_20250305', name: 'web_search', max_uses: 6, user_location: { type: 'approximate', city: 'Edmonton', region: 'Alberta', country: 'CA', timezone: 'America/Edmonton' } }
 
 /** Iris checks any client-facing text (emails, follow-ups, proposals, page copy). */
-export async function irisReviewText(userId: string, a: { agent: string; kind: string; ref: string; to?: string; subject?: string; text: string; facts?: string }): Promise<QaResult> {
+export async function irisReviewText(userId: string, a: { agent: string; kind: string; ref: string; to?: string; subject?: string; text: string; facts?: string }, opts: { record?: boolean; lessons?: string[] } = {}): Promise<QaResult> {
   const tool = { name: 'report_review', description: 'Report the quality review.', input_schema: { type: 'object', properties: {
     passed: { type: 'boolean' }, summary: { type: 'string' },
     issues: { type: 'array', items: { type: 'object', properties: { severity: { type: 'string', enum: ['block', 'fix', 'note'] }, agent: { type: 'string' }, what: { type: 'string' }, lesson: { type: 'string' } }, required: ['severity', 'agent', 'what'] } },
   }, required: ['passed', 'summary', 'issues'] } }
-  const lessons = await lessonsFor(userId, a.agent, 8).catch(() => [])
+  const lessons = opts.lessons || await lessonsFor(userId, a.agent, 8).catch(() => [])
   // Anything with figures in it gets web search so Iris can check each stat at its source
   const hasStats = STAT_RE.test(a.text)
   let result: QaResult
@@ -131,7 +154,8 @@ export async function irisReviewText(userId: string, a: { agent: string; kind: s
   } catch (e: any) {
     result = { passed: false, issues: [{ severity: 'block', agent: 'system', what: `Iris could not review this (${String(e?.message || e).slice(0, 120)}). Held until she can.` }], summary: 'Not reviewed, so held.' }
   }
-  result.review_id = await record(userId, a.agent, a.kind, a.ref, result).catch(() => undefined)
+  // Exams and coaching tests don't count as real work and don't teach lessons
+  if (opts.record !== false) result.review_id = await record(userId, a.agent, a.kind, a.ref, result, { text: `${a.subject ? `SUBJECT: ${a.subject}\n` : ''}${a.text}`, facts: a.facts }).catch(() => undefined)
   return result
 }
 
