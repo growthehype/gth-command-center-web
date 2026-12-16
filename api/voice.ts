@@ -59,6 +59,8 @@ How to answer:
 How you're heard (the app speaks your words while you write them, so this is about speed):
 - When you need tools, call them straight away with no words first. The app already says a short line like "Checking your inbox".
 - Put the answer in the first sentence and keep that sentence short; details after.
+- Talk like a person, not a dashboard: never say tool or field names, flags, colours or labels ("the unanswered flag", "amber", "client_watch"). Say what they mean.
+- Keep spoken answers short: two to four sentences unless he asks for detail or a rundown. Offer more instead of reading everything.
 - Tool results start with [sources: S1=..., S2=...]. After your last sentence, add the ids of the sources your answer actually relied on, like ⟦S1,S3⟧, as the very last thing. Never say the ids or mention sources in words. Leave it out when no tool was used.`
 
 const RUNDOWN = `Give me my rundown for right now: the most important things that need me, anything I'm waiting on that's due a check-in, today's meetings and appointments, money that's outstanding, and what's coming up this week. Start with a short greeting that fits the time of day. Use get_overview and list_calendar (today and the next few days) first.`
@@ -87,6 +89,8 @@ const JARVIS = `You are JARVIS, the voice of Omar's Command Center at Grow The H
   - After drafting or editing, say who it's to by first name and the one-line gist, then that it's in his drafts. If a tool needs something from Omar, ask exactly that one thing.
   - Sending by voice: only when Omar asks you to send a draft ("send it", "send the Emma email"). Call send_draft with the draft_id (find it with list_drafts), ask the one question it gives you, and stop. Send (confirmed true) only after his next message is a clear yes. Then say it went, to whom. Never send anything he didn't ask to send, and never send in the same turn you asked.
 - Running the business (use the tool, then lead with what matters and the one action worth taking):
+  - Jobs that need a web browser and no tool here covers (a change in the Google Ads or Meta screens, GoDaddy DNS, a portal): browser_task with every detail he gave. Say when it runs and that it stops before anything that submits or sends. "Any browser jobs done?" uses browser_task list.
+  - Seeing: when he shares his screen or takes a photo, the picture comes with his question. Say what you see plainly and answer. If he asks you to look at his screen and there's no picture, tell him to tap the screen button next to the mic once.
   - "Plan my day" or "what should I work on": plan_day. Say the blocks in order with times and a few words on why. If he says book it, add each block with add_calendar_event.
   - Websites: sites_status (up, slow, last deploys, failed deploys), site_deploys for one site, site_forms for form leads. A rollback needs his clear yes first, then rollback_site with confirmed true.
   - Google Ads: ads_report for the numbers, ads_insights for what to change (wasted search terms as negative keywords, budget-limited campaigns, campaigns spending with no leads). Give the dollar amounts. Changes in Google Ads are made by Omar or in a Claude chat with the browser; say exactly what to change.
@@ -335,6 +339,25 @@ const OPS_READ = [
   { name: 'task_questions', description: "Yes/no questions from the task check: tasks Jarvis could not prove done or not done from Gmail, invoices and the calendar. Ask Omar one or two at a time when he asks what's outstanding or has a minute.", input_schema: { type: 'object', properties: {} } },
 ]
 // Sending a draft by voice: read back first, send only after a plain yes (see send-draft.ts)
+// Jobs that need a real web browser go to the Claude session on Omar's computer (runs at 9, 1 and 5)
+const BROWSER_TOOL = { name: 'browser_task', description: "Hand a job that needs a real web browser (a site with no tool here: the Google Ads or Meta screens, GoDaddy, a supplier or bank-free portal, a booking site) to the Claude session on Omar's computer. It works in his browser at 9 a.m., 1 p.m. and 5 p.m., goes as far as it safely can, stops before anything that submits, pays, sends, publishes or deletes, and reports back here. action add: queue a job (task = the full instruction with every detail he gave; site = the website). action list: what's queued, running or done, with results. Only use it when no other tool can do the job, and tell Omar when it will run.", input_schema: { type: 'object', properties: { action: { type: 'string', enum: ['add', 'list', 'cancel'] }, task: { type: 'string' }, site: { type: 'string' }, id: { type: 'string', description: 'For cancel' } }, required: ['action'] } }
+async function browserTask(userId: string, input: any) {
+  const sb = getAdminClient()
+  if (input?.action === 'add') {
+    const task = String(input?.task || '').replace(/\s+/g, ' ').trim().slice(0, 1500)
+    if (task.length < 12) return { error: 'Say the whole job: what to do and on which site.' }
+    if (/\b(password|card number|credit card|bank account|routing|sin)\b/i.test(task)) return { error: "Browser jobs can't carry passwords, card or bank numbers. Omar has to do those parts himself." }
+    const { data } = await sb.from('browser_jobs').insert({ user_id: userId, task, site: String(input?.site || '').slice(0, 200) || null }).select('id').single()
+    const h = Number(new Date().toLocaleString('en-CA', { timeZone: 'America/Edmonton', hour: 'numeric', hour12: false }))
+    return { queued: true, id: data?.id, runs: h < 9 ? 'at 9 a.m.' : h < 13 ? 'at 1 p.m.' : h < 17 ? 'at 5 p.m.' : 'tomorrow at 9 a.m.', note: 'It stops before anything that submits, pays, sends or deletes and reports back for his OK.' }
+  }
+  if (input?.action === 'cancel') {
+    const { data } = await sb.from('browser_jobs').update({ status: 'cancelled', updated_at: new Date().toISOString() }).eq('user_id', userId).eq('id', String(input?.id || '')).eq('status', 'queued').select('id')
+    return { cancelled: (data || []).length }
+  }
+  const { data } = await sb.from('browser_jobs').select('id, task, site, status, result, created_at, updated_at').eq('user_id', userId).neq('status', 'cancelled').order('created_at', { ascending: false }).limit(10)
+  return { jobs: data || [] }
+}
 const SEND_DRAFT_TOOL = { name: 'send_draft', description: "Send one of Omar's Gmail drafts, by voice. Always two steps: first call with just draft_id (from list_drafts); it checks the draft and tells you what to ask. Ask Omar that one question and stop. Only when his next message is a clear yes, call again with confirmed true. Never pass confirmed true in the same turn you read it back. If he says anything but yes, don't send.", input_schema: { type: 'object', properties: { draft_id: { type: 'string' }, confirmed: { type: 'boolean' } }, required: ['draft_id'] } }
 const OPS_WRITE = [
   { name: 'set_goal', description: "Save Omar's monthly revenue goal and/or MRR goal (dollars, including GST like the invoices).", input_schema: { type: 'object', properties: { monthly_revenue: { type: 'number' }, mrr: { type: 'number' } } } },
@@ -844,7 +867,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const stable = `${SYSTEM}${names}${(b.persona === 'claudia' || b.persona === 'jarvis') ? `\n\n${JARVIS}` : ''}${b.style === 'yard' ? `\n\n${YARD}` : ''}`
   const system = `${stable}\n\nRight now it is ${now} for Omar (Edmonton). Today's date is ${new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Edmonton' }).format(new Date())}.${new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Edmonton', month: 'numeric' }).format(new Date()) === '12' ? ' It is the Christmas season: a light festive touch now and then (a "Merry Christmas" in a greeting, a holiday nod on a quiet evening), never in every answer and never in client emails. On December 31 wish him a happy New Year.' : ''}\nUse list_calendar for meetings and add_calendar_event to book things in his Google Calendar (with guests and a Google Meet link when he asks to invite people).${b.music ? `\nMusic player: ${b.music.active ? `${b.music.playing ? 'playing' : 'paused'} "${String(b.music.title || '').slice(0, 120)}"` : 'nothing loaded'}.` : ''}${events ? `\nCRM calendar items:\n${events}` : ''}`
   const systemFull = memory ? `${system}\n\n${memory}` : system
-  const messages: any[] = [...history, { role: 'user', content: question }]
+  // A picture with the question: a frame of his shared screen, or a photo from his phone
+  const img = b.image && typeof b.image.data === 'string' && /^image\/(jpeg|png|webp)$/.test(String(b.image.media_type)) && b.image.data.length < 4_000_000 && /^[A-Za-z0-9+/=]+$/.test(b.image.data.slice(0, 200)) ? { type: 'image', source: { type: 'base64', media_type: String(b.image.media_type), data: b.image.data } } : null
+  const messages: any[] = [...history, { role: 'user', content: img ? [img, { type: 'text', text: `${question}\n\n(Omar is showing you the picture above: ${b.image?.from === 'camera' ? 'a photo he just took with his phone' : 'what is on his computer screen right now'}. Answer from what you can see, then use tools only if he asks for something beyond it.)` }] : question }]
   const changed: string[] = []
   // Streaming: the reply is sent as it's written (event-stream), so Jarvis can start talking at once
   const streaming = b.stream === true
@@ -886,7 +911,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const opsNames = new Set([...OPS_READ, ...OPS_WRITE].map(t => t.name))
     const crmTools = (agentToken ? anthropicTools.filter(t => READ_ONLY.has(t.name)) : anthropicTools).filter(t => !opsNames.has(t.name))
     let webOk = true
-    const toolsNow = () => [...crmTools, ...LIFE_TOOLS, ...OPS_READ, ...(agentToken ? [] : [SCREEN_TOOL, MUSIC_TOOL, SEND_DRAFT_TOOL, ...OPS_WRITE]), ...(webOk ? [WEB_SEARCH] : [])]
+    const toolsNow = () => [...crmTools, ...LIFE_TOOLS, ...OPS_READ, ...(agentToken ? [] : [SCREEN_TOOL, MUSIC_TOOL, SEND_DRAFT_TOOL, BROWSER_TOOL, ...OPS_WRITE]), ...(webOk ? [WEB_SEARCH] : [])]
     const actions: ScreenAction[] = []
     // Always end with something spoken: if the work ran long or came back without words,
     // ask for a short wrap-up of what was done instead of "I didn't catch that".
@@ -945,6 +970,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           if (u.name === 'music') {
             actions.push({ kind: 'music', action: String(u.input?.action || ''), query: String(u.input?.query || '') } as any)
             results.push({ type: 'tool_result', tool_use_id: u.id, content: JSON.stringify({ done: true, now: b.music || null }) })
+            return results[0]
+          }
+          if (u.name === 'browser_task') {
+            if (agentToken) throw new ToolError('Read only')
+            const out = await browserTask(user.id, u.input || {})
+            if ((out as any).queued) changed.push('browser_task')
+            results.push({ type: 'tool_result', tool_use_id: u.id, content: JSON.stringify(out).slice(0, 6000) })
             return results[0]
           }
           if (u.name === 'send_draft') {

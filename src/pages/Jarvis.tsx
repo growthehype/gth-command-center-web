@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { GameBoard, GameDayChips, type NflBoard, type UfcCard } from '../components/jarvis/GameBoard'
 import { WatchList, WatchSheet, type WatchData, type WatchRow } from '../components/jarvis/ClientWatch'
 import { createPortal } from 'react-dom'
-import { Mic, X, Settings2, Square, ArrowUp, Check, KeyRound, Radio, LayoutGrid, ArrowUpRight, Building2, Kanban, CheckSquare, Calendar, Inbox, Send, Bot, Receipt, Server, TrendingUp, Clock, HardDrive, Settings as Cog, Home, Music2, Play, Pause, SkipForward, SkipBack, Heart, ListMusic, Trash2, Sun, Moon, Cloud, CloudSun, CloudMoon, CloudFog, CloudRain, CloudSnow, CloudDrizzle, CloudLightning, Wind, Bell, Sunrise, Target, HeartPulse } from 'lucide-react'
+import { Mic, X, Settings2, Square, ArrowUp, Check, KeyRound, Radio, LayoutGrid, ArrowUpRight, Building2, Kanban, CheckSquare, Calendar, Inbox, Send, Bot, Receipt, Server, TrendingUp, Clock, HardDrive, Settings as Cog, Home, Music2, Play, Pause, SkipForward, SkipBack, Heart, ListMusic, Trash2, Monitor, Camera, Sun, Moon, Cloud, CloudSun, CloudMoon, CloudFog, CloudRain, CloudSnow, CloudDrizzle, CloudLightning, Wind, Bell, Sunrise, Target, HeartPulse } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { useAppStore } from '@/lib/store'
 import { primeSpeech, listen, canListen, type ListenHandle } from '@/lib/voice'
@@ -136,6 +136,18 @@ async function api(body: any) {
 /** Lines Jarvis says while he works. Kept ready so they play the moment they're needed. */
 const QUICK_LINES = ['Checking your inbox.', 'Looking at your calendar.', 'Pulling up the numbers.', 'Writing that now.', 'Checking the ads.', 'Checking the scores.', 'Checking the sites.', 'On it.', 'Checking the Command Center.', 'One second.', 'Looking that up.', 'Checking your tasks.']
 type Src = { label: string; url?: string; page?: string; client_id?: string }
+type Pic = { data: string; media_type: string; url: string; from: 'screen' | 'camera' }
+// Words that mean "look at what I'm showing you"
+const LOOK = /\b(screen|look(ing)? at|see (this|that|it)|what'?s (this|that|on here)|what is (this|that)|read (this|that|it)|on here|this page|this email|this error|this photo|this picture)\b/i
+
+/** A picture small enough to send quickly: longest side 1600px, JPEG. */
+function shrink(src: CanvasImageSource, w: number, h: number): string {
+  const k = Math.min(1, 1600 / Math.max(w, h))
+  const c = document.createElement('canvas')
+  c.width = Math.round(w * k); c.height = Math.round(h * k)
+  c.getContext('2d')!.drawImage(src, 0, 0, c.width, c.height)
+  return c.toDataURL('image/jpeg', 0.82)
+}
 const DEVICE = IS_TOUCH_DEVICE ? (/android/i.test(navigator.userAgent) || /Linux/.test(navigator.userAgent) ? 'android' : 'iphone') : 'desktop'
 
 /** Ask with the answer streamed back as it's written, so Jarvis can start talking straight away. */
@@ -187,6 +199,13 @@ export default function Jarvis() {
   const [sources, setSources] = useState<Src[]>([])
   const [mem, setMem] = useState<{ rules: { rule: string; area: string }[]; facts: { id: string; fact: string; about: string }[] } | null>(null)
   const abortRef = useRef<AbortController | null>(null)
+  // Jarvis's eyes: a shared screen (desktop) or a photo (phone camera)
+  const screenRef = useRef<{ stream: MediaStream; video: HTMLVideoElement } | null>(null)
+  const [screenOn, setScreenOn] = useState(false)
+  const [pic, setPic] = useState<Pic | null>(null)
+  const picRef = useRef<Pic | null>(null)
+  picRef.current = pic
+  const camInput = useRef<HTMLInputElement | null>(null)
   const [note, setNote] = useState('')
   const [error, setError] = useState('')
   const [history, setHistory] = useState<Turn[]>([])
@@ -531,9 +550,17 @@ export default function Jarvis() {
       onProblem: p => setNote(PROBLEM[p as Exclude<VoiceProblem, ''>] || ''),
     })
     setStreaming(true)
+    // A photo he just took goes with this question; a shared screen goes when he asks about it
+    let image: { data: string; media_type: string; from: 'screen' | 'camera' } | undefined
+    const held = picRef.current
+    if (held) { image = { data: held.data, media_type: held.media_type, from: held.from }; setPic(null) }
+    else if (screenRef.current && LOOK.test(q)) {
+      const v = screenRef.current.video
+      try { const url = shrink(v, v.videoWidth, v.videoHeight); image = { data: url.split(',')[1], media_type: 'image/jpeg', from: 'screen' } } catch { /* frame not ready */ }
+    }
     try {
       const mcur = musicRef.current
-      const j = await askStream({ question: q, music: mcur ? { active: mcur.active(), playing: mcur.state.playing, title: mcur.current()?.title || '' } : null, persona: 'jarvis', style: JARVIS_VOICES.find(v => v.id === voiceId)?.style, history, now: new Date().toLocaleString('en-CA', { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Edmonton' }) }, {
+      const j = await askStream({ question: q, music: mcur ? { active: mcur.active(), playing: mcur.state.playing, title: mcur.current()?.title || '' } : null, persona: 'jarvis', style: JARVIS_VOICES.find(v => v.id === voiceId)?.style, history, image, now: new Date().toLocaleString('en-CA', { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Edmonton' }) }, {
         ack: t => { if (my !== reqRef.current || !t || shown) return; lineSaid = t; setAck(t); voice.line(t) },
         delta: t => {
           if (my !== reqRef.current) return
@@ -691,6 +718,36 @@ export default function Jarvis() {
   const connectYahoo = async () => {
     setIntegMsg('')
     try { const j = await api({ mode: 'yahoo_auth' }); window.location.href = j.url } catch (e: any) { setIntegMsg(e.message) }
+  }
+
+  /** Share the screen once; after that, "look at my screen" sends Jarvis a frame of it. */
+  const toggleScreen = async () => {
+    if (screenRef.current) { screenRef.current.stream.getTracks().forEach(t => t.stop()); screenRef.current = null; setScreenOn(false); return }
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 2 }, audio: false })
+      const video = document.createElement('video')
+      video.muted = true; video.playsInline = true; video.srcObject = stream
+      await video.play().catch(() => {})
+      screenRef.current = { stream, video }
+      stream.getVideoTracks()[0]?.addEventListener('ended', () => { screenRef.current = null; setScreenOn(false) })
+      setScreenOn(true)
+      setNote('Jarvis can see the screen you shared. Ask "what\'s on my screen" or "look at this email".')
+    } catch { /* he cancelled */ }
+  }
+  useEffect(() => () => { screenRef.current?.stream.getTracks().forEach(t => t.stop()) }, [])
+  /** A photo from the phone camera: Jarvis looks at it with the next question. */
+  const onPhoto = (f?: File | null) => {
+    if (!f) return
+    const img = new Image()
+    const url = URL.createObjectURL(f)
+    img.onload = () => {
+      const data = shrink(img, img.naturalWidth, img.naturalHeight)
+      setPic({ data: data.split(',')[1], media_type: 'image/jpeg', url: data, from: 'camera' })
+      URL.revokeObjectURL(url)
+      // Ask about it straight away: listen for the question
+      if (phoneListening() || canListen()) pushToTalkRef.current?.(true)
+    }
+    img.src = url
   }
 
   const pushToTalkRef = useRef<((f?: boolean, strict?: boolean) => void) | null>(null)
@@ -998,6 +1055,7 @@ export default function Jarvis() {
           <p className="jv-status" aria-live="polite"><Radio size={12} /> {statusLabel}</p>
           <div className="jv-reminder" aria-hidden="true"><em>Daily Reminder</em><b>Good things</b><em>are coming.</em></div>
           <div className="jv-dialog">
+            {pic && <div className="jv-pic"><img src={pic.url} alt="Photo for Jarvis" /><span>Ask about this photo</span><button className="jv-icon" aria-label="Remove photo" onClick={() => setPic(null)}><X size={13} /></button></div>}
             {heard && <p className="jv-heard">“{heard.replace(/^["“”']+|["“”']+$/g, '')}”</p>}
             {state === 'thinking' && !answer && <div className="jv-scan"><i /></div>}
             {parts.length > 0 && (
@@ -1143,6 +1201,10 @@ export default function Jarvis() {
         <div className="jv-suggest">{SUGGESTIONS.map(s => <button key={s} disabled={state === 'boot'} onClick={() => ask(s)}>{s}</button>)}</div>
         <div className="jv-controls">
           {(state === 'speaking' || state === 'thinking') && <button className="jv-stop" onClick={halt}><Square size={12} /> Stop</button>}
+          {IS_PHONE
+            ? <button className={`jv-eye ${pic ? 'is-on' : ''}`} onClick={() => camInput.current?.click()} aria-label="Show Jarvis something with the camera"><Camera size={17} /></button>
+            : typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getDisplayMedia && <button className={`jv-eye ${screenOn ? 'is-on' : ''}`} onClick={toggleScreen} aria-label={screenOn ? 'Stop sharing your screen with Jarvis' : 'Let Jarvis see your screen'} title={screenOn ? 'Jarvis can see your screen. Click to stop.' : 'Let Jarvis see your screen'}><Monitor size={17} /></button>}
+          <input ref={camInput} type="file" accept="image/*" capture="environment" hidden onChange={e => { onPhoto(e.target.files?.[0]); e.target.value = '' }} />
           <button className={`jv-mic ${state === 'listening' || state === 'armed' ? 'is-on' : ''}`} onClick={() => pushToTalk()} disabled={state === 'boot'} aria-label={state === 'listening' ? 'Done talking' : 'Talk to Jarvis'}><Mic size={20} /></button>
           <form className="jv-type" onSubmit={e => { e.preventDefault(); const q = typed; setTyped(''); primeAudio(); ask(q) }}>
             <input value={typed} onChange={e => setTyped(e.target.value)} placeholder="Or type to Jarvis" aria-label="Type to Jarvis" disabled={state === 'boot'} />

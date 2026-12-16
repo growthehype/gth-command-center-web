@@ -4868,6 +4868,13 @@ button.brf-goal:hover { border-color: var(--color-border-hard); }
 .jv-pets em { font-style: normal; font-size: 11px; opacity: .55; }
 
 /* Jarvis: things it opens and pulls up */
+/* Jarvis's eyes: screen share (desktop) and camera (phone) */
+.jv-eye { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--jv-line-2); color: var(--jv-ink); opacity: .75; transition: opacity .15s, background .15s, border-color .15s; }
+.jv-eye:hover { opacity: 1; }
+.jv-eye.is-on { opacity: 1; color: #03060a; background: var(--jv-cyan); border-color: transparent; box-shadow: 0 0 18px rgba(90,170,255,.35); }
+.jv-pic { display: inline-flex; align-items: center; gap: 10px; margin: 0 auto 10px; padding: 5px 6px 5px 5px; border-radius: 12px; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1); font-size: 12px; }
+.jv-pic img { width: 44px; height: 44px; object-fit: cover; border-radius: 8px; }
+.jv-pic span { opacity: .7; }
 /* Settings: speed and accuracy */
 .jv-perf { margin: 4px 0 12px; display: grid; gap: 8px; }
 .jv-perf-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
