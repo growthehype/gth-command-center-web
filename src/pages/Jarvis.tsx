@@ -13,6 +13,7 @@ import { speakJarvis, speakStream, warmQuickLines, stopJarvis, primeAudio, voice
 import Reactor, { type ReactorState } from '@/components/jarvis/Reactor'
 import AgentAvatar, { LOOKS, type AgentKey } from '@/components/jarvis/AgentAvatar'
 import CountUp from '@/components/ui/CountUp'
+import { hereNow, primeHere, locationOn, setLocationOn, askLocationPermission } from '@/lib/here'
 import { JarvisMusic, musicCommand, quickMusic, spokenTitle, type MusicState, type MusicCommand, type Track } from '@/lib/jarvis-music'
 
 type Hud = {
@@ -149,11 +150,14 @@ function shrink(src: CanvasImageSource, w: number, h: number): string {
   c.getContext('2d')!.drawImage(src, 0, 0, c.width, c.height)
   return c.toDataURL('image/jpeg', 0.82)
 }
+// Questions where where he is matters (drives, weather, nearby places)
+const PLACE_Q = /\b(home|house|drive|driving|traffic|get to|get there|how long|how far|leave|leaving|heading|going|run|running|walk|jog|weather|cold|warm|outside|dress|wear|jacket|where am i|near|nearby|close by|around here|gas|eta|minutes away)\b/i
 const DEVICE = IS_TOUCH_DEVICE ? (/android/i.test(navigator.userAgent) || /Linux/.test(navigator.userAgent) ? 'android' : 'iphone') : 'desktop'
 
 // Get the day's snapshot fresh on the server while he's still talking (at most every 45 seconds)
 let warmedAt = 0
 function warmServer() {
+  primeHere()
   if (Date.now() - warmedAt < 45000) return
   warmedAt = Date.now()
   api({ mode: 'warm' }).catch(() => { warmedAt = 0 })
@@ -584,9 +588,11 @@ export default function Jarvis() {
       const v = screenRef.current.video
       try { const url = shrink(v, v.videoWidth, v.videoHeight); image = { data: url.split(',')[1], media_type: 'image/jpeg', from: 'screen' } } catch { /* frame not ready */ }
     }
+    // Where he is, for drives, weather and anything nearby: waits briefly only when the question needs it
+    const here = await hereNow(PLACE_Q.test(q) ? 1500 : 0).catch(() => null)
     try {
       const mcur = musicRef.current
-      const j = await askStream({ question: q, music: mcur ? { active: mcur.active(), playing: mcur.state.playing, title: mcur.current()?.title || '' } : null, persona: 'jarvis', style: JARVIS_VOICES.find(v => v.id === voiceId)?.style, history, image, now: new Date().toLocaleString('en-CA', { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Edmonton' }) }, {
+      const j = await askStream({ here, question: q, music: mcur ? { active: mcur.active(), playing: mcur.state.playing, title: mcur.current()?.title || '' } : null, persona: 'jarvis', style: JARVIS_VOICES.find(v => v.id === voiceId)?.style, history, image, now: new Date().toLocaleString('en-CA', { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Edmonton' }) }, {
         ack: t => { if (my !== reqRef.current || !t || shown) return; lineSaid = t; setAck(t); voice.line(t) },
         delta: t => {
           if (my !== reqRef.current) return
@@ -1461,6 +1467,7 @@ export default function Jarvis() {
             <input type="text" autoComplete="street-address" value={homeInput ?? integ?.home ?? ''} onChange={e => setHomeInput(e.target.value)} placeholder="Home address (where drives start)" aria-label="Home address" />
             <button type="submit" disabled={homeInput === null}>Save</button>
           </form>
+          <label className="jv-toggle"><input type="checkbox" defaultChecked={locationOn()} onChange={async e => { if (e.target.checked) { const r = await askLocationPermission(); setIntegMsg(r === 'granted' ? 'Location on. Drive times and weather now start from where you are.' : r === 'denied' ? 'Your browser blocked location. Allow it for app.growthehype.ca in the browser\'s site settings, then try again.' : 'This browser can\'t share location.') } else { setLocationOn(false); setIntegMsg('Location off. Drive times start from home.') } }} /><span>Use my location: drive times and weather start from where you are right now (used for that answer only, never saved)</span></label>
           <p className="jv-hint">Yahoo Fantasy {integ?.yahoo ? 'connected: ask "how\'s my team doing?"' : integ?.yahoo_app ? 'app saved. Press Connect and sign in to Yahoo.' : <>not connected. At <a href="https://developer.yahoo.com/apps/create/" target="_blank" rel="noreferrer">Yahoo Developer, Create an App</a>: type Web Application, redirect URI <code>https://app.growthehype.ca/api/voice</code>, API permissions Fantasy Sports Read. Paste the Client ID and Client Secret here.</>}</p>
           {!integ?.yahoo && (
             <form className="jv-key jv-key-2" onSubmit={e => { e.preventDefault(); saveYahoo() }}>

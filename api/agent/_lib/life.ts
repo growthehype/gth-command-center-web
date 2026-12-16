@@ -139,7 +139,7 @@ export async function placeFor(location: string): Promise<{ lat: number; lon: nu
 }
 
 /** Omar says he's heading out (to an event on his calendar, a run, the gym): weather for when he'll actually be out, and the timing. */
-export async function headingOut(userId: string, a: { what?: string; minutes_out?: number }) {
+export async function headingOut(userId: string, a: { what?: string; minutes_out?: number }, here: { lat: number; lon: number } | null = null) {
   const { listEvents } = await import('./calendar-server')
   const what = String(a.what || '').toLowerCase()
   const today = new Date().toLocaleDateString('en-CA', { timeZone: TZ })
@@ -150,7 +150,8 @@ export async function headingOut(userId: string, a: { what?: string; minutes_out
   const soon = evs.filter((e: any) => e.start && new Date(e.end || e.start).getTime() > Date.now() && new Date(e.start).getTime() - Date.now() < 36 * 3600000)
   const ev = soon.find((e: any) => words.some(w => `${e.title} ${e.location || ''}`.toLowerCase().includes(w))) || (/game|oilers|hockey/.test(what) ? soon.find((e: any) => /oilers|game|hockey|rogers/i.test(`${e.title} ${e.location || ''}`)) : null)
   const where = ev?.location ? await placeFor(ev.location) : null
-  const w = await (where ? weather(where.lat, where.lon, where.place, 48) : weather(undefined, undefined, undefined, 48))
+  // Weather where he's going (the event), else right where he is (a run starts from his door), else Sherwood Park
+  const w = await (where ? weather(where.lat, where.lon, where.place, 48) : here ? weather(here.lat, here.lon, 'where Omar is right now', 48) : weather(undefined, undefined, undefined, 48))
   const pick = (iso: string | undefined) => { if (!iso) return null; const key = new Date(iso).toLocaleString('sv-SE', { timeZone: TZ }).slice(0, 13); return w.hours.find((h: any) => h.at.slice(0, 13) >= key) || null }
   const out: any = { place: w.place, now: w.now }
   if (ev) {
@@ -166,7 +167,7 @@ export async function headingOut(userId: string, a: { what?: string; minutes_out
   if (ev?.location) {
     try {
       const { driveTime } = await import('./traffic')
-      const d: any = await driveTime(userId, { to: ev.location, arrive_by: ev.start })
+      const d: any = await driveTime(userId, { to: ev.location, arrive_by: ev.start }, here)
       if (d?.minutes) out.drive = d
     } catch { /* drive time is a bonus */ }
   }

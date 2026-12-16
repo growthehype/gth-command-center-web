@@ -43,9 +43,12 @@ const mins = (s: number) => Math.max(1, Math.round(s / 60))
 // "Sherwood Park Mall" alone could match anywhere: keep it local unless a province or city is named
 const local = (place: string) => /,|\b(AB|Alberta|BC|SK|Edmonton|Calgary|Sherwood Park|St\.? Albert|Jasper|Hinton)\b/i.test(place) ? place : `${place}, Alberta`
 
-async function routes(key: string, from: string, to: string, departIso?: string) {
+type Point = string | { lat: number; lon: number }
+const waypoint = (p: Point, isDest = false) => typeof p === 'string' ? { address: isDest ? local(p) : p } : { location: { latLng: { latitude: p.lat, longitude: p.lon } } }
+
+async function routes(key: string, from: Point, to: Point, departIso?: string) {
   const body: any = {
-    origin: { address: from }, destination: { address: local(to) },
+    origin: waypoint(from), destination: waypoint(to, true),
     travelMode: 'DRIVE', routingPreference: 'TRAFFIC_AWARE', computeAlternativeRoutes: true,
     regionCode: 'CA', units: 'METRIC', languageCode: 'en-CA',
   }
@@ -73,25 +76,39 @@ export async function testMapsKey(key: string) {
 }
 
 /** How long the drive takes right now (or leaving at a given time), with traffic, and whether another route is faster. */
-export async function driveTime(userId: string, a: { to: string; from?: string; depart_at?: string; arrive_by?: string }) {
+const HOME = /^(my )?(home|house|place|condo|apartment)$|^back home$|^my home$/i
+const HERE = /^(here|where i am|my location|current location|me)$/i
+
+export async function driveTime(userId: string, a: { to: string; from?: string; depart_at?: string; arrive_by?: string }, here: { lat: number; lon: number } | null = null) {
   const key = await mapsKey()
   if (!key) return { connected: false, note: 'Drive times are not set up yet. The Google Maps key goes in Jarvis settings, Connections.' }
-  const to = String(a.to || '').trim()
-  if (!to) return { error: 'Where to?' }
-  const from = String(a.from || '').trim() || await homeAddress(userId)
-  if (!from) return { error: "Omar's home address isn't saved yet. It goes in Jarvis settings, Connections." }
+  const toTxt = String(a.to || '').trim()
+  if (!toTxt) return { error: 'Where to?' }
+  const fromTxt = String(a.from || '').trim()
+  const home = await homeAddress(userId)
+  // "home" means his saved address; no start named means where he is right now (his phone), else home
+  let to: Point = toTxt
+  if (HOME.test(toTxt)) { if (!home) return { error: "Omar's home address isn't saved yet. It goes in Jarvis settings, Connections." }; to = home }
+  let from: Point
+  let fromLabel: string
+  if (fromTxt && !HERE.test(fromTxt)) {
+    if (HOME.test(fromTxt)) { if (!home) return { error: "Omar's home address isn't saved yet. It goes in Jarvis settings, Connections." }; from = home; fromLabel = 'home' } else { from = fromTxt; fromLabel = fromTxt }
+  } else if (here) { from = { lat: here.lat, lon: here.lon }; fromLabel = 'where Omar is right now' }
+  else if (HOME.test(toTxt)) return { error: "Jarvis can't see where Omar is right now. Turn on 'Use my location' in Jarvis settings, Connections (and allow location for the app), then ask again." }
+  else { if (!home) return { error: "Omar's home address isn't saved yet. It goes in Jarvis settings, Connections." }; from = home; fromLabel = 'home' }
   const depart = a.depart_at || undefined
-  const ck = `${from}|${to}|${depart || ''}`.toLowerCase()
+  const pk = (p: Point) => typeof p === 'string' ? p : `${p.lat.toFixed(3)},${p.lon.toFixed(3)}`
+  const ck = `${pk(from)}|${pk(to)}|${depart || ''}`.toLowerCase()
   const hit = cache.get(ck)
   if (hit && Date.now() - hit.at < 5 * 60000) return hit.out
   if (!(await underCap(userId))) return { error: `Jarvis has used today's ${DAILY_CAP} drive-time lookups. It resets at midnight.` }
   const rs = await routes(key, from, to, depart)
-  if (!rs.length) return { error: `Google couldn't find a driving route to ${to}.` }
+  if (!rs.length) return { error: `Google couldn't find a driving route to ${toTxt}.` }
   const best = rs.reduce((a2, b) => (secs(b.duration) < secs(a2.duration) ? b : a2), rs[0])
   const usual = rs[0]
   const t = secs(best.duration), normal = secs(best.staticDuration) || t
   const out: any = {
-    from: a.from ? from : 'home', to: local(to),
+    from: fromLabel, to: to === home ? 'home' : local(toTxt),
     minutes: mins(t), minutes_without_traffic: mins(normal), traffic_delay_minutes: Math.max(0, mins(t) - mins(normal)),
     km: Math.round((best.distanceMeters || 0) / 100) / 10, route: best.description || null,
     when: depart ? `leaving ${new Date(depart).toLocaleString('en-CA', { timeZone: TZ, weekday: 'short', hour: 'numeric', minute: '2-digit' })}` : 'leaving now',
