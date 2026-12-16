@@ -271,6 +271,10 @@ export async function askClaude(params: AskClaudeParams): Promise<any> {
     }
   }
 
+  // Short jobs (a brief, a verdict, a reminder) have small token budgets. The writing model thinks
+  // first by default, and on a small budget the thinking can use it all up, leaving no answer.
+  // So short jobs answer straight away.
+  if (body.max_tokens <= 2000 && !('thinking' in body)) body.thinking = { type: 'disabled' }
   const call = (b: any) => (params.onText ? callMessagesStream(apiKey, b, params.onText, params.onTool) : callMessages(apiKey, b))
   let r = await call(body)
 
@@ -281,6 +285,11 @@ export async function askClaude(params: AskClaudeParams): Promise<any> {
     let patched = false
     if (/tool_choice/i.test(msg) && body.tool_choice) {
       body.tool_choice = { type: 'auto' }
+      patched = true
+    }
+    if (/thinking/i.test(msg) && 'thinking' in body) {
+      delete body.thinking
+      body.max_tokens += 3000
       patched = true
     }
     if (/temperature/i.test(msg) && 'temperature' in body) {
