@@ -75,8 +75,7 @@ interface SendEmailParams {
 /** The email body exactly as the reader will see it, signature included. */
 export function renderHtml(params: SendEmailParams, signature = GTH_EMAIL_SIGNATURE): string {
   if (params.rawHtml) return params.rawHtml
-  const htmlBody = linkify(escapeHtml(params.body)).replace(/\n/g, '<br>')
-  return `<html><body style="font-family: Arial, sans-serif; font-size: 14px; line-height: 1.5; color: #222;">${htmlBody}${signature}${params.footerHtml || ''}</body></html>`
+  return `<html><body>${gmailBody(params.body, s => linkify(escapeHtml(s)))}${signature}${params.footerHtml || ''}</body></html>`
 }
 
 /** Last gate: check the finished email and refuse to put a broken one in Gmail. */
@@ -131,7 +130,18 @@ function buildMime(params: SendEmailParams, signature = GTH_EMAIL_SIGNATURE): st
 
 /** Turn bare web addresses into links so they are clickable in every mail app. */
 function linkify(s: string): string {
-  return s.replace(/\bhttps?:\/\/[^\s<]+[^\s<.,;:!?)'"]/g, u => `<a href="${u}" target="_blank" style="color:#1a56db;">${u}</a>`)
+  return s.replace(/\bhttps?:\/\/[^\s<]+[^\s<.,;:!?)'"]/g, u => `<a href="${u}" target="_blank">${u}</a>`)
+}
+
+/**
+ * The body the way Gmail's own composer writes it: one <div> per line, <div><br></div> for a blank
+ * line, and no font, size or colour set. So the email shows in Omar's Gmail default font, and anything
+ * he types into a draft afterwards matches the rest exactly. (Setting a font here made his own edits
+ * look different from the agent's text.)
+ */
+export function gmailBody(text: string, line: (s: string) => string = s => s): string {
+  const lines = String(text || '').replace(/\r/g, '').replace(/\n+$/, '').split('\n')
+  return `<div dir="ltr">${lines.map(l => (l.trim() ? `<div>${line(l)}</div>` : '<div><br></div>')).join('')}</div>`
 }
 
 function escapeHtml(s: string): string {

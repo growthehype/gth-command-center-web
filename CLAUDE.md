@@ -38,5 +38,6 @@ Omar's CRM for Grow The Hype. Live at https://app.growthehype.ca. Everything in 
 - Tool results are sliced to about 12k characters: put money and urgent items first in any overview.
 - iOS needs speech recognition started synchronously inside the tap. Android in desktop mode (Galaxy Fold) reports a Linux user agent with touch: use `src/lib/device.ts`.
 - The service worker deletes every cache except its own on update; keep the `jarvis-lines` cache exempt.
+- Email bodies are written the way Gmail's composer writes them (`gmailBody`: a <div> per line, no font, size or colour). A styled body made Omar's own edits in a draft show in a different font. Never put font styling on an email body; only the signature and the small opt-out footer carry their own styles. Same when drafting through the Gmail connector in a chat: plain text, no styled HTML.
 - Drive times (`traffic.ts`) use Google's Routes API with TRAFFIC_AWARE (billed as Routes Pro: 5,000 free a month, then US$10 per 1,000). Answers are cached 5 minutes and Jarvis stops at 100 lookups a day. The key is `maps_key` in Vault; home address is settings `jarvis_home`.
 - The Meta token Jarvis uses is read-only and was refused by Meta on Dec 6, 2026 ("API access blocked"). `meta_live` reports that instead of serving stale numbers.
