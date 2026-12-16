@@ -74,12 +74,18 @@ export async function forgetFact(userId: string, words: string) {
 
 /** Everything Jarvis remembers, for the settings panel. */
 export async function memoryList(userId: string) {
-  const [rules, facts] = await Promise.all([getRules(userId), getFacts(userId)])
-  return { rules: rules.map((r, i) => ({ i, rule: r.rule, area: r.area, at: r.at })), facts }
+  const [rules, facts, lessons] = await Promise.all([getRules(userId), getFacts(userId), getJson<{ lesson: string; at: string }[]>(userId, 'jarvis_eval_lessons', [])])
+  return { rules: rules.map((r, i) => ({ i, rule: r.rule, area: r.area, at: r.at })), facts, lessons }
 }
 /** Remove one item from the settings panel: a rule by its position and text, or a fact by id. */
-export async function memoryDelete(userId: string, kind: 'rule' | 'fact', key: string) {
+export async function memoryDelete(userId: string, kind: 'rule' | 'fact' | 'lesson', key: string) {
   if (kind === 'fact') return forgetFact(userId, key)
+  if (kind === 'lesson') {
+    const ls = await getJson<{ lesson: string; at: string }[]>(userId, 'jarvis_eval_lessons', [])
+    const keep = ls.filter(l => l.lesson !== key)
+    await setJson(userId, 'jarvis_eval_lessons', keep)
+    return { removed: ls.length - keep.length }
+  }
   const rules = await getRules(userId)
   const keep = rules.filter(r => r.rule !== key)
   await setJson(userId, 'jarvis_rules', keep)
@@ -98,11 +104,12 @@ export async function noteDone(userId: string, tool: string, input: any, out: an
 }
 
 export async function contextBlock(userId: string): Promise<string> {
-  const [rules, recent, facts] = await Promise.all([getRules(userId), getJson<Done[]>(userId, 'jarvis_recent', []), getFacts(userId)])
+  const [rules, recent, facts, lessons] = await Promise.all([getRules(userId), getJson<Done[]>(userId, 'jarvis_recent', []), getFacts(userId), getJson<{ lesson: string }[]>(userId, 'jarvis_eval_lessons', [])])
   const fresh = recent.filter(d => Date.now() - new Date(d.at).getTime() < 24 * 3600000).slice(0, 10)
   const tz = (iso: string) => new Date(iso).toLocaleTimeString('en-CA', { timeZone: 'America/Edmonton', hour: 'numeric', minute: '2-digit' })
   return [
     rules.length ? `Rules Omar has taught you. Always follow them, they beat anything above:\n${rules.map(r => `- ${r.rule}`).join('\n')}` : '',
+    lessons.length ? `Lessons from your own nightly self-tests (follow them):\n${lessons.slice(0, 15).map(l => `- ${l.lesson}`).join('\n')}` : '',
     facts.length ? `Things Omar has told you that stay true (use them, don't recite them):\n${facts.slice(0, 80).map(f => `- ${f.about && f.about !== 'general' ? `${f.about}: ` : ''}${f.fact}`).join('\n')}` : '',
     fresh.length ? `What you did lately (use this for "that", "it", "the draft", "send it"):\n${fresh.map(d => `- ${tz(d.at)} ${d.tool}: ${d.what}`).join('\n')}` : '',
   ].filter(Boolean).join('\n\n')

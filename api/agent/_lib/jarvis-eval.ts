@@ -99,11 +99,41 @@ export async function runSelfTest(userId: string, ask: (question: string) => Pro
     }))
     rows.push(...batch)
   }
-  await getAdminClient().from('jarvis_evals').insert(rows)
+  const sb = getAdminClient()
+  // What was wrong last time, to say what's fixed now
+  const { data: prev } = await sb.from('jarvis_evals').select('run_id, question, verdict').eq('user_id', userId).order('created_at', { ascending: false }).limit(40)
+  const lastRun = prev?.[0]?.run_id
+  const wasBad = new Set((prev || []).filter(p => p.run_id === lastRun && (p.verdict === 'wrong' || p.verdict === 'partly')).map(p => p.question))
+  await sb.from('jarvis_evals').insert(rows)
   const right = rows.filter(r => r.verdict === 'right').length
   const bad = rows.filter(r => r.verdict === 'wrong' || r.verdict === 'partly')
+  const fixed = rows.filter(r => r.verdict === 'right' && wasBad.has(r.question)).map(r => r.question)
+  const lessons = await learn(userId, bad).catch(() => [] as string[])
   const avg = Math.round(rows.reduce((s, r) => s + r.took_ms, 0) / Math.max(1, rows.length) / 100) / 10
-  const summary = `${right} of ${rows.length} right, average ${avg}s.${bad.length ? ` Needs fixing: ${bad.slice(0, 5).map(r => `"${r.question}" (${r.note || r.verdict})`).join('; ')}` : ' Nothing wrong.'}`
+  const summary = `${right} of ${rows.length} right, average ${avg}s.${fixed.length ? ` Fixed since last time: ${fixed.slice(0, 4).map(q => `"${q}"`).join(', ')}.` : ''}${bad.length ? ` Needs fixing: ${bad.slice(0, 5).map(r => `"${r.question}" (${r.note || r.verdict})`).join('; ')}` : ' Nothing wrong.'}${lessons.length ? ` New lessons Jarvis will follow: ${lessons.join(' ')}` : ''}`
   if (opts.report !== false) await addEvent(userId, { kind: 'self_test', source_id: run, title: `Jarvis self-test: ${right} of ${rows.length} right`, body: summary, data: { run }, push: false })
-  return { run, total: rows.length, right, wrong: rows.filter(r => r.verdict === 'wrong').length, partly: rows.filter(r => r.verdict === 'partly').length, avg_s: avg, bad: bad.map(r => ({ q: r.question, verdict: r.verdict, note: r.note, answer: r.answer.slice(0, 240) })) }
+  return { run, total: rows.length, right, fixed, lessons, wrong: rows.filter(r => r.verdict === 'wrong').length, partly: rows.filter(r => r.verdict === 'partly').length, avg_s: avg, bad: bad.map(r => ({ q: r.question, verdict: r.verdict, note: r.note, answer: r.answer.slice(0, 240) })) }
+}
+
+/** Turn each miss into a general rule Jarvis follows from now on (kept apart from Omar's own rules). */
+async function learn(userId: string, bad: any[]): Promise<string[]> {
+  if (!bad.length) return []
+  const tool = { name: 'lessons', description: 'Report lessons.', input_schema: { type: 'object', properties: { lessons: { type: 'array', items: { type: 'string' }, description: 'Zero to three short imperative rules' } }, required: ['lessons'] } }
+  const r = await askClaude({
+    systemPrompt: `A voice assistant for a small agency owner got these answers wrong or only partly right, checked against the records. Write at most three short, general rules (one sentence each, imperative) that would stop the same kind of mistake next time, like "When asked when a company last emailed, search every contact at that company." Never mention a specific client, person, amount or date. Skip mistakes that came from the checker's evidence being thin or from a fair difference of wording; return an empty list if none are worth a rule.`,
+    messages: [{ role: 'user', content: bad.slice(0, 8).map(b => `Q: ${b.question}\nAnswer: ${b.answer.slice(0, 500)}\nWhat was wrong: ${b.note}`).join('\n\n') }],
+    tools: [tool], maxTokens: 500, tier: 'write',
+  })
+  const fresh: string[] = (extractToolUse(r)?.input?.lessons || []).map((x: any) => String(x).replace(/\s+/g, ' ').trim()).filter((x: string) => x.length > 15 && x.length < 240).slice(0, 3)
+  if (!fresh.length) return []
+  const sb = getAdminClient()
+  const { data: row } = await sb.from('settings').select('id, value').eq('user_id', userId).eq('key', 'jarvis_eval_lessons').maybeSingle()
+  let have: { lesson: string; at: string }[] = []
+  try { have = row?.value ? JSON.parse(row.value) : [] } catch { have = [] }
+  const key = (t: string) => t.toLowerCase().replace(/[^a-z ]/g, '').split(' ').filter(w => w.length > 3).sort().join(' ')
+  const added = fresh.filter(f => !have.some(h => key(h.lesson) === key(f)))
+  const next = [...added.map(lesson => ({ lesson, at: new Date().toISOString() })), ...have].slice(0, 15)
+  const value = JSON.stringify(next)
+  if (row) await sb.from('settings').update({ value }).eq('id', row.id); else await sb.from('settings').insert({ user_id: userId, key: 'jarvis_eval_lessons', value })
+  return added
 }

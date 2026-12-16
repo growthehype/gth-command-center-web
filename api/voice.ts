@@ -764,7 +764,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return res.status(200).json({ ok: true, took_ms: n.took_ms })
       }
       if (b.mode === 'memory_list') { const m = await import('./agent/_lib/jarvis-memory'); return res.status(200).json(await m.memoryList(user.id)) }
-      if (b.mode === 'memory_delete') { const m = await import('./agent/_lib/jarvis-memory'); return res.status(200).json(await m.memoryDelete(user.id, b.kind === 'fact' ? 'fact' : 'rule', String(b.key || ''))) }
+      if (b.mode === 'memory_delete') { const m = await import('./agent/_lib/jarvis-memory'); return res.status(200).json(await m.memoryDelete(user.id, b.kind === 'fact' ? 'fact' : b.kind === 'lesson' ? 'lesson' : 'rule', String(b.key || ''))) }
       if (b.mode === 'followups') return res.status(200).json(await listFollowUps(user.id))
       if (b.mode === 'set_goal') return res.status(200).json(await setGoal(user.id, { monthly_revenue: Number(b.monthly_revenue) || undefined, mrr: Number(b.mrr) || undefined }))
       if (b.mode === 'followups_decide') {
@@ -883,7 +883,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const messages: any[] = [...history, { role: 'user', content: img ? [img, { type: 'text', text: `${question}\n\n(Omar is showing you the picture above: ${b.image?.from === 'camera' ? 'a photo he just took with his phone' : 'what is on his computer screen right now'}. Answer from what you can see, then use tools only if he asks for something beyond it.)` }] : question }]
   const changed: string[] = []
   // Everyday questions the snapshot covers get the quick model for the first step
-  const quick = !!snap && !img && (b.fast === true || (b.fast !== false && /^(what'?s|what is|whats|do i have|any|who|how many|how much|when'?s|when is|is there|are there)\b.*\b(calendar|today|tomorrow|tonight|morning|afternoon|schedule|meeting|owe|owes|owing|unpaid|invoice|invoices|draft|drafts|overdue|due|mrr|recurring|collected|made this month)\b/i.test(question) && !/\b(email|emailed|reply|replied|said|ads?|site|website|analytics|why|draft (an|a|the) email)\b/i.test(question)))
+  // The quick model was tested on everyday questions and wasn't faster to the first word than the writing model with its cached prompt, so it's only used when asked for (testing)
+  const quick = !!snap && !img && b.fast === true
   // Streaming: the reply is sent as it's written (event-stream), so Jarvis can start talking at once
   const streaming = b.stream === true
   const t0 = Date.now()
@@ -971,7 +972,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         await incrementCounter(user.id, 'voice')
         const answer = (streaming ? cleanAnswer(spoken) : text) || 'Done. Ask me again if you want the details.'
         await metric({ steps: i + 1 })
-        return finish({ answer, changed, actions, sources: pickSources(full, cites), took_ms: Date.now() - began, first_text_ms: firstText ? firstText - t0 : null, steps: i + 1, metric_id: metricId || undefined })
+        return finish({ answer, changed, actions, sources: pickSources(full, cites), took_ms: Date.now() - began, first_text_ms: firstText ? firstText - t0 : null, steps: i + 1, metric_id: metricId || undefined, ...(agentToken ? { diag: { usage: r.usage, snapshot: !!snap } } : {}) })
       }
       messages.push({ role: 'assistant', content })
       used.push(...uses.map((u: any) => String(u.name)))

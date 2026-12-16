@@ -205,7 +205,7 @@ export default function Jarvis() {
   const [ack, setAck] = useState('')
   const [streaming, setStreaming] = useState(false)
   const [sources, setSources] = useState<Src[]>([])
-  const [mem, setMem] = useState<{ rules: { rule: string; area: string }[]; facts: { id: string; fact: string; about: string }[] } | null>(null)
+  const [mem, setMem] = useState<{ rules: { rule: string; area: string }[]; facts: { id: string; fact: string; about: string }[]; lessons?: { lesson: string }[] } | null>(null)
   const abortRef = useRef<AbortController | null>(null)
   const sayBriefRef = useRef<(t: string, q?: { id: string; question: string }[]) => Promise<void>>(async () => {})
   // Jarvis's eyes: a shared screen (desktop) or a photo (phone camera)
@@ -829,8 +829,8 @@ export default function Jarvis() {
   }, [refreshMics, startWakeWord])
   const [perf, setPerf] = useState<any | null>(null)
   useEffect(() => { if (settings) { api({ mode: 'memory_list' }).then(setMem).catch(() => setMem(null)); api({ mode: 'metrics' }).then(setPerf).catch(() => setPerf(null)) } }, [settings])
-  const forgetMem = async (kind: 'rule' | 'fact', key: string) => {
-    setMem(m => m && ({ rules: kind === 'rule' ? m.rules.filter(r => r.rule !== key) : m.rules, facts: kind === 'fact' ? m.facts.filter(f => f.id !== key) : m.facts }))
+  const forgetMem = async (kind: 'rule' | 'fact' | 'lesson', key: string) => {
+    setMem(m => m && ({ rules: kind === 'rule' ? m.rules.filter(r => r.rule !== key) : m.rules, facts: kind === 'fact' ? m.facts.filter(f => f.id !== key) : m.facts, lessons: kind === 'lesson' ? (m.lessons || []).filter(l => l.lesson !== key) : m.lessons }))
     await api({ mode: 'memory_delete', kind, key }).catch(() => api({ mode: 'memory_list' }).then(setMem).catch(() => {}))
   }
   useEffect(() => {
@@ -1457,9 +1457,10 @@ export default function Jarvis() {
             </div>
           )}
           <h4>What Jarvis remembers</h4>
-          {!mem ? <p className="jv-hint">Loading…</p> : !mem.rules.length && !mem.facts.length ? <p className="jv-hint">Nothing yet. Tell him how you like things done ("always cc Lana on Healthy Bedroom invoices") or something that stays true ("Emma prefers mornings") and he keeps it.</p> : (
+          {!mem ? <p className="jv-hint">Loading…</p> : !mem.rules.length && !mem.facts.length && !mem.lessons?.length ? <p className="jv-hint">Nothing yet. Tell him how you like things done ("always cc Lana on Healthy Bedroom invoices") or something that stays true ("Emma prefers mornings") and he keeps it.</p> : (
             <ul className="jv-mem">
               {mem.rules.map(r => <li key={'r' + r.rule}><span><em>Rule</em>{r.rule}</span><button className="jv-icon" aria-label="Forget this rule" onClick={() => forgetMem('rule', r.rule)}><Trash2 size={13} /></button></li>)}
+              {(mem.lessons || []).map(l => <li key={'l' + l.lesson}><span><em>Learned from self-test</em>{l.lesson}</span><button className="jv-icon" aria-label="Forget this lesson" onClick={() => forgetMem('lesson', l.lesson)}><Trash2 size={13} /></button></li>)}
               {mem.facts.map(f => <li key={f.id}><span><em>{f.about && f.about !== 'general' ? f.about : 'Fact'}</em>{f.fact}</span><button className="jv-icon" aria-label="Forget this" onClick={() => forgetMem('fact', f.id)}><Trash2 size={13} /></button></li>)}
             </ul>
           )}
