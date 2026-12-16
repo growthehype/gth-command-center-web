@@ -134,7 +134,7 @@ async function api(body: any) {
 }
 
 /** Lines Jarvis says while he works. Kept ready so they play the moment they're needed. */
-const QUICK_LINES = ['Checking your inbox.', 'Looking at your calendar.', 'Pulling up the numbers.', 'Writing that now.', 'Checking the ads.', 'Checking the scores.', 'Checking the sites.', 'On it.', 'Checking the Command Center.', 'One second.', 'Looking that up.', 'Checking your tasks.']
+const QUICK_LINES = ['Checking your inbox.', 'Looking at your calendar.', 'Pulling up the numbers.', 'Writing that now.', 'Checking the ads.', 'Checking the scores.', 'Checking the sites.', 'On it.', 'Checking the Command Center.', 'One second.', 'Looking that up.', 'Checking your tasks.', 'Checking the weather.']
 type Src = { label: string; url?: string; page?: string; client_id?: string }
 type Growth = { score: number | null; basis: string | null; week_change: number | null; trend: number[]; helper: { kind: string; status: string; baseline: number | null; started_at: string } | null; lessons: number; playbook_since: string | null; best?: number | null; last_fired?: string | null }
 type Pic = { data: string; media_type: string; url: string; from: 'screen' | 'camera' }

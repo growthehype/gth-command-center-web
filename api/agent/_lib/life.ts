@@ -98,15 +98,72 @@ export async function weather(lat = 53.5412, lon = -113.2957, place = 'Sherwood 
     latitude: String(lat), longitude: String(lon), timezone: TZ, forecast_days: '4',
     current: 'temperature_2m,apparent_temperature,weather_code,wind_speed_10m,precipitation',
     daily: 'temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max,snowfall_sum',
+    hourly: 'temperature_2m,apparent_temperature,weather_code,wind_speed_10m,precipitation_probability',
   })
   const j = await timed(`https://api.open-meteo.com/v1/forecast?${q}`)
-  const c = j.current || {}, d = j.daily || {}
+  const c = j.current || {}, d = j.daily || {}, h = j.hourly || {}
+  // The next 24 hours, hour by hour (times are local, Edmonton)
+  const nowKey = new Date().toLocaleString('sv-SE', { timeZone: TZ }).slice(0, 13)
+  const start = Math.max(0, (h.time || []).findIndex((t: string) => t.slice(0, 13) >= nowKey))
+  const hours = (h.time || []).slice(start, start + 24).map((t: string, k: number) => {
+    const i = start + k
+    const hr = Number(t.slice(11, 13))
+    return { at: t, time: `${hr % 12 || 12} ${hr < 12 ? 'a.m.' : 'p.m.'}${t.slice(0, 10) !== nowKey.slice(0, 10) ? ' tomorrow' : ''}`, temp: Math.round(h.temperature_2m[i]), feels_like: Math.round(h.apparent_temperature[i]), sky: WMO[h.weather_code[i]] || '', wind_kmh: Math.round(h.wind_speed_10m[i]), chance_of_precip: h.precipitation_probability?.[i] ?? null }
+  })
   return {
     place,
     now: { temp: Math.round(c.temperature_2m), feels_like: Math.round(c.apparent_temperature), sky: WMO[c.weather_code] || '', wind_kmh: Math.round(c.wind_speed_10m) },
+    hours,
     days: (d.time || []).map((t: string, i: number) => ({
       date: t, high: Math.round(d.temperature_2m_max[i]), low: Math.round(d.temperature_2m_min[i]),
       sky: WMO[d.weather_code[i]] || '', chance_of_precip: d.precipitation_probability_max?.[i] ?? null, snow_cm: d.snowfall_sum?.[i] ? Math.round(d.snowfall_sum[i]) : 0,
     })),
   }
+}
+
+
+/** Coordinates for a place in an event's location ("Rogers Place, 10220 104 Ave NW, Edmonton, AB T5J 0H6" -> Edmonton). */
+export async function placeFor(location: string): Promise<{ lat: number; lon: number; place: string } | null> {
+  const parts = String(location || '').split(',').map(x => x.trim()).filter(Boolean)
+  // Try the pieces that look like a town or city, last first (skip postal codes, provinces and street addresses)
+  const tries = parts.reverse().filter(x => !/\d/.test(x) && !/^(AB|BC|SK|MB|ON|QC|Alberta|British Columbia|Canada)$/i.test(x) && x.length > 2).slice(0, 3)
+  for (const name of tries) {
+    try {
+      const j = await timed(`https://geocoding-api.open-meteo.com/v1/search?${new URLSearchParams({ name, count: '1', countryCode: 'CA', language: 'en' })}`, 3000)
+      const r = j?.results?.[0]
+      if (r) return { lat: r.latitude, lon: r.longitude, place: `${r.name}${r.admin1 ? `, ${r.admin1}` : ''}` }
+    } catch { /* try the next piece */ }
+  }
+  return null
+}
+
+/** Omar says he's heading out (to an event on his calendar, a run, the gym): weather for when he'll actually be out, and the timing. */
+export async function headingOut(userId: string, a: { what?: string; minutes_out?: number }) {
+  const { listEvents } = await import('./calendar-server')
+  const what = String(a.what || '').toLowerCase()
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: TZ })
+  const tomorrow = new Date(Date.now() + 86400000).toLocaleDateString('en-CA', { timeZone: TZ })
+  const evs = await listEvents(userId, today, tomorrow).catch(() => [] as any[])
+  // The event he means: matching words, starting within the next 12 hours (or happening now)
+  const words = what.split(/[^a-z0-9]+/).filter(w => w.length > 2 && !/^(the|for|game|going|heading|out|now|my|to)$/.test(w))
+  const soon = evs.filter((e: any) => e.start && new Date(e.end || e.start).getTime() > Date.now() && new Date(e.start).getTime() - Date.now() < 12 * 3600000)
+  const ev = soon.find((e: any) => words.some(w => `${e.title} ${e.location || ''}`.toLowerCase().includes(w))) || (/game|oilers|hockey/.test(what) ? soon.find((e: any) => /oilers|game|hockey|rogers/i.test(`${e.title} ${e.location || ''}`)) : null)
+  const where = ev?.location ? await placeFor(ev.location) : null
+  const w = await (where ? weather(where.lat, where.lon, where.place) : weather())
+  const pick = (iso: string | undefined) => { if (!iso) return null; const key = new Date(iso).toLocaleString('sv-SE', { timeZone: TZ }).slice(0, 13); return w.hours.find((h: any) => h.at.slice(0, 13) >= key) || null }
+  const out: any = { place: w.place, now: w.now }
+  if (ev) {
+    out.event = { title: ev.title, when: ev.when, location: ev.location || null }
+    out.weather_when_it_starts = pick(ev.start)
+    out.weather_when_it_ends = pick(ev.end)
+  } else {
+    // No event: a run, a walk, the gym. The next couple of hours.
+    const mins = Math.max(15, Math.min(240, Number(a.minutes_out) || 60))
+    out.next_hours = w.hours.slice(0, Math.ceil(mins / 60) + 1)
+  }
+  if (/oilers|hockey|game|rogers/i.test(`${what} ${ev?.title || ''}`)) {
+    try { const g = await teamSchedule('EDM'); if (g?.today) out.game = { opponent: g.today.opponent, when: g.today.when, home: g.today.home, venue: (g.today as any).venue || null, state: g.today.state } } catch { /* the game feed is a bonus */ }
+  }
+  out.say = 'Two or three short sentences, like a friend at the door: what to wear for the feels-like temperature and wind for the whole time he is out (say the coldest part, e.g. the walk back after the game), any snow or rain, and the one timing detail that matters (puck drop, when it ends). No traffic: you do not have traffic or drive times, so never guess them.'
+  return out
 }

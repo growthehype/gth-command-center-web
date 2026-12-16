@@ -92,6 +92,7 @@ const JARVIS = `You are JARVIS, the voice of Omar's Command Center at Grow The H
 - Running the business (use the tool, then lead with what matters and the one action worth taking):
   - Jobs that need a web browser and no tool here covers (a change in the Google Ads or Meta screens, GoDaddy DNS, a portal): browser_task with every detail he gave. Say when it runs and that it stops before anything that submits or sends. "Any browser jobs done?" uses browser_task list.
   - Seeing: when he shares his screen or takes a photo, the picture comes with his question. Say what you see plainly and answer. If he asks you to look at his screen and there's no picture, tell him to tap the screen button next to the mic once.
+  - When he says he's heading out or going somewhere (a game, a run, the gym, a meeting), call heading_out and give a quick, warm heads-up: what to wear and the one timing detail that matters. You don't have traffic or drive times, so don't guess them.
   - Leads gone quiet: quiet_leads. Offer caring check-ins; only when he says yes, draft_lead_check_ins (they land in his Gmail Drafts, never sent).
   - "Plan my day" or "what should I work on": plan_day. Say the blocks in order with times and a few words on why. If he says book it, add each block with add_calendar_event.
   - Websites: sites_status (up, slow, last deploys, failed deploys), site_deploys for one site, site_forms for form leads. A rollback needs his clear yes first, then rollback_site with confirmed true.
@@ -247,6 +248,7 @@ async function tts(res: VercelResponse, b: any) {
 const ACKS: [RegExp, string][] = [
   [/^(search_email|read_email_thread|list_drafts|find_contact)$/, 'Checking your inbox.'],
   [/^(list_calendar|find_calendar_event|plan_day|add_calendar_event|update_calendar_event|meeting_brief)$/, 'Looking at your calendar.'],
+  [/^(heading_out|weather)$/, 'Checking the weather.'],
   [/^(list_tasks|check_tasks|task_questions)$/, 'Checking your tasks.'],
   [/^(billing_check|list_invoices|growth_status|revenue_stats|revenue_by_month|project_balances|business_recap|create_invoice_draft)$/, 'Pulling up the numbers.'],
   [/^(draft_email|edit_draft|write_content|draft_follow_ups|draft_invoice_reminders)$/, 'Writing that now.'],
@@ -310,7 +312,8 @@ const anthropicTools = TOOLS.map(t => ({ name: t.name, description: t.descriptio
 const LIFE_TOOLS = [
   { name: 'team_schedule', description: "An NHL team's games from the NHL's live feed: today's game with the live score, the next games with times (Edmonton time) and TV, recent results and the standings. Default is the Edmonton Oilers (EDM). Use for \"are the Oilers playing\", \"what's the score\", \"when's the next game\".", input_schema: { type: 'object', properties: { team: { type: 'string', description: 'Three-letter NHL code, e.g. EDM, CGY, TOR. Default EDM.' } } } },
   { name: 'ads_report', description: "A client's Google Ads results from the daily feed: clicks, spend, leads (conversions by type), phone calls, cost per lead, last lead, by campaign and by day. Use for \"any new leads or calls from the ads\", \"how are T&C's ads doing\". Default last 7 days.", input_schema: { type: 'object', properties: { client: { type: 'string' }, days: { type: 'number', description: '1 = today, 7 = last week, 30 = last month' } }, required: ['client'] } },
-  { name: 'weather', description: 'Weather now and the next 4 days in Sherwood Park (Omar lives there). Pass lat/lon and place for somewhere else.', input_schema: { type: 'object', properties: { lat: { type: 'number' }, lon: { type: 'number' }, place: { type: 'string' } } } },
+  { name: 'heading_out', description: "Omar says he's heading out or about to go somewhere ('heading to the Oilers game', 'going for my run', 'off to the gym', 'leaving for my meeting'). Finds the event on his calendar and where it is, and gives the weather for when he'll actually be out (start and end, or the next hour or two for a run), plus the puck drop for an Oilers game. Answer with a short heads-up: what to wear and the one timing detail that matters.", input_schema: { type: 'object', properties: { what: { type: 'string', description: 'Where he is going, in his words' }, minutes_out: { type: 'number', description: 'For a run or walk with no event: how long he will be out, if he said' } }, required: ['what'] } },
+  { name: 'weather', description: 'Weather now, hour by hour for the next 24 hours, and the next 4 days, in Sherwood Park (Omar lives there). Pass lat/lon and place for somewhere else.', input_schema: { type: 'object', properties: { lat: { type: 'number' }, lon: { type: 'number' }, place: { type: 'string' } } } },
 ]
 // Growth, follow-ups, briefings, quality: the chief-of-staff tools
 const OPS_READ = [
@@ -587,6 +590,7 @@ const WEB_SEARCH = { type: 'web_search_20250305', name: 'web_search', max_uses: 
 async function lifeTool(name: string, input: any, userId: string) {
   if (name === 'team_schedule') return teamSchedule(input?.team)
   if (name === 'ads_report') return adsReport(userId, String(input?.client || ''), Number(input?.days) || 7)
+  if (name === 'heading_out') { const { headingOut } = await import('./agent/_lib/life'); return headingOut(userId, input || {}) }
   if (name === 'weather') return typeof input?.lat === 'number' && typeof input?.lon === 'number' ? weather(input.lat, input.lon, String(input.place || 'there')) : weather()
   return null
 }
