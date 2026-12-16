@@ -357,7 +357,7 @@ export async function runPulse(userId: string) {
   const { mins, weekday } = localNow()
   const results: Record<string, number | string> = {}
   const step = async (k: string, f: () => Promise<number>) => { try { results[k] = await f() } catch (e: any) { results[k] = `error: ${String(e?.message || e).slice(0, 80)}` } }
-  await Promise.all([step('payments', () => scanPayments(userId)), step('leads', () => scanForms(userId)), step('replies', () => scanReplies(userId)), step('meetings', () => meetingPrep(userId))])
+  await Promise.all([step('payments', () => scanPayments(userId)), step('leads', () => scanForms(userId)), step('replies', () => scanReplies(userId)), step('meetings', () => meetingPrep(userId)), step('snapshot', async () => { const { buildSnapshot } = await import('./jarvis-snapshot'); return (await buildSnapshot(userId)).took_ms })])
   await step('briefings', () => briefings(userId))
   if (!/Sat|Sun/.test(weekday) && mins >= 9 * 60 && mins < 9 * 60 + 30) {
     await step('follow_ups', () => draftFollowUps(userId))

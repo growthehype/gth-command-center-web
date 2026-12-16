@@ -137,6 +137,8 @@ interface AskClaudeParams {
   onText?: (text: string) => void
   /** Called the moment Claude starts calling a tool (before its input is written) */
   onTool?: (name: string) => void
+  /** false: answer straight away without thinking first */
+  thinking?: boolean
 }
 
 // Current models. If an account can't reach one (404 / not_found), we fall
@@ -274,7 +276,7 @@ export async function askClaude(params: AskClaudeParams): Promise<any> {
   // Short jobs (a brief, a verdict, a reminder) have small token budgets. The writing model thinks
   // first by default, and on a small budget the thinking can use it all up, leaving no answer.
   // So short jobs answer straight away.
-  if (body.max_tokens <= 2000 && !('thinking' in body)) body.thinking = { type: 'disabled' }
+  if ((body.max_tokens <= 2000 || params.thinking === false) && !('thinking' in body)) body.thinking = { type: 'disabled' }
   const call = (b: any) => (params.onText ? callMessagesStream(apiKey, b, params.onText, params.onTool) : callMessages(apiKey, b))
   let r = await call(body)
 

@@ -754,6 +754,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           self_test: lastRun ? { at: run[0]?.created_at, total: run.length, right: run.filter(e => e.verdict === 'right').length, misses: run.filter(e => e.verdict === 'wrong' || e.verdict === 'partly').slice(0, 6).map(e => ({ q: e.question, note: e.note })) } : null,
         })
       }
+      // "Hey Jarvis" heard or the mic tapped: refresh the day's snapshot while he's still talking
+      if (b.mode === 'warm') {
+        const m = await import('./agent/_lib/jarvis-snapshot')
+        const s = await m.getSnapshot(user.id, 60000)
+        if (s) return res.status(200).json({ ok: true, fresh: true })
+        const n = await m.buildSnapshot(user.id)
+        return res.status(200).json({ ok: true, took_ms: n.took_ms })
+      }
       if (b.mode === 'memory_list') { const m = await import('./agent/_lib/jarvis-memory'); return res.status(200).json(await m.memoryList(user.id)) }
       if (b.mode === 'memory_delete') { const m = await import('./agent/_lib/jarvis-memory'); return res.status(200).json(await m.memoryDelete(user.id, b.kind === 'fact' ? 'fact' : 'rule', String(b.key || ''))) }
       if (b.mode === 'followups') return res.status(200).json(await listFollowUps(user.id))
@@ -858,15 +866,17 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const history = Array.isArray(b.history) ? b.history.slice(-6).filter((m: any) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string').map((m: any) => ({ role: m.role, content: m.content.slice(0, 1500) })) : []
 
   // Spoken names arrive spelled by sound ("Tets Powell"); give Claude the real names to map them to
-  const [{ data: cl }, memory] = await Promise.all([
+  const [{ data: cl }, memory, snap] = await Promise.all([
     getAdminClient().from('clients').select('name, status').eq('user_id', user.id).in('status', ['active', 'prospect']).order('name').limit(120),
     contextBlock(user.id).catch(() => ''),
+    b.mode === 'rundown' || b.snapshot === false ? Promise.resolve(null) : import('./agent/_lib/jarvis-snapshot').then(m => m.getSnapshot(user.id)).catch(() => null),
   ])
   const roster = (cl || []).map(c => `${c.name}${c.status === 'prospect' ? ' (prospect)' : ''}`).join('; ')
   const names = roster ? `\n\nOmar's clients: ${roster}.\nHe is speaking, so names arrive spelled by sound ("Tets Powell" is Tetz Powell, "TNC" is T&C LLP, "Jasper Cairo" is Jasper Chiropractic). Always use the closest real name from this list without asking or pointing out the spelling. Ask only if two names are equally close.` : ''
   const stable = `${SYSTEM}${names}${(b.persona === 'claudia' || b.persona === 'jarvis') ? `\n\n${JARVIS}` : ''}${b.style === 'yard' ? `\n\n${YARD}` : ''}`
   const system = `${stable}\n\nRight now it is ${now} for Omar (Edmonton); anything on today's calendar later than that hasn't happened yet. Today's date is ${new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Edmonton' }).format(new Date())}. Days ahead (use these for weekdays, never work them out): ${[...Array(15)].map((_, i) => new Date(Date.now() + i * 86400000).toLocaleDateString('en-CA', { timeZone: 'America/Edmonton', weekday: 'short', month: 'short', day: 'numeric' })).join('; ')}.${new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Edmonton', month: 'numeric' }).format(new Date()) === '12' ? ' It is the Christmas season: a light festive touch now and then (a "Merry Christmas" in a greeting, a holiday nod on a quiet evening), never in every answer and never in client emails. On December 31 wish him a happy New Year.' : ''}\nUse list_calendar for meetings and add_calendar_event to book things in his Google Calendar (with guests and a Google Meet link when he asks to invite people).${b.music ? `\nMusic player: ${b.music.active ? `${b.music.playing ? 'playing' : 'paused'} "${String(b.music.title || '').slice(0, 120)}"` : 'nothing loaded'}.` : ''}${events ? `\nCRM calendar items:\n${events}` : ''}`
-  const systemFull = memory ? `${system}\n\n${memory}` : system
+  const { snapshotBlock } = await import('./agent/_lib/jarvis-snapshot')
+  const systemFull = `${memory ? `${system}\n\n${memory}` : system}${snapshotBlock(snap)}`
   // A picture with the question: a frame of his shared screen, or a photo from his phone
   const img = b.image && typeof b.image.data === 'string' && /^image\/(jpeg|png|webp)$/.test(String(b.image.media_type)) && b.image.data.length < 4_000_000 && /^[A-Za-z0-9+/=]+$/.test(b.image.data.slice(0, 200)) ? { type: 'image', source: { type: 'base64', media_type: String(b.image.media_type), data: b.image.data } } : null
   const messages: any[] = [...history, { role: 'user', content: img ? [img, { type: 'text', text: `${question}\n\n(Omar is showing you the picture above: ${b.image?.from === 'camera' ? 'a photo he just took with his phone' : 'what is on his computer screen right now'}. Answer from what you can see, then use tools only if he asks for something beyond it.)` }] : question }]
@@ -940,7 +950,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       } : undefined
       // The moment a tool call starts, say a short line (before the tool's details are even written)
       const onTool = streaming ? (name: string) => { if (!ackSent && !spoken.trim()) { const line = ackFor([name === 'web_search' ? 'search_web' : name]); if (line) { ackSent = true; send('ack', { text: name === 'web_search' ? 'Looking that up.' : line }) } } } : undefined
-      try { r = await askClaude({ systemPrompt: systemFull, messages, tools: toolsNow(), maxTokens: 4000, tier: 'write', cache: { systemStable: stable }, onText, onTool }) }
+      try { r = await askClaude({ systemPrompt: systemFull, messages, tools: toolsNow(), maxTokens: 4000, tier: 'write', cache: { systemStable: stable }, onText, onTool, ...(b.think === false ? { thinking: false } : {}) }) }
       catch (e: any) {
         // Web search not switched on for this API account: carry on without it
         if (webOk && /web_search|server tool|tool type/i.test(String(e?.message || e))) { webOk = false; i--; continue }

@@ -150,6 +150,14 @@ function shrink(src: CanvasImageSource, w: number, h: number): string {
 }
 const DEVICE = IS_TOUCH_DEVICE ? (/android/i.test(navigator.userAgent) || /Linux/.test(navigator.userAgent) ? 'android' : 'iphone') : 'desktop'
 
+// Get the day's snapshot fresh on the server while he's still talking (at most every 45 seconds)
+let warmedAt = 0
+function warmServer() {
+  if (Date.now() - warmedAt < 45000) return
+  warmedAt = Date.now()
+  api({ mode: 'warm' }).catch(() => { warmedAt = 0 })
+}
+
 /** Ask with the answer streamed back as it's written, so Jarvis can start talking straight away. */
 async function askStream(body: any, on: { ack: (t: string) => void; delta: (t: string) => void }, signal: AbortSignal) {
   const { data: { session } } = await supabase.auth.getSession()
@@ -756,7 +764,7 @@ export default function Jarvis() {
   const startWakeWord = useCallback(() => {
     if (wakeRef.current) return
     wakeRef.current = startWake({
-      onArmed: on => { if (on) { stopJarvis(); setHeard(''); setState('armed') } else if (stateRef.current === 'armed') setState('idle') },
+      onArmed: on => { if (on) { warmServer(); stopJarvis(); setHeard(''); setState('armed') } else if (stateRef.current === 'armed') setState('idle') },
       onHeard: t => setHeard(t),
       onCommand: t => {
         const words = t.replace(/[^\w\s']/g, ' ').trim().split(/\s+/).filter(Boolean)
@@ -826,6 +834,7 @@ export default function Jarvis() {
     if (!phone && !canListen()) { setNote('Voice input needs Chrome, Edge or Safari. Type below instead.'); return }
     stopJarvis(); reqRef.current++
     wakeRef.current?.pause()
+    warmServer()
     primeAudio(); primeSpeech(); primeRecorder()
     setError(''); setHeard(''); setState('listening')
     // Phones need a moment to hand the mic over from the "Hey Jarvis" listener
@@ -855,6 +864,7 @@ export default function Jarvis() {
     voiceOn.current = true
     setNeedsMic(false)
     warmQuickLines(QUICK_LINES)
+    warmServer()
     if (!MOBILE) openMicMeter()
     if (loadPrefs().wake) startWakeWord()
   }, [startWakeWord])
