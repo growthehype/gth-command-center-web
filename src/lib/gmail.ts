@@ -627,8 +627,9 @@ export async function sendEmail(params: {
   let token = await ensureToken()
   if (!token) throw new Error('Gmail not connected')
 
-  // Written the way Gmail's composer writes: one <div> per line and no font set, so it matches Omar's own typing
-  const htmlBody = `<div dir="ltr">${params.body.replace(/\r/g, '').replace(/\n+$/, '').split('\n').map(l => (l.trim() ? `<div>${l}</div>` : '<div><br></div>')).join('')}</div>`
+  // The same look as every email the CRM writes (Arial 14px, dark grey), on each line so edits in Gmail keep it
+  const ST = 'font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#222222'
+  const htmlBody = `<div dir="ltr" style="${ST}">${params.body.replace(/\r/g, '').replace(/\n+$/, '').split('\n').map(l => (l.trim() ? `<div style="${ST}">${l}</div>` : `<div style="${ST}"><br></div>`)).join('')}</div>`
 
   const gthSignature = buildEmailSignature()
 
@@ -646,7 +647,7 @@ export async function sendEmail(params: {
   const mimeMessage = [
     ...headers,
     '',
-    `<html><body>${htmlBody}${gthSignature}</body></html>`,
+    `<html><body style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#222222">${htmlBody}${gthSignature}</body></html>`,
   ].join('\r\n')
 
   const utf8Bytes = new TextEncoder().encode(mimeMessage)
@@ -700,8 +701,9 @@ export async function sendEmailWithAttachment(params: {
   if (!token) throw new Error('Gmail not connected')
 
   const boundary = 'gth_boundary_' + Date.now()
-  // Written the way Gmail's composer writes: one <div> per line and no font set, so it matches Omar's own typing
-  const htmlBody = `<div dir="ltr">${params.body.replace(/\r/g, '').replace(/\n+$/, '').split('\n').map(l => (l.trim() ? `<div>${l}</div>` : '<div><br></div>')).join('')}</div>`
+  // The same look as every email the CRM writes (Arial 14px, dark grey), on each line so edits in Gmail keep it
+  const ST = 'font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#222222'
+  const htmlBody = `<div dir="ltr" style="${ST}">${params.body.replace(/\r/g, '').replace(/\n+$/, '').split('\n').map(l => (l.trim() ? `<div style="${ST}">${l}</div>` : `<div style="${ST}"><br></div>`)).join('')}</div>`
 
   const gthSignature = buildEmailSignature()
 
@@ -715,7 +717,7 @@ export async function sendEmailWithAttachment(params: {
     'Content-Type: text/html; charset="UTF-8"',
     'Content-Transfer-Encoding: 7bit',
     '',
-    `<html><body>${htmlBody}${gthSignature}</body></html>`,
+    `<html><body style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#222222">${htmlBody}${gthSignature}</body></html>`,
     '',
     `--${boundary}`,
     `Content-Type: application/pdf; name="${params.attachmentName}"`,
