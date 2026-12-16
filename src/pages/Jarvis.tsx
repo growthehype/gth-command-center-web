@@ -136,7 +136,7 @@ async function api(body: any) {
 /** Lines Jarvis says while he works. Kept ready so they play the moment they're needed. */
 const QUICK_LINES = ['Checking your inbox.', 'Looking at your calendar.', 'Pulling up the numbers.', 'Writing that now.', 'Checking the ads.', 'Checking the scores.', 'Checking the sites.', 'On it.', 'Checking the Command Center.', 'One second.', 'Looking that up.', 'Checking your tasks.']
 type Src = { label: string; url?: string; page?: string; client_id?: string }
-type Growth = { score: number | null; basis: string | null; week_change: number | null; trend: number[]; helper: { kind: string; status: string; baseline: number | null; started_at: string } | null; lessons: number; playbook_since: string | null }
+type Growth = { score: number | null; basis: string | null; week_change: number | null; trend: number[]; helper: { kind: string; status: string; baseline: number | null; started_at: string } | null; lessons: number; playbook_since: string | null; best?: number | null; last_fired?: string | null }
 type Pic = { data: string; media_type: string; url: string; from: 'screen' | 'camera' }
 // Words that mean "look at what I'm showing you"
 const LOOK = /\b(screen|look(ing)? at|see (this|that|it)|what'?s (this|that|on here)|what is (this|that)|read (this|that|it)|on here|this page|this email|this error|this photo|this picture)\b/i
@@ -1279,6 +1279,8 @@ export default function Jarvis() {
                 {a.growth.trend.length > 1 && (() => { const t = a.growth!.trend, lo = Math.min(...t), hi = Math.max(...t), span = Math.max(1, hi - lo); return <svg className="jv-growth-spark" viewBox={`0 0 ${(t.length - 1) * 10} 30`} preserveAspectRatio="none" aria-hidden="true"><polyline points={t.map((v, i) => `${i * 10},${28 - ((v - lo) / span) * 26}`).join(' ')} /></svg> })()}
                 <ul>
                   {a.growth.basis && <li>{a.growth.basis}</li>}
+                  {a.growth.best != null && <li>Best so far: {Math.round(a.growth.best)}. If {a.name} slips 8 points below it two nights running, that version is fired and the best one comes back.</li>}
+                  {a.growth.last_fired && <li>Last rolled back to the best version on {new Date(a.growth.last_fired).toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })}</li>}
                   <li>{a.growth.lessons} lesson{a.growth.lessons === 1 ? '' : 's'} on file{a.growth.playbook_since ? `, playbook updated ${new Date(a.growth.playbook_since).toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })}` : ''}</li>
                   {a.growth.helper && <li>Has a {a.growth.helper.kind}{a.growth.helper.status === 'trial' ? ` on a 7-day trial since ${new Date(a.growth.helper.started_at).toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })}` : ' on staff'}</li>}
                 </ul>

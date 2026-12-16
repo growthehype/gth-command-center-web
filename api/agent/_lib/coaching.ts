@@ -155,7 +155,7 @@ export async function pruneLessons(userId: string) {
     const before = mine.filter(s => s.day < d).slice(-3), after = mine.filter(s => s.day > d).slice(-3)
     if (before.length < 2 || after.length < 3) continue
     const avg = (xs: any[]) => xs.reduce((t, x) => t + Number(x.score), 0) / xs.length
-    if (avg(after) < avg(before) - 10) { await sb.from('qa_lessons').update({ active: false, retired_reason: `${NAMES[l.agent] || l.agent}'s score went from ${Math.round(avg(before))} to ${Math.round(avg(after))} after it was added`, checked_at: new Date().toISOString() }).eq('id', l.id); retired++ }
+    if (avg(after) < avg(before) - 5) { await sb.from('qa_lessons').update({ active: false, retired_reason: `${NAMES[l.agent] || l.agent}'s score went from ${Math.round(avg(before))} to ${Math.round(avg(after))} after it was added`, checked_at: new Date().toISOString() }).eq('id', l.id); retired++ }
     else { await sb.from('qa_lessons').update({ checked_at: new Date().toISOString() }).eq('id', l.id); kept++ }
   }
   return { retired, kept }
@@ -199,6 +199,15 @@ export async function decideHelpers(userId: string) {
       }
       continue
     }
+    // A helper that makes things worse is let go early (after 3 days), trial or not
+    if (Date.now() - new Date(h.started_at).getTime() > 3 * 86400000) {
+      const f = await firstTryRate(userId, a, h.started_at)
+      if (f.n >= 3 && (f.score ?? 0) < Number(h.baseline || 0) - 5) {
+        await sb.from('agent_helpers').update({ status: 'retired', result: f.score, decided_at: new Date().toISOString(), note: `${h.note || ''} Let go: score fell from ${h.baseline} to ${f.score} with the critic.`.trim() }).eq('id', h.id)
+        notes.push(`${NAMES[a]}'s critic was let go: the score fell from ${h.baseline} to ${f.score}.`)
+        continue
+      }
+    }
     if (h.status === 'trial' && Date.now() - new Date(h.started_at).getTime() > 7 * 86400000) {
       const f = await firstTryRate(userId, a, h.started_at)
       if (f.n < 3) continue // not enough work yet to judge
@@ -206,6 +215,85 @@ export async function decideHelpers(userId: string) {
       await sb.from('agent_helpers').update({ status: keep ? 'active' : 'retired', result: f.score, decided_at: new Date().toISOString(), note: `${h.note || ''} Trial: ${h.baseline} before, ${f.score} with the critic (${f.n} pieces).`.trim() }).eq('id', h.id)
       notes.push(keep ? `${NAMES[a]} keeps the critic: first-try score ${h.baseline} → ${f.score}.` : `${NAMES[a]} let the critic go: ${h.baseline} → ${f.score}, not enough of a lift.`)
     }
+  }
+  return notes
+}
+
+// ── Only up: keep each agent's best version, and roll back when it slips ──
+
+const DROP = 8
+const mean = (xs: number[]) => xs.reduce((t, x) => t + x, 0) / Math.max(1, xs.length)
+
+/** What makes an agent behave the way it does right now: its lessons, playbook and helpers. */
+async function snapshot(userId: string, agent: string) {
+  const sb = getAdminClient()
+  const [{ data: ls }, { data: pb }, { data: hs }] = await Promise.all([
+    sb.from('qa_lessons').select('id').eq('user_id', userId).eq('agent', agent).eq('active', true).limit(1000),
+    sb.from('agent_playbooks').select('id').eq('user_id', userId).eq('agent', agent).eq('status', 'active').limit(1).maybeSingle(),
+    sb.from('agent_helpers').select('id').eq('user_id', userId).eq('agent', agent).in('status', ['trial', 'active']),
+  ])
+  let extra: any = null
+  // Jarvis (and the agents scored through his exam) also run on his self-test lessons
+  if (['jarvis', 'fatima', 'zara', 'amara', 'nia'].includes(agent)) {
+    const { data: row } = await sb.from('settings').select('value').eq('user_id', userId).eq('key', 'jarvis_eval_lessons').maybeSingle()
+    try { extra = { jarvis_eval_lessons: row?.value ? JSON.parse(row.value) : [] } } catch { extra = null }
+  }
+  return { lesson_ids: (ls || []).map(l => l.id), playbook_id: pb?.id || null, helper_ids: (hs || []).map(h => h.id), extra }
+}
+
+/** Put an agent back the way it was at its best: lessons, playbook and helpers added since are removed. Omar's own rules are never touched. */
+async function rollBack(userId: string, agent: string, best: any) {
+  const sb = getAdminClient()
+  const now = await snapshot(userId, agent)
+  const keep = new Set<string>(best.lesson_ids || [])
+  const drop = now.lesson_ids.filter(id => !keep.has(id))
+  // In batches, so a long list of ids never makes the request too big
+  const chunks = (ids: string[]) => Array.from({ length: Math.ceil(ids.length / 60) }, (_, i) => ids.slice(i * 60, i * 60 + 60))
+  for (const ids of chunks(drop)) await sb.from('qa_lessons').update({ active: false, retired_reason: `Rolled back: ${NAMES[agent] || agent} did worse after it was added`, checked_at: new Date().toISOString() }).in('id', ids).neq('source', 'omar')
+  for (const ids of chunks([...keep])) await sb.from('qa_lessons').update({ active: true, retired_reason: null }).in('id', ids).eq('active', false).neq('source', 'omar')
+  if (now.playbook_id && now.playbook_id !== best.playbook_id) await sb.from('agent_playbooks').update({ status: 'retired' }).eq('id', now.playbook_id)
+  if (best.playbook_id && now.playbook_id !== best.playbook_id) await sb.from('agent_playbooks').update({ status: 'active', decided_at: new Date().toISOString() }).eq('id', best.playbook_id)
+  const helpersOut = now.helper_ids.filter(id => !(best.helper_ids || []).includes(id))
+  if (helpersOut.length) await sb.from('agent_helpers').update({ status: 'retired', decided_at: new Date().toISOString(), note: 'Let go when the agent was rolled back to its best version.' }).in('id', helpersOut)
+  if (best.extra?.jarvis_eval_lessons && agent === 'jarvis') await sb.from('settings').update({ value: JSON.stringify(best.extra.jarvis_eval_lessons) }).eq('user_id', userId).eq('key', 'jarvis_eval_lessons')
+  return { lessons_removed: drop.length, helpers_let_go: helpersOut.length, playbook_restored: !!best.playbook_id && now.playbook_id !== best.playbook_id }
+}
+
+/**
+ * Every night: an agent at or above its best (3-night average) is saved as its new best version.
+ * An agent that slips 8+ points below its best for two nights in a row is fired: replaced by its
+ * best version. If it slips again within two weeks, Iris also writes it a new playbook from scratch,
+ * which goes live only if it tests better.
+ */
+export async function ratchet(userId: string) {
+  const sb = getAdminClient()
+  const notes: string[] = []
+  const { data: sc } = await sb.from('agent_scores').select('agent, day, score, n').eq('user_id', userId).gte('day', new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10)).order('day')
+  for (const agent of [...new Set((sc || []).map(s => s.agent))]) {
+    if (agent === 'iris') continue // Iris is the judge; her exam is fixed and her rules don't come from lessons
+    try {
+      const xs = (sc || []).filter(s => s.agent === agent && s.score != null).map(s => Number(s.score))
+      if (xs.length < 3) continue
+      const avg3 = Math.round(mean(xs.slice(-3)))
+      const { data: vs } = await sb.from('agent_versions').select('*').eq('user_id', userId).eq('agent', agent).order('created_at', { ascending: false }).limit(30)
+      const best = (vs || []).filter(v => v.kind === 'best').sort((a, b) => Number(b.score) - Number(a.score))[0]
+      if (!best || avg3 >= Number(best.score)) {
+        await sb.from('agent_versions').insert({ user_id: userId, agent, kind: 'best', score: avg3, ...(await snapshot(userId, agent)) })
+        if (best && avg3 > Number(best.score)) notes.push(`${NAMES[agent] || agent} set a new best: ${avg3}.`)
+        continue
+      }
+      const last2 = xs.slice(-2)
+      const floor = Number(best.score) - DROP
+      if (!(avg3 < floor && last2.every(v => v < floor))) continue
+      const fires = (vs || []).filter(v => v.kind === 'fired')
+      if (fires[0] && Date.now() - new Date(fires[0].created_at).getTime() < 3 * 86400000) continue // give the rollback time to show
+      const done = await rollBack(userId, agent, best)
+      const again = fires.some(f => Date.now() - new Date(f.created_at).getTime() < 14 * 86400000)
+      let replaced = ''
+      if (again && (WRITERS as readonly string[]).includes(agent)) replaced = ((await coachTeam(userId, agent).catch(() => [])) as string[])[0] || ''
+      await sb.from('agent_versions').insert({ user_id: userId, agent, kind: 'fired', score: avg3, note: `Slipped to ${avg3} (best ${best.score}). ${JSON.stringify(done)}${replaced ? ` ${replaced}` : ''}`.slice(0, 900) })
+      notes.push(`${NAMES[agent] || agent} slipped to ${avg3} from a best of ${Math.round(Number(best.score))}, so that version was fired and the best one brought back${done.lessons_removed ? ` (${done.lessons_removed} newer lesson${done.lessons_removed === 1 ? '' : 's'} removed)` : ''}${done.helpers_let_go ? ', helper let go' : ''}.${replaced ? ` ${replaced}` : ''}`)
+    } catch { /* one agent's trouble never stops the rest */ }
   }
   return notes
 }
@@ -267,6 +355,7 @@ export async function teamNightly(userId: string, opts: { coach?: boolean } = {}
   const scores = await step(() => scoreTeam(userId), [] as any[])
   const pruned = await step(() => pruneLessons(userId), { retired: 0, kept: 0 })
   const helpers = await step(() => decideHelpers(userId), [] as string[])
+  const ratcheted = await step(() => ratchet(userId), [] as string[])
   const coaching = opts.coach ? await step(() => coachTeam(userId), [] as string[]) : []
   // Compare with a week ago
   const { data: prev } = await getAdminClient().from('agent_scores').select('agent, score, day').eq('user_id', userId).lte('day', new Date(Date.now() - 6 * 86400000).toLocaleDateString('en-CA', { timeZone: TZ })).order('day', { ascending: false }).limit(100)
@@ -277,19 +366,20 @@ export async function teamNightly(userId: string, opts: { coach?: boolean } = {}
     edits.edited ? `Learned from ${edits.edited} draft${edits.edited === 1 ? '' : 's'} you changed before sending: ${edits.lessons.slice(0, 3).join(' ')}` : '',
     edits.sent_as_written ? `${edits.sent_as_written} draft${edits.sent_as_written === 1 ? '' : 's'} went out the way the team wrote ${edits.sent_as_written === 1 ? 'it' : 'them'}.` : '',
     pruned.retired ? `Retired ${pruned.retired} lesson${pruned.retired === 1 ? '' : 's'} that didn't help.` : '',
-    ...helpers, ...coaching,
+    ...ratcheted, ...helpers, ...coaching,
   ].filter(Boolean).join(' ')
   if (body) await addEvent(userId, { kind: 'team_report', source_id: `team:${today()}`, title: 'Team report: how everyone did', body: body.slice(0, 1800), push: false })
-  return { scores: moves, edits, pruned, helpers, coaching }
+  return { scores: moves, edits, pruned, helpers, ratchet: ratcheted, coaching }
 }
 
 export async function scoreboard(userId: string) {
   const sb = getAdminClient()
-  const [{ data: sc }, { data: hs }, { data: ls }, { data: pb }] = await Promise.all([
+  const [{ data: sc }, { data: hs }, { data: ls }, { data: pb }, { data: vs }] = await Promise.all([
     sb.from('agent_scores').select('agent, day, score, n, basis').eq('user_id', userId).gte('day', new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10)).order('day'),
     sb.from('agent_helpers').select('agent, kind, status, baseline, result, started_at').eq('user_id', userId).in('status', ['trial', 'active']),
     sb.from('qa_lessons').select('agent').eq('user_id', userId).eq('active', true),
     sb.from('agent_playbooks').select('agent, status, decided_at').eq('user_id', userId).eq('status', 'active'),
+    sb.from('agent_versions').select('agent, kind, score, created_at').eq('user_id', userId).order('created_at', { ascending: false }).limit(300),
   ])
   const out: Record<string, any> = {}
   for (const a of ['fatima', 'amara', 'carlos', 'leo', 'nia', 'kenji', 'zara', 'iris', 'jarvis', 'team']) {
@@ -303,6 +393,8 @@ export async function scoreboard(userId: string) {
       helper: (hs || []).find(h => h.agent === a) || null,
       lessons: (ls || []).filter(l => l.agent === a).length,
       playbook_since: (pb || []).find(p => p.agent === a)?.decided_at || null,
+      best: Math.max(0, ...(vs || []).filter(v => v.agent === a && v.kind === 'best').map(v => Number(v.score))) || null,
+      last_fired: (vs || []).find(v => v.agent === a && v.kind === 'fired')?.created_at || null,
     }
   }
   return out

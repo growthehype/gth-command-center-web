@@ -24,6 +24,7 @@ Omar's CRM for Grow The Hype. Live at https://app.growthehype.ca. Everything in 
 - Agents: Fatima (calendar), Amara (finance), Carlos (creative), Leo (business development), Nia (inbox and emails), Kenji (tech), Zara (accounts), Iris (quality), Jarvis (voice), and `team` = Claude working in Omar's chats.
 - Iris (`quality.ts`) reviews client-facing work; each catch becomes a lesson in `qa_lessons` for the agent responsible (`agentFor` maps role names like "email writer" to a real agent). Agents read their lessons with `lessonsFor`.
 - Nightly (`team_nightly`, 10:40 UTC): scores in `agent_scores`, lessons from Omar's edits to agent drafts (`agent_drafts`), lessons that didn't help are retired (Omar's own rules never are), helpers (a critic) hired or let go in `agent_helpers`. Sundays Iris writes playbooks (`agent_playbooks`) and switches one on only if it beats the current one on recent real work.
+- Only up: `ratchet` saves each agent's best version (3-night average: its lessons, playbook, helpers). Two nights 8+ points under its best and that version is fired: rolled back to the best one (Omar's rules untouched). A second slip within two weeks also gets a fresh playbook from Iris, live only if it tests better. Helpers that lower a score are let go after 3 days.
 - Jarvis's own exam: `jarvis-eval.ts`, 30 questions nightly (10:10 UTC), lessons in settings `jarvis_eval_lessons`.
 
 ## Lessons learned the hard way (add to this list when something bites)
