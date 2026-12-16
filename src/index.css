@@ -4868,6 +4868,19 @@ button.brf-goal:hover { border-color: var(--color-border-hard); }
 .jv-pets em { font-style: normal; font-size: 11px; opacity: .55; }
 
 /* Jarvis: things it opens and pulls up */
+/* Settings: speed and accuracy */
+.jv-perf { margin: 4px 0 12px; display: grid; gap: 8px; }
+.jv-perf-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.jv-perf-row div { padding: 9px 8px; border-radius: 10px; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.07); text-align: center; }
+.jv-perf-row b { display: block; font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.jv-perf-row b.is-bad { color: #ff8a7a; }
+.jv-perf-row em { display: block; font-style: normal; font-size: 10px; opacity: .5; margin-top: 2px; }
+.jv-perf-days { display: flex; align-items: flex-end; gap: 6px; height: 54px; padding: 0 2px; }
+.jv-perf-days span { flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 3px; }
+.jv-perf-days i { width: 100%; max-width: 22px; border-radius: 4px 4px 2px 2px; background: var(--jv-cyan); opacity: .55; }
+.jv-perf-days em { font-style: normal; font-size: 9.5px; opacity: .45; }
+.jv-perf-test p { margin: 2px 0; font-size: 12.5px; }
+.jv-perf-test span { opacity: .5; }
 /* Settings: what Jarvis remembers */
 .jv-mem { list-style: none; margin: 4px 0 10px; padding: 0; display: grid; gap: 6px; max-height: 260px; overflow-y: auto; }
 .jv-mem li { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border-radius: 10px; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.07); font-size: 12.5px; line-height: 1.45; }

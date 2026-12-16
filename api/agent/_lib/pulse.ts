@@ -179,8 +179,9 @@ async function prepBrief(userId: string, e: any, c: any, who: string[], pp: Prep
     systemPrompt: `You are Jarvis, Omar's chief of staff at Grow The Hype. Write the spoken brief he hears about 10 minutes before a client meeting. It must take about 20 seconds to say: 50 to 65 words, four or five short sentences, no lists or headings. In this order: who it's with and what we do for them; the one thing that matters most right now (what's open, late or waiting, with the real number or date); money only if something is owed either way; the last thing they emailed about; and one thing to get out of this meeting. Use only the facts given, never guess. Say amounts and dates the way a person would. Canadian spelling.`,
     messages: [{ role: 'user', content: `TODAY: ${localNow().date}\nMEETING: ${e.title} at ${e.when}${who.length ? ` with ${who.join(', ')}` : ''}${c.status && c.status !== 'active' ? ` (they are a ${c.status})` : ''}\nLIVE SNAPSHOT: ${JSON.stringify(snap).slice(0, 5000)}\nCLIENT RECORD: ${JSON.stringify(info).slice(0, 3500)}\nAGREEMENT/FILES: ${JSON.stringify(docs).slice(0, 2500)}\nRECENT EMAILS (both ways, newest first): ${mail.map((m: any) => `${day(m.internalDate)} ${/grow ?the ?hype|omar/i.test(m.from) ? 'Omar' : m.from}: ${m.subject}: ${m.snippet}`).join(' | ').slice(0, 1600)}` }],
     maxTokens: 400, tier: 'write',
-  }).catch(() => null)
-  return (r?.content || []).filter((x: any) => x.type === 'text').map((x: any) => x.text).join('').trim()
+  }).catch((e: any) => { console.error('meeting brief failed', e?.message || e); return { content: [], error: String(e?.message || e).slice(0, 200) } as any })
+  const text = (r?.content || []).filter((x: any) => x.type === 'text').map((x: any) => x.text).join('').trim()
+  return text || (r?.error ? `ERROR: ${r.error}` : '')
 }
 
 async function meetingPrep(userId: string) {
@@ -199,7 +200,7 @@ async function meetingPrep(userId: string) {
     const { data: known } = await sb.from('jarvis_events').select('id').eq('user_id', userId).eq('source_id', `prep:${e.id}`).maybeSingle()
     if (known) continue
     const brief = await prepBrief(userId, e, m.c, m.who, pp)
-    if (!brief) continue
+    if (!brief || brief.startsWith('ERROR:')) continue
     const time = String(e.when || '').match(/\d{1,2}:\d{2}\s*[ap]\.?m\.?/i)?.[0] || ''
     if (await addEvent(userId, { kind: 'meeting_prep', source_id: `prep:${e.id}`, client_id: m.c.id, title: `Before your ${time ? time + ' ' : ''}meeting: ${m.c.name}`.slice(0, 120), body: brief, data: { when: e.when, client: m.c.name, with: m.who, event: e.title } })) n++
   }

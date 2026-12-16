@@ -747,7 +747,8 @@ export default function Jarvis() {
     navigator.mediaDevices?.addEventListener?.('devicechange', switchMic)
     return () => { window.removeEventListener('gth-mic-changed', switchMic); navigator.mediaDevices?.removeEventListener?.('devicechange', switchMic) }
   }, [refreshMics, startWakeWord])
-  useEffect(() => { if (settings) api({ mode: 'memory_list' }).then(setMem).catch(() => setMem(null)) }, [settings])
+  const [perf, setPerf] = useState<any | null>(null)
+  useEffect(() => { if (settings) { api({ mode: 'memory_list' }).then(setMem).catch(() => setMem(null)); api({ mode: 'metrics' }).then(setPerf).catch(() => setPerf(null)) } }, [settings])
   const forgetMem = async (kind: 'rule' | 'fact', key: string) => {
     setMem(m => m && ({ rules: kind === 'rule' ? m.rules.filter(r => r.rule !== key) : m.rules, facts: kind === 'fact' ? m.facts.filter(f => f.id !== key) : m.facts }))
     await api({ mode: 'memory_delete', kind, key }).catch(() => api({ mode: 'memory_list' }).then(setMem).catch(() => {}))
@@ -1346,6 +1347,28 @@ export default function Jarvis() {
             : pushState === 'blocked' ? <p className="jv-hint">Notifications are blocked for this site. Allow them in the browser's site settings, then come back here.</p>
             : pushState === 'unsupported' ? <p className="jv-hint">This browser can't receive notifications. On iPhone, add the app to your home screen first.</p>
             : <button className="jv-link" onClick={enablePush}>Turn on notifications for this {IS_PHONE ? 'phone' : 'computer'}</button>}
+          <h4>Speed and accuracy</h4>
+          {!perf ? <p className="jv-hint">Loading…</p> : (
+            <div className="jv-perf">
+              <div className="jv-perf-row">
+                <div><b>{perf.first_word_ms ? (perf.first_word_ms / 1000).toFixed(1) + 's' : '—'}</b><em>to first word</em></div>
+                <div><b>{perf.answer_ms ? (perf.answer_ms / 1000).toFixed(1) + 's' : '—'}</b><em>full answer</em></div>
+                <div><b>{perf.asks}</b><em>asks this week</em></div>
+                <div><b className={perf.errors ? 'is-bad' : ''}>{perf.errors}</b><em>errors</em></div>
+              </div>
+              {perf.asks > 0 && (() => { const mx = Math.max(1, ...perf.by_day.map((d: any) => d.ms || 0)); return (
+                <div className="jv-perf-days" aria-label="Typical answer time by day">
+                  {perf.by_day.map((d: any) => <span key={d.day} title={`${d.day}: ${d.n} asks${d.ms ? `, ${(d.ms / 1000).toFixed(1)}s typical` : ''}`}><i style={{ height: `${d.ms ? Math.max(8, (d.ms / mx) * 100) : 4}%` }} /><em>{new Date(d.day + 'T12:00:00').toLocaleDateString('en-CA', { weekday: 'narrow' })}</em></span>)}
+                </div>) })()}
+              {perf.answer_p90_ms && <p className="jv-hint">9 in 10 answers finish within {(perf.answer_p90_ms / 1000).toFixed(1)}s.{perf.slow_tools?.[0] ? ` Slowest: ${perf.slow_tools.slice(0, 2).map((t: any) => t.tool.replace(/_/g, ' ')).join(', ')}.` : ''}</p>}
+              {perf.self_test ? (
+                <div className="jv-perf-test">
+                  <p><b>Self-test:</b> {perf.self_test.right} of {perf.self_test.total} right <span>({new Date(perf.self_test.at).toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })})</span></p>
+                  {perf.self_test.misses.map((x: any, i: number) => <p key={i} className="jv-hint">“{x.q}” {x.note}</p>)}
+                </div>
+              ) : <p className="jv-hint">The nightly self-test runs at 3 a.m.; results show here.</p>}
+            </div>
+          )}
           <h4>What Jarvis remembers</h4>
           {!mem ? <p className="jv-hint">Loading…</p> : !mem.rules.length && !mem.facts.length ? <p className="jv-hint">Nothing yet. Tell him how you like things done ("always cc Lana on Healthy Bedroom invoices") or something that stays true ("Emma prefers mornings") and he keeps it.</p> : (
             <ul className="jv-mem">

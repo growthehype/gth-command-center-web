@@ -703,6 +703,34 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         if (/^[0-9a-f-]{36}$/.test(id) && ms > 0 && ms < 120000) await getAdminClient().from('jarvis_metrics').update({ first_audio_ms: ms }).eq('id', id).eq('user_id', user.id)
         return res.status(200).json({ ok: true })
       }
+      // Speed and accuracy, for the panel tucked in settings
+      if (b.mode === 'metrics') {
+        const sb = getAdminClient()
+        const since = new Date(Date.now() - 7 * 86400000).toISOString()
+        const [{ data: m }, { data: ev }] = await Promise.all([
+          sb.from('jarvis_metrics').select('took_ms, first_text_ms, first_audio_ms, steps, tools, streamed, error, device, created_at').eq('user_id', user.id).eq('kind', 'ask').gte('created_at', since).order('created_at', { ascending: false }).limit(1000),
+          sb.from('jarvis_evals').select('run_id, verdict, question, note, created_at').eq('user_id', user.id).order('created_at', { ascending: false }).limit(120),
+        ])
+        const rows = m || []
+        const med = (xs: number[]) => { const a = xs.filter(x => x > 0).sort((p, q) => p - q); return a.length ? a[Math.floor(a.length / 2)] : null }
+        const p90 = (xs: number[]) => { const a = xs.filter(x => x > 0).sort((p, q) => p - q); return a.length ? a[Math.min(a.length - 1, Math.floor(a.length * 0.9))] : null }
+        const byTool = new Map<string, number[]>()
+        for (const r of rows) for (const t of r.tools || []) byTool.set(t, [...(byTool.get(t) || []), r.took_ms])
+        const lastRun = ev?.[0]?.run_id
+        const run = (ev || []).filter(e => e.run_id === lastRun)
+        return res.status(200).json({
+          asks: rows.length,
+          first_word_ms: med(rows.map(r => r.first_audio_ms || 0)),
+          first_text_ms: med(rows.map(r => r.first_text_ms || 0)),
+          answer_ms: med(rows.map(r => r.took_ms)),
+          answer_p90_ms: p90(rows.map(r => r.took_ms)),
+          errors: rows.filter(r => r.error).length,
+          recent_errors: rows.filter(r => r.error).slice(0, 3).map(r => ({ at: r.created_at, error: r.error })),
+          slow_tools: [...byTool.entries()].map(([t, xs]) => ({ tool: t, n: xs.length, ms: med(xs) })).filter(x => x.n >= 2).sort((a, b) => (b.ms || 0) - (a.ms || 0)).slice(0, 5),
+          by_day: [...Array(7)].map((_, i) => { const d = new Date(Date.now() - (6 - i) * 86400000).toLocaleDateString('en-CA', { timeZone: 'America/Edmonton' }); const xs = rows.filter(r => new Date(r.created_at).toLocaleDateString('en-CA', { timeZone: 'America/Edmonton' }) === d); return { day: d, n: xs.length, ms: med(xs.map(r => r.took_ms)) } }),
+          self_test: lastRun ? { at: run[0]?.created_at, total: run.length, right: run.filter(e => e.verdict === 'right').length, misses: run.filter(e => e.verdict === 'wrong' || e.verdict === 'partly').slice(0, 6).map(e => ({ q: e.question, note: e.note })) } : null,
+        })
+      }
       if (b.mode === 'memory_list') { const m = await import('./agent/_lib/jarvis-memory'); return res.status(200).json(await m.memoryList(user.id)) }
       if (b.mode === 'memory_delete') { const m = await import('./agent/_lib/jarvis-memory'); return res.status(200).json(await m.memoryDelete(user.id, b.kind === 'fact' ? 'fact' : 'rule', String(b.key || ''))) }
       if (b.mode === 'followups') return res.status(200).json(await listFollowUps(user.id))
