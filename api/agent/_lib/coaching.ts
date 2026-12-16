@@ -270,6 +270,7 @@ export async function ratchet(userId: string) {
   const notes: string[] = []
   const { data: sc } = await sb.from('agent_scores').select('agent, day, score, n').eq('user_id', userId).gte('day', new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10)).order('day')
   for (const agent of [...new Set((sc || []).map(s => s.agent))]) {
+    if (!NAMES[agent]) continue // only the real team
     if (agent === 'iris') continue // Iris is the judge; her exam is fixed and her rules don't come from lessons
     try {
       const xs = (sc || []).filter(s => s.agent === agent && s.score != null).map(s => Number(s.score))
