@@ -9,6 +9,8 @@ import { growthStatus } from './growth'
 const TZ = 'America/Edmonton'
 const KEY = 'jarvis_snapshot'
 const dayOf = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: TZ })
+/** 2026-12-22 -> "Tue Dec 22", so nobody has to work out the weekday */
+const wd = (t: string) => String(t || '').replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g, (m) => new Date(`${m}T12:00:00Z`).toLocaleDateString('en-CA', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' }).replace(/\./g, ''))
 const clock = (d: Date) => d.toLocaleTimeString('en-CA', { timeZone: TZ, hour: 'numeric', minute: '2-digit' }).replace('a.m.', 'a.m.').replace('p.m.', 'p.m.')
 
 export async function buildSnapshot(userId: string) {
@@ -35,7 +37,7 @@ export async function buildSnapshot(userId: string) {
     ov?.questions_for_omar?.length ? `Open yes/no questions for Omar: ${(ov.questions_for_omar || []).length}` : '',
     g ? `Money this month: collected $${g.collected}, invoiced $${g.booked}, MRR $${g.mrr_now ?? 'unknown'} (monthly billing only)${g.pipeline?.contract_balances_still_to_bill ? `, still to bill on contracts $${g.pipeline.contract_balances_still_to_bill}` : ''}` : '',
   ].filter(Boolean)
-  const snap = { at: new Date().toISOString(), text: lines.join('\n'), took_ms: Date.now() - t0 }
+  const snap = { at: new Date().toISOString(), text: wd(lines.join('\n')), took_ms: Date.now() - t0 }
   const sb = getAdminClient()
   const value = JSON.stringify(snap)
   const { data: row } = await sb.from('settings').select('id').eq('user_id', userId).eq('key', KEY).maybeSingle()

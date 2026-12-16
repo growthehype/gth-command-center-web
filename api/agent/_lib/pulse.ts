@@ -226,6 +226,11 @@ export async function previewMeetingPrep(userId: string, days = 7) {
 // ── Briefings ─────────────────────────────────────────────────────
 
 export async function composeBriefing(userId: string, kind: 'morning' | 'evening') {
+  return (await composeBriefingFull(userId, kind)).text
+}
+
+/** The briefing text, plus the yes/no task questions it ends with (so a spoken yes can close them). */
+export async function composeBriefingFull(userId: string, kind: 'morning' | 'evening') {
   const sb = getAdminClient()
   const { date } = localNow()
   const since = new Date(Date.now() - (kind === 'morning' ? 16 : 10) * 3600000).toISOString()
@@ -235,7 +240,7 @@ export async function composeBriefing(userId: string, kind: 'morning' | 'evening
     sb.from('pending_messages').select('id').eq('user_id', userId).eq('status', 'pending'),
     sb.from('tasks').select('text').eq('user_id', userId).eq('done', true).gte('completed_at', `${date}T00:00:00`).limit(20),
   ])
-  const { data: qs } = await sb.from('task_questions').select('question').eq('user_id', userId).eq('status', 'open').limit(3)
+  const { data: qs } = await sb.from('task_questions').select('id, question').eq('user_id', userId).eq('status', 'open').order('created_at').limit(kind === 'morning' ? 2 : 0)
   let tomorrow: any[] = []
   if (kind === 'evening') { const t = new Date(Date.now() + 86400000).toLocaleDateString('en-CA', { timeZone: TZ }); tomorrow = await listEvents(userId, t, t).catch(() => []) }
   const facts = {
@@ -247,11 +252,12 @@ export async function composeBriefing(userId: string, kind: 'morning' | 'evening
   }
   const r = await askClaude({
     systemPrompt: kind === 'morning'
-      ? `You are Jarvis, Omar's chief of staff. Write his spoken morning briefing: about 110 words, warm and sharp, no lists or headings. Today's meetings, what came in overnight, money (who owes, what's ready to send), where he stands against his monthly goal, any client at risk, follow-ups waiting for his yes, and end with the ONE thing that matters most today. Only use the facts. Amounts the way a person says them.`
+      ? `You are Jarvis, Omar's chief of staff. Write his spoken morning briefing: about 110 words, warm and sharp, no lists or headings. Today's meetings, what came in overnight, money (who owes, what's ready to send), where he stands against his monthly goal, any client at risk, follow-ups waiting for his yes, then the ONE thing that matters most today. If quick_questions_for_omar has any, finish with them word for word as yes/no questions ("Two quick ones: did you ...? And did ...?"), nothing after them. Only use the facts. Amounts the way a person says them.`
       : `You are Jarvis, Omar's chief of staff. Write his spoken end-of-day wrap: about 80 words, no lists. What got done today, what came in, anything still open that matters, and tomorrow's first move (first meeting or most important task). Only use the facts. Amounts the way a person says them.`,
-    messages: [{ role: 'user', content: JSON.stringify(facts).slice(0, 9000) }], maxTokens: 600, tier: 'write',
+    messages: [{ role: 'user', content: JSON.stringify(facts).slice(0, 9000) }], maxTokens: 700, tier: 'write',
   })
-  return (r.content || []).filter((x: any) => x.type === 'text').map((x: any) => x.text).join('').trim()
+  const text = (r.content || []).filter((x: any) => x.type === 'text').map((x: any) => x.text).join('').trim()
+  return { text, questions: (qs || []).map(q => ({ id: q.id, question: q.question })) }
 }
 
 async function briefings(userId: string) {
@@ -260,8 +266,8 @@ async function briefings(userId: string) {
   let n = 0
   const has = async (id: string) => !!(await getAdminClient().from('jarvis_events').select('id').eq('user_id', userId).eq('source_id', id).maybeSingle()).data
   if (mins >= 7 * 60 + 45 && mins < 11 * 60 && !(await has(`brief:morning:${date}`))) {
-    const text = await composeBriefing(userId, 'morning').catch(() => '')
-    if (text && await addEvent(userId, { kind: 'briefing_morning', source_id: `brief:morning:${date}`, title: 'Your morning briefing is ready', body: text })) n++
+    const b = await composeBriefingFull(userId, 'morning').catch(() => ({ text: '', questions: [] as any[] }))
+    if (b.text && await addEvent(userId, { kind: 'briefing_morning', source_id: `brief:morning:${date}`, title: 'Your morning briefing is ready', body: b.text, data: { questions: b.questions } })) n++
   }
   if (mins >= 17 * 60 + 15 && mins < 21 * 60 && !(await has(`brief:evening:${date}`))) {
     const text = await composeBriefing(userId, 'evening').catch(() => '')

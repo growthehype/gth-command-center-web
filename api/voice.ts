@@ -717,7 +717,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
       if (b.mode === 'briefing') {
         const kind = b.kind === 'evening' ? 'evening' : 'morning'
-        return res.status(200).json({ text: await composeBriefing(user.id, kind) })
+        const { composeBriefingFull } = await import('./agent/_lib/pulse')
+        return res.status(200).json(await composeBriefingFull(user.id, kind))
       }
       // The phone/desktop reports when Jarvis's voice actually started, for the speed dashboard
       if (b.mode === 'metric') {
@@ -881,6 +882,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const img = b.image && typeof b.image.data === 'string' && /^image\/(jpeg|png|webp)$/.test(String(b.image.media_type)) && b.image.data.length < 4_000_000 && /^[A-Za-z0-9+/=]+$/.test(b.image.data.slice(0, 200)) ? { type: 'image', source: { type: 'base64', media_type: String(b.image.media_type), data: b.image.data } } : null
   const messages: any[] = [...history, { role: 'user', content: img ? [img, { type: 'text', text: `${question}\n\n(Omar is showing you the picture above: ${b.image?.from === 'camera' ? 'a photo he just took with his phone' : 'what is on his computer screen right now'}. Answer from what you can see, then use tools only if he asks for something beyond it.)` }] : question }]
   const changed: string[] = []
+  // Everyday questions the snapshot covers get the quick model for the first step
+  const quick = !!snap && !img && (b.fast === true || (b.fast !== false && /^(what'?s|what is|whats|do i have|any|who|how many|how much|when'?s|when is|is there|are there)\b.*\b(calendar|today|tomorrow|tonight|morning|afternoon|schedule|meeting|owe|owes|owing|unpaid|invoice|invoices|draft|drafts|overdue|due|mrr|recurring|collected|made this month)\b/i.test(question) && !/\b(email|emailed|reply|replied|said|ads?|site|website|analytics|why|draft (an|a|the) email)\b/i.test(question)))
   // Streaming: the reply is sent as it's written (event-stream), so Jarvis can start talking at once
   const streaming = b.stream === true
   const t0 = Date.now()
@@ -950,7 +953,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       } : undefined
       // The moment a tool call starts, say a short line (before the tool's details are even written)
       const onTool = streaming ? (name: string) => { if (!ackSent && !spoken.trim()) { const line = ackFor([name === 'web_search' ? 'search_web' : name]); if (line) { ackSent = true; send('ack', { text: name === 'web_search' ? 'Looking that up.' : line }) } } } : undefined
-      try { r = await askClaude({ systemPrompt: systemFull, messages, tools: toolsNow(), maxTokens: 4000, tier: 'write', cache: { systemStable: stable }, onText, onTool, ...(b.think === false ? { thinking: false } : {}) }) }
+      try { r = await askClaude({ systemPrompt: systemFull, messages, tools: toolsNow(), maxTokens: 4000, tier: quick && i === 0 ? 'fast' : 'write', cache: { systemStable: stable }, onText, onTool, ...(b.think === false ? { thinking: false } : {}) }) }
       catch (e: any) {
         // Web search not switched on for this API account: carry on without it
         if (webOk && /web_search|server tool|tool type/i.test(String(e?.message || e))) { webOk = false; i--; continue }

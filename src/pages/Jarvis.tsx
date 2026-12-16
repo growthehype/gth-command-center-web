@@ -207,6 +207,7 @@ export default function Jarvis() {
   const [sources, setSources] = useState<Src[]>([])
   const [mem, setMem] = useState<{ rules: { rule: string; area: string }[]; facts: { id: string; fact: string; about: string }[] } | null>(null)
   const abortRef = useRef<AbortController | null>(null)
+  const sayBriefRef = useRef<(t: string, q?: { id: string; question: string }[]) => Promise<void>>(async () => {})
   // Jarvis's eyes: a shared screen (desktop) or a photo (phone camera)
   const screenRef = useRef<{ stream: MediaStream; video: HTMLVideoElement } | null>(null)
   const [screenOn, setScreenOn] = useState(false)
@@ -345,7 +346,8 @@ export default function Jarvis() {
     const e = alertQueue.current.shift()!
     spokenRef.current.add(e.id)
     const long = e.kind.startsWith('briefing') || e.kind === 'meeting_prep'
-    sayRef.current(long ? (e.body || e.title) : `${e.title}.${e.kind === 'payment' && e.data?.invoice ? ` It matches ${e.data.invoice}.` : ''}`)
+    if (long) sayBriefRef.current(e.body || e.title, e.data?.questions)
+    else sayRef.current(`${e.title}.${e.kind === 'payment' && e.data?.invoice ? ` It matches ${e.data.invoice}.` : ''}`)
   }, [state, alerts])
 
   // Phone and desktop notifications through the browser's push service
@@ -369,11 +371,24 @@ export default function Jarvis() {
       setPushState('on')
     } catch (e: any) { setError(e.message || 'Could not turn on alerts') }
   }
+  /** Read a briefing. When it ends with yes/no task questions, Jarvis keeps listening so "yes" or "no" closes them. */
+  const sayBrief = async (text: string, questions?: { id: string; question: string }[]) => {
+    setAnswer(text)
+    if (questions?.length) setHistory(h => [...h, { role: 'assistant' as const, content: `${text}\n(These were task questions. When Omar answers, call answer_task_question for each: ${questions.map(q => `id ${q.id} = "${q.question}"`).join('; ')}.)` }].slice(-8))
+    const my = reqRef.current
+    await sayRef.current(text)
+    if (!questions?.length || !prefsRef.current.followUp) return
+    window.setTimeout(() => {
+      if (stateRef.current !== 'idle' || my !== reqRef.current) return
+      if (wakeRef.current) wakeRef.current.arm(9000); else if ((canListen() || phoneListening()) && audioOk.current) pushToTalkRef.current?.(true)
+    }, 300)
+  }
+  sayBriefRef.current = sayBrief
   const playBriefing = async (kind?: 'morning' | 'evening') => {
     primeAudio(); primeSpeech()
     const k = kind || (new Date().getHours() >= 15 ? 'evening' : 'morning')
     setError(''); setHeard(k === 'morning' ? 'Morning briefing' : 'End-of-day wrap'); setAnswer(''); setState('thinking')
-    try { const j = await api({ mode: 'briefing', kind: k }); setAnswer(j.text); await say(j.text) } catch (e: any) { setError(e.message); backToIdle() }
+    try { const j = await api({ mode: 'briefing', kind: k }); await sayBrief(j.text, j.questions) } catch (e: any) { setError(e.message); backToIdle() }
   }
   const decideFu = async (ids: string[] | 'all', decision: 'send' | 'skip') => {
     setFuBusy(true)
@@ -1252,7 +1267,7 @@ export default function Jarvis() {
             <div key={t.id} className={`jv-toast is-${t.kind}`}>
               <b>{t.title}</b>{t.body && <span>{t.body.length > 220 && !t.kind.startsWith('briefing') && t.kind !== 'meeting_prep' ? t.body.slice(0, 220) + '…' : t.body}</span>}
               <div>{t.kind === 'payment' && t.data?.invoice && <button onClick={() => { setToasts(x => x.filter(y => y.id !== t.id)); primeAudio(); ask(`Mark invoice ${t.data.invoice} paid today`) }}>Mark {t.data.invoice} paid</button>}
-                {(t.kind.startsWith('briefing') || t.kind === 'meeting_prep') && <button onClick={() => { primeAudio(); say(t.body || t.title) }}>Play</button>}
+                {(t.kind.startsWith('briefing') || t.kind === 'meeting_prep') && <button onClick={() => { primeAudio(); sayBrief(t.body || t.title, t.data?.questions) }}>Play</button>}
                 <button onClick={() => setToasts(x => x.filter(y => y.id !== t.id))}>Dismiss</button></div>
             </div>
           ))}
@@ -1263,7 +1278,7 @@ export default function Jarvis() {
           <div className="jv-set-head"><span>Alerts</span><button className="jv-icon" onClick={() => setBellOpen(false)} aria-label="Close alerts"><X size={15} /></button></div>
           {alerts.length ? <ul>{alerts.map(a => (
             <li key={a.id} className={`is-${a.kind}`}><b>{a.title}</b>{a.body && <span>{a.body.slice(0, 260)}</span>}<em>{new Date(a.created_at).toLocaleString('en-CA', { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</em>
-              {(a.kind.startsWith('briefing') || a.kind === 'meeting_prep') && <button onClick={() => { primeAudio(); say(a.body || a.title) }}>Play</button>}</li>
+              {(a.kind.startsWith('briefing') || a.kind === 'meeting_prep') && <button onClick={() => { primeAudio(); sayBrief(a.body || a.title, a.data?.questions) }}>Play</button>}</li>
           ))}</ul> : <p className="jv-hint">Nothing yet. Payments, website leads, client replies, ad calls and meeting prep show up here and Jarvis tells you as they happen.</p>}
         </div>
       )}
