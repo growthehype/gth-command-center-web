@@ -233,6 +233,8 @@ async function callMessages(apiKey: string, body: any): Promise<{ ok: boolean; s
 
 // Set once the API says this model can't switch thinking off; from then on short jobs ask for low effort instead
 let noThinkOff = false
+// Set once the API says this model doesn't take temperature; from then on it's left out up front
+let noTemperature = false
 
 export async function askClaude(params: AskClaudeParams): Promise<any> {
   const apiKey = process.env.ANTHROPIC_API_KEY
@@ -284,12 +286,14 @@ export async function askClaude(params: AskClaudeParams): Promise<any> {
     if (noThinkOff) { body.output_config = { ...(body.output_config || {}), effort: 'low' }; if (body.max_tokens <= 2000) body.max_tokens += 2000 }
     else body.thinking = { type: 'disabled' }
   }
+  if (noTemperature) delete body.temperature
   const call = (b: any) => (params.onText ? callMessagesStream(apiKey, b, params.onText, params.onTool) : callMessages(apiKey, b))
   let r = await call(body)
 
   // Self-heal on request shapes a model doesn't accept, then retry once.
   const errText = (x: typeof r) => JSON.stringify(x.data || '')
-  if (!r.ok && r.status === 400) {
+  // Up to three rounds: one fix can reveal the next (thinking, then temperature)
+  for (let round = 0; round < 3 && !r.ok && r.status === 400; round++) {
     const msg = errText(r)
     let patched = false
     if (/tool_choice/i.test(msg) && body.tool_choice) {
@@ -308,10 +312,12 @@ export async function askClaude(params: AskClaudeParams): Promise<any> {
       patched = true
     }
     if (/temperature/i.test(msg) && 'temperature' in body) {
+      noTemperature = true
       delete body.temperature
       patched = true
     }
-    if (patched) r = await call(body)
+    if (!patched) break
+    r = await call(body)
   }
 
   const modelMissing = !r.ok && (r.status === 404 || errText(r).includes('not_found'))
