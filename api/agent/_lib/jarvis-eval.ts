@@ -25,7 +25,7 @@ export async function buildQuestions(userId: string, max = 30): Promise<Q[]> {
   const in30 = dayOf(new Date(Date.now() + 30 * 86400000))
   const [{ data: clients }, { data: invoices }, { data: tasks }, pp, events] = await Promise.all([
     sb.from('clients').select('id, name, status, email').eq('user_id', userId),
-    sb.from('invoices').select('num, amount, status, due_date, client_id').eq('user_id', userId).in('status', ['draft', 'sent', 'overdue']),
+    sb.from('invoices').select('num, amount, status, due_date, client_id, notes').eq('user_id', userId).in('status', ['draft', 'sent', 'overdue']),
     sb.from('tasks').select('text, due_date, client_id, tags').eq('user_id', userId).eq('done', false),
     prepPeople(userId),
     listEvents(userId, today, in30).catch(() => [] as any[]),
@@ -44,7 +44,7 @@ export async function buildQuestions(userId: string, max = 30): Promise<Q[]> {
 
   const qs: Q[] = [
     { topic: 'money', question: 'Who owes us money right now?', evidence: `Unpaid invoices (sent or overdue): ${inv(unpaid)}` },
-    { topic: 'money', question: 'Do I have any invoice drafts that haven\'t gone out?', evidence: `Invoice drafts: ${inv(drafts)}. Note: hosting invoices that send themselves on a schedule may be drafts on purpose.` },
+    { topic: 'money', question: 'Do I have any invoice drafts that haven\'t gone out?', evidence: `Invoice drafts: ${inv(drafts)}. Hosting invoices (notes mention a hosting plan) wait on purpose until their send date and aren't late: ${drafts.filter((i: any) => /hosting_plan_id/.test(JSON.stringify(i.notes || ''))).map((i: any) => i.num).join(', ') || 'none'}.` },
     { topic: 'calendar', question: "What's on my calendar today?", evidence: `Today (${today}): ${evList(evOn(today))}` },
     { topic: 'calendar', question: "What's on my calendar tomorrow?", evidence: `Tomorrow (${tomorrow}): ${evList(evOn(tomorrow))}` },
     { topic: 'tasks', question: 'How many overdue tasks do I have?', evidence: `Past due and not waiting on someone else: ${odClients.length} for clients or internal${odClients.length ? ` (${odClients.slice(0, 10).map(t => `${t.text.slice(0, 70)}, due ${t.due_date}`).join('; ')})` : ''}, plus ${odProspects.length} on prospects. Either total, or the split, is a right answer.` },
@@ -67,7 +67,7 @@ export async function buildQuestions(userId: string, max = 30): Promise<Q[]> {
     const next = events.find((e: any) => new Date(e.start).getTime() > Date.now() && prepClient(e, { clients: [c], people: contacts })?.c)
     qs.push({ topic: 'calendar', question: `When's my next meeting with ${c.name}?`, evidence: next ? `Next event with them in the next 30 days: ${next.title} at ${say(new Date(next.start))}` : 'No meeting with them in the next 30 days on the calendar.' })
     const ct = (tasks || []).filter(t => t.client_id === c.id)
-    qs.push({ topic: 'tasks', question: `What's open for ${c.name}?`, evidence: `${ct.length} open tasks for ${c.name}: ${ct.slice(0, 12).map(t => `${t.text}${t.due_date ? ` (due ${t.due_date})` : ''}${(t.tags || []).includes('waiting') ? ' [waiting on them]' : ''}`).join('; ') || 'none'}` })
+    qs.push({ topic: 'tasks', question: `What's open for ${c.name}?`, evidence: `${ct.length} open tasks for ${c.name}: ${ct.slice(0, 45).map(t => `${t.text}${t.due_date ? ` (due ${t.due_date})` : ''}${(t.tags || []).includes('waiting') ? ' [waiting on them]' : ''}`).join('; ') || 'none'}` })
   }
   return qs.slice(0, max)
 }
@@ -75,7 +75,7 @@ export async function buildQuestions(userId: string, max = 30): Promise<Q[]> {
 async function judge(q: Q, answer: string) {
   const tool = { name: 'verdict', description: 'Report the verdict.', input_schema: { type: 'object', properties: { verdict: { type: 'string', enum: ['right', 'partly', 'wrong', 'cant_tell'] }, note: { type: 'string', description: 'One short sentence: what was wrong or missing. Empty when right.' } }, required: ['verdict'] } }
   const r = await askClaude({
-    systemPrompt: `You check a voice assistant's answers against the records. Judge only the main point the question asks about. "right": the main point matches the evidence, even if the answer adds details the evidence doesn't show (the assistant can see more records than you). "partly": it gets the main point mostly right but misses or blurs something the evidence shows clearly. "wrong": it states something the evidence contradicts (a wrong date, amount, count or person, or says nothing is there when something is, or the reverse). "cant_tell": the evidence says nothing about the main point. Extra detail beyond the evidence is fine unless it contradicts it (the assistant can see more than you). Small wording and rounding are fine; "tomorrow" or a weekday that matches the date is fine. Today is ${dayOf(new Date())} (Edmonton). Always give a note when the verdict isn't right.`,
+    systemPrompt: `You check a voice assistant's answers against the records. Judge only the main point the question asks about. "right": the main point matches the evidence, even if the answer adds details the evidence doesn't show (the assistant can see more records than you). "partly": it gets the main point mostly right but misses or blurs something the evidence shows clearly. "wrong": it states something the evidence contradicts (a wrong date, amount, count or person, or says nothing is there when something is, or the reverse). "cant_tell": the evidence says nothing about the main point. Extra detail beyond the evidence is fine unless it contradicts it (the assistant can see more than you). Small wording and rounding are fine; "tomorrow" or a weekday that matches the date is fine. Right now it is ${new Date().toLocaleString('en-CA', { timeZone: TZ, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} in Edmonton, so events earlier today have passed. For "what's open" questions, a good answer picks out what matters (due soon, late, waiting) rather than listing everything: don't mark it down for leaving out minor tasks or for not giving the total. Always give a note when the verdict isn't right.`,
     messages: [{ role: 'user', content: `QUESTION: ${q.question}\nEVIDENCE FROM THE RECORDS: ${q.evidence}\nASSISTANT'S ANSWER: ${answer}` }],
     tools: [tool], maxTokens: 400, tier: 'write',
   })
@@ -84,8 +84,8 @@ async function judge(q: Q, answer: string) {
 }
 
 /** Run it: ask each question through the real Jarvis (read-only), judge, save, report. */
-export async function runSelfTest(userId: string, ask: (question: string) => Promise<{ answer: string; took_ms: number }>, opts: { max?: number; report?: boolean } = {}) {
-  const run = `eval-${new Date().toISOString().slice(0, 16)}`
+export async function runSelfTest(userId: string, ask: (question: string) => Promise<{ answer: string; took_ms: number }>, opts: { max?: number; report?: boolean; tag?: string } = {}) {
+  const run = `eval-${new Date().toISOString().slice(0, 16)}${opts.tag ? `-${opts.tag}` : ''}`
   const qs = await buildQuestions(userId, opts.max || 30)
   const rows: any[] = []
   for (let i = 0; i < qs.length; i += 6) {

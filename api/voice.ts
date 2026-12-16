@@ -59,6 +59,7 @@ How to answer:
 How you're heard (the app speaks your words while you write them, so this is about speed):
 - When you need tools, call them straight away with no words first. The app already says a short line like "Checking your inbox".
 - Put the answer in the first sentence and keep that sentence short; details after.
+- Speak in sentences: never bullet points, numbered lists, headings or bold. For "what's open" give the few things that matter (late, due soon, waiting on someone), not the whole list, and offer the rest.
 - Talk like a person, not a dashboard: never say tool or field names, flags, colours or labels ("the unanswered flag", "amber", "client_watch"). Say what they mean.
 - Keep spoken answers short: two to four sentences unless he asks for detail or a rundown. Offer more instead of reading everything.
 - Tool results start with [sources: S1=..., S2=...]. After your last sentence, add the ids of the sources your answer actually relied on, like ⟦S1,S3⟧, as the very last thing. Never say the ids or mention sources in words. Leave it out when no tool was used.`
@@ -663,12 +664,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const { runSelfTest } = await import('./agent/_lib/jarvis-eval')
       const base = `https://${req.headers.host || 'app.growthehype.ca'}`
       const ask = async (question: string) => {
-        const r = await fetch(`${base}/api/voice`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-agent-token': agentToken }, body: JSON.stringify({ question, persona: 'jarvis', now: new Date().toLocaleString('en-CA', { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Edmonton' }) }) })
+        const r = await fetch(`${base}/api/voice`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-agent-token': agentToken }, body: JSON.stringify({ question, persona: 'jarvis', ...(typeof b.think === 'boolean' ? { think: b.think } : {}), now: new Date().toLocaleString('en-CA', { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Edmonton' }) }) })
         const j: any = await r.json().catch(() => ({}))
         if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`)
         return { answer: String(j.answer || ''), took_ms: Number(j.took_ms) || 0 }
       }
-      return res.status(200).json(await runSelfTest(user.id, ask, { max: Math.min(30, Number(b.max) || 30), report: b.report !== false }))
+      return res.status(200).json(await runSelfTest(user.id, ask, { max: Math.min(30, Number(b.max) || 30), report: b.report !== false, tag: typeof b.think === 'boolean' ? (b.think ? 'think' : 'nothink') : undefined }))
     } catch (e: any) { return res.status(500).json({ error: String(e?.message || e).slice(0, 300) }) }
   }
   if (agentToken && b.mode === 'quiet_leads') {

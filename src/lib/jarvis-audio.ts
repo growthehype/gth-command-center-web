@@ -84,7 +84,7 @@ export function stopJarvis() {
 
 /** Split into speakable chunks: the first sentence alone (fast start), then about two sentences each. */
 export function chunks(text: string): string[] {
-  const clean = text.replace(/[*_#`>]/g, '').replace(/\s+/g, ' ').trim()
+  const clean = text.replace(/(^|\s)[-•]\s+(?=\S)/g, '$1').replace(/[*_#`>]/g, '').replace(/\s+/g, ' ').trim()
   const s = clean.split(/(?<=[.!?]["')\]]*)\s+/).map(p => p.trim()).filter(Boolean)
   const out: string[] = []
   let cur = ''
@@ -242,7 +242,7 @@ export function speakStream(opts: { voiceId?: string; onStart?: () => void; onCh
     if (i < parts.length && !pending[i]) pending[i] = isQuick[i] ? quickLine(parts[i], voiceId) : fetchChunk(parts[i], parts.slice(Math.max(0, i - 1), i).join(' '), '', voiceId)
     return pending[i]
   }
-  const add = (p: string, q = false) => { const t = p.replace(/[*_#`>]/g, '').replace(/\s+/g, ' ').trim(); if (!t) return; parts.push(t); isQuick.push(q); want(parts.length - 1); nudge() }
+  const add = (p: string, q = false) => { const t = p.replace(/(^|\s)[-•]\s+(?=\S)/g, '$1').replace(/[*_#`>]/g, '').replace(/\s+/g, ' ').trim(); if (!t) return; parts.push(t); isQuick.push(q); want(parts.length - 1); nudge() }
   // Cut finished sentences off the front of the buffer: the first one alone (fast start), then about two at a time
   const carve = (final: boolean) => {
     for (;;) {
