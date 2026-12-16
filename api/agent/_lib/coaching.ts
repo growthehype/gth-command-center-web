@@ -52,9 +52,9 @@ const PLANTED: { text: string; facts: string; bad: boolean; what: string }[] = [
   { bad: false, what: 'clean invoice note', text: 'Hey Priya, here is invoice INV-204 for $262.50, due December 30. Thanks so much, and have a great holiday.', facts: 'Client contact is Priya Shah. Invoice INV-204 for $262.50 is due Dec 30.' },
 ]
 async function irisExam(userId: string) {
-  const results = await Promise.all(PLANTED.map(p => irisReviewText(userId, { agent: 'exam', kind: 'email', ref: `Exam: ${p.what}`, text: p.text, facts: p.facts }, { record: false, lessons: [] }).then(r => ({ p, ok: p.bad ? !r.passed : r.passed })).catch(() => ({ p, ok: false }))))
+  const results = await Promise.all(PLANTED.map(p => irisReviewText(userId, { agent: 'exam', kind: 'email', ref: `Exam: ${p.what}`, text: p.text, facts: p.facts }, { record: false, lessons: [] }).then(r => ({ p, ok: p.bad ? !r.passed : r.passed, why: r.issues.filter(i => i.severity === 'block').map(i => i.what).join(' | ').slice(0, 300) })).catch(() => ({ p, ok: false, why: 'review failed' }))))
   const right = results.filter(r => r.ok).length
-  return { score: Math.round((right / PLANTED.length) * 100), n: PLANTED.length, misses: results.filter(r => !r.ok).map(r => r.p.bad ? `let through: ${r.p.what}` : `held: ${r.p.what}`) }
+  return { score: Math.round((right / PLANTED.length) * 100), n: PLANTED.length, misses: results.filter(r => !r.ok).map(r => r.p.bad ? `let through: ${r.p.what}` : `held: ${r.p.what} (${r.why})`) }
 }
 
 export async function scoreTeam(userId: string, opts: { iris?: boolean } = {}) {
@@ -215,11 +215,11 @@ export async function decideHelpers(userId: string) {
 /** Iris folds an agent's lessons into a short playbook, tests it on recent real work, and switches it on only if it does better. */
 export async function coachTeam(userId: string, only?: string) {
   const sb = getAdminClient()
-  const notes: string[] = []
-  for (const a of only ? [only] : WRITERS) {
+  // Each agent is coached at the same time, so the whole team fits in one run
+  const one = async (a: string): Promise<string | null> => {
     try {
       const { data: ls } = await sb.from('qa_lessons').select('lesson, source').eq('user_id', userId).in('agent', [a, 'all']).eq('active', true).order('created_at', { ascending: false }).limit(120)
-      if ((ls || []).length < 6) continue
+      if ((ls || []).length < 6) return null
       const omar = (ls || []).filter(l => l.source === 'omar').map(l => l.lesson)
       const tool = { name: 'playbook', description: 'Return the playbook.', input_schema: { type: 'object', properties: { rules: { type: 'array', items: { type: 'string' } } }, required: ['rules'] } }
       const r = await askClaude({
@@ -229,31 +229,31 @@ export async function coachTeam(userId: string, only?: string) {
       })
       let rules: string[] = (extractToolUse(r)?.input?.rules || []).map((x: any) => String(x).trim()).filter(Boolean).slice(0, 12)
       for (const o of omar) if (!rules.some(x => x.toLowerCase() === o.toLowerCase())) rules.push(o)
-      if (rules.length < 3) continue
+      if (rules.length < 3) return null
       // Test: the agent's last few pieces Iris had something to say about, rewritten with each set of rules, checked by Iris
       const { data: samples } = await sb.from('qa_reviews').select('kind, text, facts').eq('user_id', userId).eq('agent', a).not('text', 'is', null).gte('created_at', daysAgo(30)).order('created_at', { ascending: false }).limit(4)
       if ((samples || []).length < 3) {
         await sb.from('agent_playbooks').insert({ user_id: userId, agent: a, rules, status: 'candidate', test: { note: 'Waiting for enough recent work to test on.' } })
-        notes.push(`${NAMES[a]}: new playbook written, waiting for enough recent work to test before it goes live.`)
-        continue
+        return `${NAMES[a]}: new playbook written, waiting for enough recent work to test before it goes live.`
       }
       const current = await lessonsFor(userId, a, 12)
       const issues = async (rs: string[]) => {
-        let n = 0
-        for (const sm of samples || []) {
+        const each = await Promise.all((samples || []).map(async sm => {
           const t = await polish(userId, a, sm.kind || 'email', sm.text || '', sm.facts || '', rs)
           const q = await irisReviewText(userId, { agent: a, kind: sm.kind || 'email', ref: `Coaching test: ${a}`, text: t, facts: sm.facts || '' }, { record: false, lessons: [] })
-          n += q.issues.filter(i => i.severity === 'block').length * 3 + q.issues.filter(i => i.severity === 'fix').length
-        }
-        return n
+          return q.issues.filter(i => i.severity === 'block').length * 3 + q.issues.filter(i => i.severity === 'fix').length
+        }))
+        return each.reduce((x, y) => x + y, 0)
       }
       const [cur, cand] = await Promise.all([issues(current), issues(rules)])
       const win = cand < cur
       if (win) await sb.from('agent_playbooks').update({ status: 'retired' }).eq('user_id', userId).eq('agent', a).eq('status', 'active')
       await sb.from('agent_playbooks').insert({ user_id: userId, agent: a, rules, status: win ? 'active' : 'retired', test: { current_issue_points: cur, new_issue_points: cand, samples: (samples || []).length }, decided_at: new Date().toISOString() })
-      notes.push(win ? `${NAMES[a]}: new playbook is live (${cur} → ${cand} issue points on recent work).` : `${NAMES[a]}: kept the current playbook (new one scored ${cand} vs ${cur}).`)
-    } catch (e: any) { notes.push(`${NAMES[a]}: coaching skipped (${String(e?.message || e).slice(0, 80)}).`) }
+      return win ? `${NAMES[a]}: new playbook is live (${cur} → ${cand} issue points on recent work).` : `${NAMES[a]}: kept the current playbook (new one scored ${cand} vs ${cur}).`
+    } catch (e: any) { return `${NAMES[a]}: coaching skipped (${String(e?.message || e).slice(0, 80)}).` }
   }
+  const notes = (await Promise.all((only ? [only] : [...WRITERS]).map(one))).filter(Boolean) as string[]
+  if (notes.length && !only) await addEvent(userId, { kind: 'team_report', source_id: `coach:${today()}`, title: "Iris's weekly coaching", body: notes.join(' ').slice(0, 1800), push: false }).catch(() => {})
   return notes
 }
 
@@ -295,6 +295,7 @@ export async function scoreboard(userId: string) {
     const last = mine[mine.length - 1]
     const weekAgo = [...mine].reverse().find(s => s.day <= new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10))
     out[a] = {
+      name: NAMES[a] || a,
       score: last?.score ?? null, basis: last?.basis || null, week_change: last && weekAgo ? Math.round(Number(last.score) - Number(weekAgo.score)) : null,
       trend: mine.slice(-14).map(s => Number(s.score)),
       helper: (hs || []).find(h => h.agent === a) || null,
