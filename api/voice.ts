@@ -94,7 +94,7 @@ const JARVIS = `You are JARVIS, the voice of Omar's Command Center at Grow The H
   - "Plan my day" or "what should I work on": plan_day. Say the blocks in order with times and a few words on why. If he says book it, add each block with add_calendar_event.
   - Websites: sites_status (up, slow, last deploys, failed deploys), site_deploys for one site, site_forms for form leads. A rollback needs his clear yes first, then rollback_site with confirmed true.
   - Google Ads: ads_report for the numbers, ads_insights for what to change (wasted search terms as negative keywords, budget-limited campaigns, campaigns spending with no leads). Give the dollar amounts. Changes in Google Ads are made by Omar or in a Claude chat with the browser; say exactly what to change.
-  - Meta ads: meta_report. If it isn't connected, say so in one line and that the token goes in Jarvis settings, Connections.
+  - Meta ads: meta_live for anything about right now or a specific ad (live from Meta), meta_report for trends over weeks. To pause, turn on or change a budget, use meta_change (it reads back and waits for his yes). If it isn't connected, say so in one line and that the token goes in Jarvis settings, Connections.
   - Content: content_plan for a month (Carlos plans, CK's shot list included, saved on the client's Files tab), write_content for one caption, reel script, post or newsletter (for Omar's own brand leave client out), content_calendar for what's coming up.
   - Money in: "did I get paid", "did X pay": check business_recap money_in, including etransfers_in_gmail (every e-Transfer in his Gmail, even before the invoice is marked paid), and billing_check for that client. Clients can pay under a company name (Healthy Bedroom pays as ARAAM INC.). Never say nothing came in without checking both. Never say an invoice wasn't emailed from its CRM status alone: billing_check looks in his sent mail.
   - Invoices: create_invoice_draft for new work, email_invoices to send or draft them, billing_check when money comes up, draft_invoice_reminders to chase what's past due (friendly, waits for his OK), update_invoice to mark paid.
@@ -248,7 +248,7 @@ const ACKS: [RegExp, string][] = [
   [/^(list_tasks|check_tasks|task_questions)$/, 'Checking your tasks.'],
   [/^(billing_check|list_invoices|growth_status|revenue_stats|revenue_by_month|project_balances|business_recap|create_invoice_draft)$/, 'Pulling up the numbers.'],
   [/^(draft_email|edit_draft|write_content|draft_follow_ups|draft_invoice_reminders)$/, 'Writing that now.'],
-  [/^(ads_report|ads_insights|meta_report)$/, 'Checking the ads.'],
+  [/^(ads_report|ads_insights|meta_report|meta_live|meta_change)$/, 'Checking the ads.'],
   [/^(nfl_scores|team_schedule|fantasy_team|fantasy_lineup_check|fantasy_waivers|ufc_card)$/, 'Checking the scores.'],
   [/^(sites_status|site_deploys|site_forms|rollback_site)$/, 'Checking the sites.'],
   [/^(content_plan|content_calendar)$/, 'On it.'],
@@ -275,6 +275,7 @@ function sourcesFor(name: string, input: any, out: any): Omit<Source, 'id'>[] {
   if (name === 'client_snapshot' || name === 'find_client') { const c = out?.client || out; return [{ label: String(c?.name || input?.client || input?.query || 'Client').slice(0, 32), page: 'clients', client_id: c?.id }] }
   if (name === 'client_watch' || name === 'client_health') return [{ label: 'Client watch', page: 'clients' }]
   if (name === 'ads_report' || name === 'ads_insights') return [{ label: `Google Ads${input?.client ? ` · ${String(input.client).slice(0, 24)}` : ''}`, url: 'https://ads.google.com/' }]
+  if (name === 'meta_live' && out?.account) return [{ label: `Meta · ${String(out.account).slice(0, 24)}`, url: 'https://adsmanager.facebook.com/' }]
   if (name === 'meta_report') return [{ label: `Meta ads${input?.client ? ` · ${String(input.client).slice(0, 24)}` : ''}`, url: 'https://adsmanager.facebook.com/' }]
   if (/^(sites_status|site_deploys|site_forms)$/.test(name)) return [{ label: 'Netlify', url: 'https://app.netlify.com/' }]
   if (name === 'draft_email' || name === 'edit_draft') return [{ label: 'Draft in Gmail', url: 'https://mail.google.com/mail/u/0/#drafts' }]
@@ -327,6 +328,7 @@ const OPS_READ = [
   { name: 'site_deploys', description: 'Recent Netlify deploys for one site (by client name or domain), with errors.', input_schema: { type: 'object', properties: { site: { type: 'string' } }, required: ['site'] } },
   { name: 'site_forms', description: 'Form submissions on the Netlify sites (contact forms, quote requests), newest first. Pass a site to narrow it.', input_schema: { type: 'object', properties: { site: { type: 'string' }, days: { type: 'number' } } } },
   { name: 'ads_insights', description: 'Google Ads health check for one client or all: this week against last (spend, leads, cost per lead), campaigns spending with no leads, search terms costing money with no leads (negative keyword ideas), campaigns limited by budget, campaigns that stopped showing. Use for "how are the ads doing", "where are we wasting money", "what should I change in T&C\'s ads".', input_schema: { type: 'object', properties: { client: { type: 'string' } } } },
+  { name: 'meta_live', description: "A client's Meta (Facebook/Instagram) ads live from Meta right now: today's spend and clicks, and the last 7 days for every ad set and ad with status, daily budget, spend, link clicks, landing page visits, cost per visit, CTR and frequency, with their ids. Use for 'how are Jasper's ads doing today', 'is the Hinton video still running', and before any change.", input_schema: { type: 'object', properties: { client: { type: 'string' } }, required: ['client'] } },
   { name: 'meta_report', description: 'Meta (Facebook and Instagram) ads for a client: spend, results (leads, message chats, purchases), cost per result, this week against last, by campaign, and campaigns spending with no results.', input_schema: { type: 'object', properties: { client: { type: 'string' }, days: { type: 'number' } } } },
   { name: 'content_calendar', description: 'Posts planned in the coming days for a client or everyone: date, format, platform, hook.', input_schema: { type: 'object', properties: { client: { type: 'string' }, days: { type: 'number' } } } },
   { name: 'nfl_scores', description: 'Live NFL: every game this week with score, quarter and clock, who has the ball, red zone, last play, TV, spread and win odds; byes; and his teams first. Use for "what\'s the Bills score", "who\'s winning the late games", "any red zone action".', input_schema: { type: 'object', properties: {} } },
@@ -358,6 +360,7 @@ async function browserTask(userId: string, input: any) {
   const { data } = await sb.from('browser_jobs').select('id, task, site, status, result, created_at, updated_at').eq('user_id', userId).neq('status', 'cancelled').order('created_at', { ascending: false }).limit(10)
   return { jobs: data || [] }
 }
+const META_CHANGE_TOOL = { name: 'meta_change', description: "Change a Meta ad set or ad by voice: pause it, turn it back on, or set an ad set's daily budget (up to $500). Always two steps: call with the id from meta_live and the action; it gives you the exact question to ask. Ask it and stop. Only after Omar's next message is a clear yes, call again with confirmed true. Never change anything he didn't ask for.", input_schema: { type: 'object', properties: { id: { type: 'string' }, action: { type: 'string', enum: ['pause', 'activate', 'daily_budget'] }, daily_budget: { type: 'number', description: 'Dollars per day, for daily_budget' }, confirmed: { type: 'boolean' } }, required: ['id', 'action'] } }
 const SEND_DRAFT_TOOL = { name: 'send_draft', description: "Send one of Omar's Gmail drafts, by voice. Always two steps: first call with just draft_id (from list_drafts); it checks the draft and tells you what to ask. Ask Omar that one question and stop. Only when his next message is a clear yes, call again with confirmed true. Never pass confirmed true in the same turn you read it back. If he says anything but yes, don't send.", input_schema: { type: 'object', properties: { draft_id: { type: 'string' }, confirmed: { type: 'boolean' } }, required: ['draft_id'] } }
 const OPS_WRITE = [
   { name: 'set_goal', description: "Save Omar's monthly revenue goal and/or MRR goal (dollars, including GST like the invoices).", input_schema: { type: 'object', properties: { monthly_revenue: { type: 'number' }, mrr: { type: 'number' } } } },
@@ -467,6 +470,7 @@ async function opsTool(name: string, input: any, userId: string) {
   if (name === 'edit_draft') return editDraft(userId, input || {})
   if (name === 'find_contact') return findContact(userId, { name: String(input?.name || ''), client: input?.client ? String(input.client) : undefined, heard_email: input?.heard_email ? String(input.heard_email) : undefined })
   if (name === 'list_drafts') return listDrafts(userId, String(input?.find || ''))
+  if (name === 'meta_live') { const { metaLive } = await import('./agent/_lib/meta-live'); return metaLive(userId, input || {}) }
   if (name === 'meeting_brief') { const { previewMeetingPrep } = await import('./agent/_lib/pulse'); return previewMeetingPrep(userId, Number(input?.days) || 7) }
   if (name === 'client_snapshot') { const { clientSnapshot } = await import('./agent/_lib/watch'); return clientSnapshot(userId, String(input?.client || ''), !!input?.fresh) }
   if (name === 'client_watch') {
@@ -661,6 +665,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
       return res.status(200).json(await runSelfTest(user.id, ask, { max: Math.min(30, Number(b.max) || 30), report: b.report !== false }))
     } catch (e: any) { return res.status(500).json({ error: String(e?.message || e).slice(0, 300) }) }
+  }
+  if (agentToken && b.mode === 'meta_check') {
+    try { const { metaLive } = await import('./agent/_lib/meta-live'); return res.status(200).json(await metaLive(user.id, { client: String(b.client || 'Jasper') })) } catch (e: any) { return res.status(200).json({ error: String(e?.message || e).slice(0, 300) }) }
   }
   if (agentToken && b.mode === 'prep_preview') {
     try { const { previewMeetingPrep } = await import('./agent/_lib/pulse'); return res.status(200).json(await previewMeetingPrep(user.id, Number(b.days) || 7)) } catch (e: any) { return res.status(500).json({ error: String(e?.message || e).slice(0, 200) }) }
@@ -885,6 +892,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   // Everyday questions the snapshot covers get the quick model for the first step
   // The quick model was tested on everyday questions and wasn't faster to the first word than the writing model with its cached prompt, so it's only used when asked for (testing)
   const quick = !!snap && !img && b.fast === true
+  // Plain questions (what, who, when, did...) answer without thinking first: it was costing a second or two before the first word.
+  // Requests to do something (draft, book, plan) keep it.
+  const noThink = b.think === false || (b.think !== true && !img && /^(hey |ok |okay )?(jarvis[, ]+)?(what|what's|whats|who|who's|when|when's|where|how many|how much|how are|how is|how's|do i|did|does|is|are|any|have|has)\b/i.test(question) && !/\b(draft|write|send|book|schedule|move|plan|create|add|make|change|update|why)\b/i.test(question))
   // Streaming: the reply is sent as it's written (event-stream), so Jarvis can start talking at once
   const streaming = b.stream === true
   const t0 = Date.now()
@@ -926,7 +936,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const opsNames = new Set([...OPS_READ, ...OPS_WRITE].map(t => t.name))
     const crmTools = (agentToken ? anthropicTools.filter(t => READ_ONLY.has(t.name)) : anthropicTools).filter(t => !opsNames.has(t.name))
     let webOk = true
-    const toolsNow = () => [...crmTools, ...LIFE_TOOLS, ...OPS_READ, ...(agentToken ? [] : [SCREEN_TOOL, MUSIC_TOOL, SEND_DRAFT_TOOL, BROWSER_TOOL, ...OPS_WRITE]), ...(webOk ? [WEB_SEARCH] : [])]
+    const toolsNow = () => [...crmTools, ...LIFE_TOOLS, ...OPS_READ, ...(agentToken ? [] : [SCREEN_TOOL, MUSIC_TOOL, SEND_DRAFT_TOOL, BROWSER_TOOL, META_CHANGE_TOOL, ...OPS_WRITE]), ...(webOk ? [WEB_SEARCH] : [])]
     const actions: ScreenAction[] = []
     // Always end with something spoken: if the work ran long or came back without words,
     // ask for a short wrap-up of what was done instead of "I didn't catch that".
@@ -954,7 +964,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       } : undefined
       // The moment a tool call starts, say a short line (before the tool's details are even written)
       const onTool = streaming ? (name: string) => { if (!ackSent && !spoken.trim()) { const line = ackFor([name === 'web_search' ? 'search_web' : name]); if (line) { ackSent = true; send('ack', { text: name === 'web_search' ? 'Looking that up.' : line }) } } } : undefined
-      try { r = await askClaude({ systemPrompt: systemFull, messages, tools: toolsNow(), maxTokens: 4000, tier: quick && i === 0 ? 'fast' : 'write', cache: { systemStable: stable }, onText, onTool, ...(b.think === false ? { thinking: false } : {}) }) }
+      try { r = await askClaude({ systemPrompt: systemFull, messages, tools: toolsNow(), maxTokens: 4000, tier: quick && i === 0 ? 'fast' : 'write', cache: { systemStable: stable }, onText, onTool, ...(noThink ? { thinking: false } : {}) }) }
       catch (e: any) {
         // Web search not switched on for this API account: carry on without it
         if (webOk && /web_search|server tool|tool type/i.test(String(e?.message || e))) { webOk = false; i--; continue }
@@ -972,7 +982,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         await incrementCounter(user.id, 'voice')
         const answer = (streaming ? cleanAnswer(spoken) : text) || 'Done. Ask me again if you want the details.'
         await metric({ steps: i + 1 })
-        return finish({ answer, changed, actions, sources: pickSources(full, cites), took_ms: Date.now() - began, first_text_ms: firstText ? firstText - t0 : null, steps: i + 1, metric_id: metricId || undefined, ...(agentToken ? { diag: { usage: r.usage, snapshot: !!snap } } : {}) })
+        return finish({ answer, changed, actions, sources: pickSources(full, cites), took_ms: Date.now() - began, first_text_ms: firstText ? firstText - t0 : null, steps: i + 1, metric_id: metricId || undefined, ...(agentToken ? { diag: { usage: r.usage, snapshot: !!snap, no_think: noThink } } : {}) })
       }
       messages.push({ role: 'assistant', content })
       used.push(...uses.map((u: any) => String(u.name)))
@@ -985,6 +995,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           if (u.name === 'music') {
             actions.push({ kind: 'music', action: String(u.input?.action || ''), query: String(u.input?.query || '') } as any)
             results.push({ type: 'tool_result', tool_use_id: u.id, content: JSON.stringify({ done: true, now: b.music || null }) })
+            return results[0]
+          }
+          if (u.name === 'meta_change') {
+            if (agentToken) throw new ToolError('Read only')
+            const { metaChange } = await import('./agent/_lib/meta-live')
+            const out = await metaChange(user.id, u.input || {}, question)
+            if ((out as any).done) changed.push('meta_change')
+            results.push({ type: 'tool_result', tool_use_id: u.id, content: JSON.stringify(out).slice(0, 4000) })
             return results[0]
           }
           if (u.name === 'browser_task') {

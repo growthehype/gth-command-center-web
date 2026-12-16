@@ -375,7 +375,14 @@ export async function runPulse(userId: string) {
     })
   }
   // Meta ads, hourly (only once a token is saved)
-  if (mins % 60 < 5) await step('meta', async () => { const { syncMeta } = await import('./meta'); return syncMeta(userId) })
+  if (mins % 60 < 5) await step('meta', async () => {
+    const { syncMeta } = await import('./meta')
+    try { return await syncMeta(userId) } catch (e: any) {
+      // Say so once a day instead of quietly serving old numbers
+      await addEvent(userId, { kind: 'meta_token', source_id: `meta-err:${localNow().date}`, title: 'Meta ads stopped updating', body: `${String(e?.message || e).slice(0, 200)} Until then Jarvis's Meta numbers are from the last good update.`, push: false })
+      throw e
+    }
+  })
   // Fantasy: lineup check before kickoff (Sunday 9:30 and Thursday 4:30) and waiver ideas Tuesday morning
   const fantasyStep = async (what: 'lineup' | 'waivers') => {
     const f = await import('./fantasy')
