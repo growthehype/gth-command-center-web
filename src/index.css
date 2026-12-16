@@ -4460,6 +4460,9 @@ button.brf-goal:hover { border-color: var(--color-border-hard); }
 .jv-set-head { display: flex; justify-content: space-between; align-items: center; color: var(--jv-cyan); margin-bottom: 6px; }
 .jv-settings h4 { display: flex; align-items: center; gap: 6px; margin: 18px 0 10px; color: var(--jv-faint); font-weight: 500; }
 .jv-voices { display: flex; flex-direction: column; gap: 6px; }
+.jv-voices.is-row { flex-direction: row; }
+.jv-voices.is-row li { flex: 1 1 0; min-width: 0; }
+.jv-voices.is-row button { height: 100%; align-items: flex-start; }
 .jv-voices button { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--jv-line); text-align: left; color: var(--jv-ink); transition: border-color .2s, background .2s; }
 .jv-voices button:hover { border-color: var(--jv-line-2); }
 .jv-voices button.is-on { border-color: var(--jv-cyan); background: rgba(90,170,255,.07); }

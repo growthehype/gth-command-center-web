@@ -9,7 +9,7 @@ import { primeSpeech, listen, canListen, type ListenHandle } from '@/lib/voice'
 import { IS_TOUCH_DEVICE } from '@/lib/device'
 import { recordListen, canRecord, primeRecorder } from '@/lib/record-listen'
 import { listMics, chosenMicId, savedMicId, saveMicId, openMic, type Mic as MicDevice } from '@/lib/mic'
-import { speakJarvis, stopJarvis, primeAudio, voiceLevel, startWake, resetVoiceProblems, setVoiceEconomy, JARVIS_VOICES, savedJarvisVoice, saveJarvisVoice, type WakeHandle, type VoiceProblem } from '@/lib/jarvis-audio'
+import { speakJarvis, stopJarvis, primeAudio, voiceLevel, startWake, resetVoiceProblems, setVoiceEconomy, JARVIS_VOICES, savedJarvisVoice, saveJarvisVoice, VOICE_SPEEDS, savedVoiceSpeed, saveVoiceSpeed, type VoiceSpeed, type WakeHandle, type VoiceProblem } from '@/lib/jarvis-audio'
 import Reactor, { type ReactorState } from '@/components/jarvis/Reactor'
 import AgentAvatar, { LOOKS, type AgentKey } from '@/components/jarvis/AgentAvatar'
 import CountUp from '@/components/ui/CountUp'
@@ -644,6 +644,7 @@ export default function Jarvis() {
 
   // Microphone choice: reopen the mic and restart "Hey Jarvis" on the new one
   const [mics, setMics] = useState<MicDevice[]>([])
+  const [speed, setSpeed] = useState<VoiceSpeed>(savedVoiceSpeed())
   const [micPick, setMicPick] = useState(savedMicId())
   const [micUsing, setMicUsing] = useState('')
   const [micLive, setMicLive] = useState(0)
@@ -1154,6 +1155,16 @@ export default function Jarvis() {
             ))}
           </ul>
           <p className="jv-hint">Tapping a voice plays a short sample.</p>
+          <h4>Speaking speed</h4>
+          <ul className="jv-voices is-row">
+            {VOICE_SPEEDS.map(v => (
+              <li key={v.id}>
+                <button className={speed === v.id ? 'is-on' : ''} onClick={() => { saveVoiceSpeed(v.id); setSpeed(v.id); sample(voiceId) }}>
+                  <span><b>{v.label}</b><em>{v.note}</em></span>{speed === v.id && <Check size={14} />}
+                </button>
+              </li>
+            ))}
+          </ul>
           <h4><KeyRound size={12} /> ElevenLabs</h4>
           {vstatus?.configured ? (
             <p className="jv-hint">{vstatus.ok === false ? 'Key saved, but ElevenLabs rejected it.' : `Connected${vstatus.tier ? ` · ${vstatus.tier} plan` : ''}${usedPct != null ? ` · ${usedPct}% of this month's characters used` : ''}`}</p>

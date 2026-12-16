@@ -102,12 +102,27 @@ export type VoiceProblem = 'no_key' | 'bad_key' | 'out_of_credits' | 'voice_need
 let economy = false
 /** Cheaper, faster ElevenLabs model (half the credits). */
 export const setVoiceEconomy = (on: boolean) => { economy = on }
+// How fast Jarvis talks. ElevenLabs speeds the voice up to 1.2x naturally; "Fastest" adds a little playback speed on top.
+export const VOICE_SPEEDS = [
+  { id: 'normal', label: 'Normal', note: 'Relaxed pace', tts: 1.0, play: 1.0 },
+  { id: 'fast', label: 'Fast', note: 'Brisk, still natural', tts: 1.15, play: 1.0 },
+  { id: 'fastest', label: 'Fastest', note: 'Gets to the point', tts: 1.2, play: 1.1 },
+] as const
+export type VoiceSpeed = typeof VOICE_SPEEDS[number]['id']
+const SPEED_KEY = 'gth_jarvis_speed'
+export function savedVoiceSpeed(): VoiceSpeed {
+  try { const v = localStorage.getItem(SPEED_KEY); if (VOICE_SPEEDS.some(x => x.id === v)) return v as VoiceSpeed } catch { /* private mode */ }
+  return 'fast'
+}
+export function saveVoiceSpeed(id: VoiceSpeed) { try { localStorage.setItem(SPEED_KEY, id) } catch { /* private mode */ } }
+const speedOf = () => VOICE_SPEEDS.find(x => x.id === savedVoiceSpeed()) || VOICE_SPEEDS[1]
+
 async function fetchChunk(text: string, prev: string, next: string, voiceId: string): Promise<{ url?: string; problem?: VoiceProblem }> {
   const { data: { session: s } } = await supabase.auth.getSession()
   const r = await fetch('/api/voice', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${s?.access_token || ''}` },
-    body: JSON.stringify({ mode: 'tts', text, previous_text: prev, next_text: next, voice_id: voiceId, economy }),
+    body: JSON.stringify({ mode: 'tts', text, previous_text: prev, next_text: next, voice_id: voiceId, economy, speed: speedOf().tts }),
   })
   if (!r.ok) { const j = await r.json().catch(() => ({})); return { problem: (j.error || 'tts_failed') as VoiceProblem } }
   const blob = await r.blob()
@@ -167,6 +182,8 @@ export async function speakJarvis(text: string, opts: { voiceId?: string; onStar
       a.onended = () => resolve(true)
       a.onerror = () => resolve(false)
       a.src = got.url!
+      a.playbackRate = speedOf().play
+      try { (a as any).preservesPitch = true } catch { /* older browsers */ }
       a.play().catch((err: any) => resolve(err?.name === 'NotAllowedError' ? 'blocked' : false))
     })
     if (my !== session) return 'stopped'

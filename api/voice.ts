@@ -213,7 +213,7 @@ async function tts(res: VercelResponse, b: any) {
       previous_text: speakable(String(b.previous_text || '')).slice(-400) || undefined,
       next_text: speakable(String(b.next_text || '')).slice(0, 400) || undefined,
       apply_text_normalization: b.economy ? 'auto' : 'on',
-      voice_settings: { stability: 0.55, similarity_boost: 0.85, style: 0.1, use_speaker_boost: true, speed: 1.0 },
+      voice_settings: { stability: 0.55, similarity_boost: 0.85, style: 0.1, use_speaker_boost: true, speed: Math.min(1.2, Math.max(0.8, Number(b.speed) || 1.0)) },
     }),
   })
   if (r.status !== 429) break

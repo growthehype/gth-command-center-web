@@ -104,7 +104,7 @@ export async function speak(text: string, opts: { voiceName?: string; onStart?: 
     await new Promise<void>(resolve => {
       const u = new SpeechSynthesisUtterance(parts[i])
       if (v) { u.voice = v; u.lang = v.lang }
-      u.rate = /natural|premium|enhanced|neural/i.test(v?.name || '') ? 1.03 : 1.0
+      u.rate = (/natural|premium|enhanced|neural/i.test(v?.name || '') ? 1.03 : 1.0) * ({ normal: 1, fast: 1.12, fastest: 1.25 } as Record<string, number>)[(() => { try { return localStorage.getItem('gth_jarvis_speed') || 'fast' } catch { return 'fast' } })()]
       u.onend = () => resolve()
       u.onerror = () => resolve()
       s.speak(u)
