@@ -232,6 +232,8 @@ export async function coachTeam(userId: string, only?: string) {
       if (rules.length < 3) return null
       // Test: the agent's last few pieces Iris had something to say about, rewritten with each set of rules, checked by Iris
       const { data: samples } = await sb.from('qa_reviews').select('kind, text, facts').eq('user_id', userId).eq('agent', a).not('text', 'is', null).gte('created_at', daysAgo(30)).order('created_at', { ascending: false }).limit(4)
+      // Only one waiting playbook per agent: the newest replaces an older one
+      await sb.from('agent_playbooks').update({ status: 'retired' }).eq('user_id', userId).eq('agent', a).eq('status', 'candidate')
       if ((samples || []).length < 3) {
         await sb.from('agent_playbooks').insert({ user_id: userId, agent: a, rules, status: 'candidate', test: { note: 'Waiting for enough recent work to test on.' } })
         return `${NAMES[a]}: new playbook written, waiting for enough recent work to test before it goes live.`
