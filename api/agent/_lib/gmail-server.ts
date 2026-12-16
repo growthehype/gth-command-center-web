@@ -75,7 +75,7 @@ interface SendEmailParams {
 /** The email body exactly as the reader will see it, signature included. */
 export function renderHtml(params: SendEmailParams, signature = GTH_EMAIL_SIGNATURE): string {
   if (params.rawHtml) return params.rawHtml
-  return `<html><body style="${EMAIL_TEXT_STYLE}">${gmailBody(params.body, s => linkify(escapeHtml(s)))}${signature}${params.footerHtml || ''}</body></html>`
+  return `<html><body>${gmailBody(params.body, s => linkify(escapeHtml(s)))}${signature}${params.footerHtml || ''}</body></html>`
 }
 
 /** Last gate: check the finished email and refuse to put a broken one in Gmail. */
@@ -133,18 +133,19 @@ function linkify(s: string): string {
   return s.replace(/\bhttps?:\/\/[^\s<]+[^\s<.,;:!?)'"]/g, u => `<a href="${u}" target="_blank">${u}</a>`)
 }
 
-/** The one look for every email body: Omar picked this (Arial 14px, dark grey, airy lines). */
-export const EMAIL_TEXT_STYLE = 'font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#222222'
+/** The one look for every email body: exactly what Gmail writes for Omar's own typing (Arial, Normal size = 13px, black). */
+export const EMAIL_TEXT_STYLE = 'font-family:arial,sans-serif;font-size:small;color:rgb(0,0,0)'
 
 /**
- * The body built the way Gmail's composer builds it (a <div> per line, <div><br></div> for a blank
- * line), with Omar's chosen look on every line itself rather than on <body>. Gmail drops <body>
- * styles when it opens a draft, so text he typed into a draft came out in a different font; with the
- * style on each line, what he types into a line carries the same font and size.
+ * The body built exactly the way Gmail's composer builds Omar's own emails: each line a
+ * <div class="gmail_default"> carrying his default font (Arial, Normal size, black), a blank line
+ * the same div holding <br>. Gmail drops <body> styles when it opens a draft, so the look sits on
+ * every line; and because it is Gmail's own default markup, what he types into a draft matches.
  */
 export function gmailBody(text: string, line: (s: string) => string = s => s): string {
   const lines = String(text || '').replace(/\r/g, '').replace(/\n+$/, '').split('\n')
-  return `<div dir="ltr" style="${EMAIL_TEXT_STYLE}">${lines.map(l => (l.trim() ? `<div style="${EMAIL_TEXT_STYLE}">${line(l)}</div>` : `<div style="${EMAIL_TEXT_STYLE}"><br></div>`)).join('')}</div>`
+  const div = (inner: string) => `<div class="gmail_default" style="${EMAIL_TEXT_STYLE}">${inner}</div>`
+  return `<div dir="ltr"><div>${lines.map(l => div(l.trim() ? line(l) : '<br>')).join('')}</div></div>`
 }
 
 function escapeHtml(s: string): string {
