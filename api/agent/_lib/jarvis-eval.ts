@@ -5,7 +5,7 @@
 import { getAdminClient } from './supabase-admin'
 import { searchMessageMeta } from './gmail-server'
 import { listEvents } from './calendar-server'
-import { askClaude } from './claude'
+import { askClaude, extractToolUse } from './claude'
 import { prepPeople, prepClient, addEvent } from './pulse'
 import { growthStatus } from './growth'
 
@@ -75,11 +75,11 @@ export async function buildQuestions(userId: string, max = 30): Promise<Q[]> {
 async function judge(q: Q, answer: string) {
   const tool = { name: 'verdict', description: 'Report the verdict.', input_schema: { type: 'object', properties: { verdict: { type: 'string', enum: ['right', 'partly', 'wrong', 'cant_tell'] }, note: { type: 'string', description: 'One short sentence: what was wrong or missing. Empty when right.' } }, required: ['verdict'] } }
   const r = await askClaude({
-    systemPrompt: `You check a voice assistant's answers against the records. Judge only the main point the question asks about. "right": the main point matches the evidence. "partly": it gets the main point mostly right but misses or blurs something the evidence shows clearly. "wrong": it states something the evidence contradicts (a wrong date, amount, count or person, or says nothing is there when something is, or the reverse). "cant_tell": the evidence says nothing about the main point. Extra detail beyond the evidence is fine unless it contradicts it (the assistant can see more than you). Small wording and rounding are fine; "tomorrow" or a weekday that matches the date is fine. Today is ${dayOf(new Date())} (Edmonton). Always give a note when the verdict isn't right.`,
+    systemPrompt: `You check a voice assistant's answers against the records. Judge only the main point the question asks about. "right": the main point matches the evidence, even if the answer adds details the evidence doesn't show (the assistant can see more records than you). "partly": it gets the main point mostly right but misses or blurs something the evidence shows clearly. "wrong": it states something the evidence contradicts (a wrong date, amount, count or person, or says nothing is there when something is, or the reverse). "cant_tell": the evidence says nothing about the main point. Extra detail beyond the evidence is fine unless it contradicts it (the assistant can see more than you). Small wording and rounding are fine; "tomorrow" or a weekday that matches the date is fine. Today is ${dayOf(new Date())} (Edmonton). Always give a note when the verdict isn't right.`,
     messages: [{ role: 'user', content: `QUESTION: ${q.question}\nEVIDENCE FROM THE RECORDS: ${q.evidence}\nASSISTANT'S ANSWER: ${answer}` }],
-    tools: [tool], maxTokens: 300, tier: 'fast',
+    tools: [tool], maxTokens: 400, tier: 'write',
   })
-  const t = (r?.content || []).find((c: any) => c.type === 'tool_use')?.input || {}
+  const t = extractToolUse(r)?.input || {}
   return { verdict: String(t.verdict || 'cant_tell'), note: String(t.note || '').slice(0, 300) }
 }
 

@@ -181,7 +181,7 @@ async function prepBrief(userId: string, e: any, c: any, who: string[], pp: Prep
     maxTokens: 400, tier: 'write',
   }).catch((e: any) => { console.error('meeting brief failed', e?.message || e); return { content: [], error: String(e?.message || e).slice(0, 200) } as any })
   const text = (r?.content || []).filter((x: any) => x.type === 'text').map((x: any) => x.text).join('').trim()
-  return text || (r?.error ? `ERROR: ${r.error}` : '')
+  return text || (r?.error ? `ERROR: ${r.error}` : `ERROR: no text (stop ${r?.stop_reason}, blocks ${(r?.content || []).map((x: any) => x.type).join(',')})`)
 }
 
 async function meetingPrep(userId: string) {
