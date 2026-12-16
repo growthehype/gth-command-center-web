@@ -54,7 +54,12 @@ How to answer:
 - When Omar is only acknowledging or wrapping up ("thanks", "we're good", "perfect", "that's all"), reply in a few words ("Anytime, sir.") and stop. Don't call tools, re-check anything or bring up new topics.
 - Answer only what he asked. Don't tack on unrelated reminders, offers or "one small note" extras unless something is urgent today.
 - Never say you checked or re-checked something unless a tool call in this answer did it.
-- Canadian spelling.`
+- Canadian spelling.
+
+How you're heard (the app speaks your words while you write them, so this is about speed):
+- When you need tools, call them straight away with no words first. The app already says a short line like "Checking your inbox".
+- Put the answer in the first sentence and keep that sentence short; details after.
+- Tool results start with [sources: S1=..., S2=...]. After your last sentence, add the ids of the sources your answer actually relied on, like ⟦S1,S3⟧, as the very last thing. Never say the ids or mention sources in words. Leave it out when no tool was used.`
 
 const RUNDOWN = `Give me my rundown for right now: the most important things that need me, anything I'm waiting on that's due a check-in, today's meetings and appointments, money that's outstanding, and what's coming up this week. Start with a short greeting that fits the time of day. Use get_overview and list_calendar (today and the next few days) first.`
 
@@ -230,6 +235,44 @@ async function tts(res: VercelResponse, b: any) {
   res.setHeader('Cache-Control', 'no-store')
   return res.status(200).send(buf)
 }
+// ── Speed and trust: a short line said right away while tools run, and the sources behind an answer ──
+const ACKS: [RegExp, string][] = [
+  [/^(search_email|read_email_thread|list_drafts|find_contact)$/, 'Checking your inbox.'],
+  [/^(list_calendar|find_calendar_event|plan_day|add_calendar_event|update_calendar_event)$/, 'Looking at your calendar.'],
+  [/^(billing_check|list_invoices|growth_status|revenue_stats|revenue_by_month|project_balances|business_recap|create_invoice_draft)$/, 'Pulling up the numbers.'],
+  [/^(draft_email|edit_draft|write_content|draft_follow_ups|draft_invoice_reminders)$/, 'Writing that now.'],
+  [/^(ads_report|ads_insights|meta_report)$/, 'Checking the ads.'],
+  [/^(nfl_scores|team_schedule|fantasy_team|fantasy_lineup_check|fantasy_waivers|ufc_card)$/, 'Checking the scores.'],
+  [/^(sites_status|site_deploys|site_forms|rollback_site)$/, 'Checking the sites.'],
+  [/^(content_plan|content_calendar)$/, 'On it.'],
+  [/^(client_snapshot|client_watch|client_health|find_client|get_overview|list_tasks|list_projects|check_tasks|task_questions)$/, 'Checking the Command Center.'],
+]
+function ackFor(names: string[]): string {
+  for (const [re, line] of ACKS) if (names.some(n => re.test(n))) return line
+  return names.some(n => /^(weather|music|screen_action|teach_jarvis|forget_rule|set_goal|ufc_pick|sports_settings)$/.test(n)) ? '' : 'One second.'
+}
+type Source = { id: string; label: string; url?: string; page?: string; client_id?: string }
+const shortDay = (s: string) => { const d = new Date(s); return isNaN(d.getTime()) ? String(s || '').slice(0, 16) : d.toLocaleDateString('en-CA', { timeZone: 'America/Edmonton', month: 'short', day: 'numeric' }) }
+const personOf = (f: string) => (String(f || '').replace(/<.*>/, '').replace(/"/g, '').trim() || String(f || '').split('@')[0]).slice(0, 28)
+function sourcesFor(name: string, input: any, out: any): Omit<Source, 'id'>[] {
+  const gmail = (t: string) => `https://mail.google.com/mail/u/0/#all/${encodeURIComponent(t)}`
+  const findArr = (o: any): any[] => { if (!o || typeof o !== 'object') return []; for (const v of Object.values(o)) if (Array.isArray(v) && v.length && typeof v[0] === 'object') return v; return [] }
+  if (name === 'search_email') return findArr(out).filter((m: any) => m.thread_id).slice(0, 5).map((m: any) => ({ label: `Email · ${shortDay(m.when)} · ${m.sent_by_omar ? 'You' : personOf(m.from)}`, url: gmail(m.thread_id) }))
+  if (name === 'read_email_thread' && input?.thread_id) { const ms = findArr(out); const last = ms[ms.length - 1]; return [{ label: `Email · ${String(last?.subject || 'thread').slice(0, 40)}`, url: gmail(String(input.thread_id)) }] }
+  if (name === 'list_drafts') return [{ label: 'Gmail drafts', url: 'https://mail.google.com/mail/u/0/#drafts' }]
+  if (name === 'list_calendar' || name === 'find_calendar_event') { const d = String(input?.start_date || input?.from || '').slice(0, 10); const ok = /^\d{4}-\d{2}-\d{2}$/.test(d); return [{ label: `Calendar${ok ? ` · ${shortDay(d + 'T12:00:00Z')}` : ''}`, url: ok ? `https://calendar.google.com/calendar/r/day/${d.replace(/-/g, '/')}` : 'https://calendar.google.com/calendar/r' }] }
+  if (/^(billing_check|list_invoices|growth_status|revenue_stats|revenue_by_month|project_balances|create_invoice_draft)$/.test(name)) return [{ label: input?.client ? `Invoices · ${String(input.client).slice(0, 24)}` : 'Invoices', page: 'invoices' }]
+  if (name === 'get_overview') return [{ label: 'Tasks and invoices', page: 'tasks' }]
+  if (name === 'list_tasks' || name === 'task_questions' || name === 'check_tasks') return [{ label: 'Tasks', page: 'tasks' }]
+  if (name === 'client_snapshot' || name === 'find_client') { const c = out?.client || out; return [{ label: String(c?.name || input?.client || input?.query || 'Client').slice(0, 32), page: 'clients', client_id: c?.id }] }
+  if (name === 'client_watch' || name === 'client_health') return [{ label: 'Client watch', page: 'clients' }]
+  if (name === 'ads_report' || name === 'ads_insights') return [{ label: `Google Ads${input?.client ? ` · ${String(input.client).slice(0, 24)}` : ''}`, url: 'https://ads.google.com/' }]
+  if (name === 'meta_report') return [{ label: `Meta ads${input?.client ? ` · ${String(input.client).slice(0, 24)}` : ''}`, url: 'https://adsmanager.facebook.com/' }]
+  if (/^(sites_status|site_deploys|site_forms)$/.test(name)) return [{ label: 'Netlify', url: 'https://app.netlify.com/' }]
+  if (name === 'draft_email' || name === 'edit_draft') return [{ label: 'Draft in Gmail', url: 'https://mail.google.com/mail/u/0/#drafts' }]
+  return []
+}
+
 // ── Music: YouTube search for the Jarvis player ──
 async function youtubeKey(): Promise<string> {
   if (process.env.YOUTUBE_API_KEY) return process.env.YOUTUBE_API_KEY
@@ -737,6 +780,39 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const systemFull = memory ? `${system}\n\n${memory}` : system
   const messages: any[] = [...history, { role: 'user', content: question }]
   const changed: string[] = []
+  // Streaming: the reply is sent as it's written (event-stream), so Jarvis can start talking at once
+  const streaming = b.stream === true
+  const t0 = Date.now()
+  let firstText = 0
+  let spoken = ''
+  let ackSent = false
+  const sources: Source[] = []
+  const used: string[] = []
+  const send = (ev: string, d: any) => { if (streaming) { try { res.write(`event: ${ev}\ndata: ${JSON.stringify(d)}\n\n`) } catch { /* client left */ } } }
+  if (streaming) {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no', Connection: 'keep-alive' })
+    ;(res as any).flushHeaders?.()
+    send('start', { at: t0 })
+  }
+  const metric = (extra: { error?: string; steps?: number }) => getAdminClient().from('jarvis_metrics').insert({ user_id: user.id, kind: agentToken ? 'test' : 'ask', took_ms: Date.now() - t0, first_text_ms: firstText ? firstText - t0 : null, steps: extra.steps ?? null, tools: [...new Set(used)].slice(0, 20), streamed: streaming, error: extra.error ? extra.error.slice(0, 300) : null, device: String(b.device || '').slice(0, 20) || null }).then(() => {}, () => {})
+  // Text after ⟦ is the hidden list of sources used; it's never shown or spoken
+  const cleanAnswer = (t: string) => t.split('⟦')[0].replace(/\s+/g, ' ').trim()
+  const pickSources = (full: string, cites: any[]) => {
+    const ids = new Set((full.match(/⟦([^⟧]*)⟧?/)?.[1] || '').split(/[,\s]+/).map(x => x.trim().toUpperCase()).filter(Boolean))
+    const out: any[] = sources.filter(x => ids.has(x.id)).map(({ id, ...r }) => r)
+    for (const c of cites) if (c?.url && !out.some(o => o.url === c.url) && out.length < 6) out.push({ label: String(c.title || new URL(c.url).hostname).slice(0, 40), url: c.url })
+    return out.slice(0, 6)
+  }
+  const tagSources = (name: string, input: any, out: any) => {
+    const list = sourcesFor(name, input, out).map(x => ({ ...x, id: `S${sources.length + 1}` }))
+    // assign one by one so ids stay unique when tools run at the same time
+    const tagged = list.map(x => { const id = `S${sources.length + 1}`; sources.push({ ...x, id }); return `${id}=${x.label}` })
+    return tagged.length ? `[sources: ${tagged.join('; ')}]\n` : ''
+  }
+  const finish = (payload: any, status = 200) => {
+    if (streaming) { send(status === 200 ? 'done' : 'error', payload); try { res.end() } catch { /* gone */ } return }
+    return res.status(status).json(payload)
+  }
 
   try {
     const began = Date.now()
@@ -759,7 +835,17 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     for (let i = 0; i < 16; i++) {
       if (Date.now() - began > 85000) break
       let r: any
-      try { r = await askClaude({ systemPrompt: systemFull, messages, tools: toolsNow(), maxTokens: 4000, tier: 'write', cache: { systemStable: stable } }) }
+      let hidden = false
+      const onText = streaming ? (t: string) => {
+        if (hidden) return
+        const k = t.indexOf('⟦')
+        if (k >= 0) { hidden = true; t = t.slice(0, k) }
+        if (!t) return
+        if (!firstText) firstText = Date.now()
+        spoken += t
+        send('delta', { text: t })
+      } : undefined
+      try { r = await askClaude({ systemPrompt: systemFull, messages, tools: toolsNow(), maxTokens: 4000, tier: 'write', cache: { systemStable: stable }, onText }) }
       catch (e: any) {
         // Web search not switched on for this API account: carry on without it
         if (webOk && /web_search|server tool|tool type/i.test(String(e?.message || e))) { webOk = false; i--; continue }
@@ -770,12 +856,19 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const content = (r.content || []).filter((c: any) => !(r.stop_reason === 'max_tokens' && c.type === 'tool_use'))
       const uses = content.filter((c: any) => c.type === 'tool_use')
       if (!uses.length || r.stop_reason !== 'tool_use') {
-        let text = content.filter((c: any) => c.type === 'text').map((c: any) => c.text).join('').replace(/\s+/g, ' ').trim()
-        if (!text) { if (content.length) messages.push({ role: 'assistant', content }); text = await wrapUp('Your last reply had no words') }
+        const full = content.filter((c: any) => c.type === 'text').map((c: any) => c.text).join('')
+        const cites = content.flatMap((c: any) => (c.type === 'text' && Array.isArray(c.citations) ? c.citations : []))
+        let text = cleanAnswer(full)
+        if (!text) { if (content.length) messages.push({ role: 'assistant', content }); text = cleanAnswer(await wrapUp('Your last reply had no words')); if (text) { spoken += ` ${text}`; send('delta', { text: ` ${text}` }) } }
         await incrementCounter(user.id, 'voice')
-        return res.status(200).json({ answer: text || 'Done. Ask me again if you want the details.', changed, actions, took_ms: Date.now() - began, steps: i + 1 })
+        const answer = (streaming ? cleanAnswer(spoken) : text) || 'Done. Ask me again if you want the details.'
+        await metric({ steps: i + 1 })
+        return finish({ answer, changed, actions, sources: pickSources(full, cites), took_ms: Date.now() - began, first_text_ms: firstText ? firstText - t0 : null, steps: i + 1 })
       }
       messages.push({ role: 'assistant', content })
+      used.push(...uses.map((u: any) => String(u.name)))
+      // Say something right away while the tools run (only if Jarvis hasn't already started talking)
+      if (streaming && !ackSent && !spoken.trim()) { const line = ackFor(uses.map((u: any) => String(u.name))); if (line) { ackSent = true; send('ack', { text: line }) } }
       // Every tool in this step runs at the same time; results go back in the order asked
       const results = await Promise.all(uses.map(async (u: any) => {
         const results: any[] = []
@@ -795,7 +888,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             if (agentToken && OPS_WRITE.some(t => t.name === u.name)) throw new ToolError('Read only')
             const out = await opsTool(u.name, u.input || {}, user.id)
             if (OPS_WRITE.some(t => t.name === u.name)) { changed.push(u.name); await noteDone(user.id, u.name, u.input, out).catch(() => {}) }
-            results.push({ type: 'tool_result', tool_use_id: u.id, content: JSON.stringify(out).slice(0, 12000) })
+            results.push({ type: 'tool_result', tool_use_id: u.id, content: tagSources(u.name, u.input, out) + JSON.stringify(out).slice(0, 12000) })
             return results[0]
           }
           if (LIFE_TOOLS.some(t => t.name === u.name)) {
@@ -807,7 +900,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           let out = await callTool(user.id, u.name, u.input || {})
           if (u.name === 'list_calendar' && Array.isArray(out?.events)) out = { count: out.events.length, events: out.events.map((e: any) => ({ title: e.title, when: e.when, location: e.location })) }
           if (!/^(get_|find_|list_|time_summary|business_recap|revenue_stats|agent_report|billing_check|revenue_by_month|project_balances)/.test(u.name)) { changed.push(u.name); if (!agentToken) await noteDone(user.id, u.name, u.input, out).catch(() => {}) }
-          results.push({ type: 'tool_result', tool_use_id: u.id, content: JSON.stringify(out).slice(0, 12000) })
+          results.push({ type: 'tool_result', tool_use_id: u.id, content: tagSources(u.name, u.input, out) + JSON.stringify(out).slice(0, 12000) })
         } catch (e: any) {
           // Give Jarvis the real reason so he can fix it or tell Omar exactly what's wrong
           results.push({ type: 'tool_result', tool_use_id: u.id, is_error: true, content: e instanceof ToolError ? e.message : `${u.name} failed: ${String(e?.message || e).replace(/\s+/g, ' ').slice(0, 300)}` })
@@ -816,10 +909,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }))
       messages.push({ role: 'user', content: results })
     }
-    const text = await wrapUp('Time is up for this request')
+    const text = cleanAnswer(await wrapUp('Time is up for this request'))
+    if (text) { spoken += ` ${text}`; send('delta', { text: ` ${text}` }) }
     await incrementCounter(user.id, 'voice')
-    return res.status(200).json({ answer: text || 'That one took a lot of steps. Some of it may be done, so check the calendar before asking again.', changed, actions })
+    await metric({ steps: 16 })
+    return finish({ answer: (streaming ? cleanAnswer(spoken) : text) || 'That one took a lot of steps. Some of it may be done, so check the calendar before asking again.', changed, actions, sources: [] })
   } catch (e: any) {
-    return res.status(500).json({ error: String(e?.message || e).slice(0, 200) })
+    await metric({ error: String(e?.message || e) })
+    return finish({ error: String(e?.message || e).slice(0, 200) }, 500)
   }
 }

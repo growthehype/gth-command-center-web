@@ -133,6 +133,8 @@ interface AskClaudeParams {
    * so far. Cuts the wait before the first word on every step after the first.
    */
   cache?: { systemStable: string }
+  /** Stream the reply: each piece of text is handed over as soon as Claude writes it */
+  onText?: (text: string) => void
 }
 
 // Current models. If an account can't reach one (404 / not_found), we fall
@@ -140,6 +142,76 @@ interface AskClaudeParams {
 export const MODEL_WRITE = 'claude-sonnet-5-5'
 export const MODEL_FAST = 'claude-haiku-5-5'
 const MODEL_FALLBACK = 'claude-sonnet-4-20250514'
+
+/**
+ * Streaming call: text arrives through onText as Claude writes it, and the finished
+ * message comes back in the same shape as a normal call (text, tool_use, server tool
+ * blocks), so the agent loop doesn't care which one ran.
+ */
+async function callMessagesStream(apiKey: string, body: any, onText: (t: string) => void): Promise<{ ok: boolean; status: number; data: any }> {
+  const res = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
+    body: JSON.stringify({ ...body, stream: true }),
+  })
+  if (!res.ok || !res.body) {
+    const data = await res.json().catch(() => ({}))
+    return { ok: false, status: res.status, data }
+  }
+  const msg: any = { content: [] as any[] }
+  const partial: Record<number, string> = {}
+  const reader = res.body.getReader()
+  const dec = new TextDecoder()
+  let buf = ''
+  let failed: any = null
+  const handle = (ev: any) => {
+    switch (ev.type) {
+      case 'message_start': Object.assign(msg, ev.message, { content: [] }); break
+      case 'content_block_start': {
+        const b = { ...ev.content_block }
+        if (b.type === 'tool_use' || b.type === 'server_tool_use') { partial[ev.index] = ''; b.input = b.input && Object.keys(b.input).length ? b.input : {} }
+        if (b.type === 'text') { b.text = b.text || ''; if (b.text) onText(b.text) }
+        msg.content[ev.index] = b
+        break
+      }
+      case 'content_block_delta': {
+        const b = msg.content[ev.index]
+        const d = ev.delta || {}
+        if (!b) break
+        if (d.type === 'text_delta') { b.text = (b.text || '') + d.text; onText(d.text) }
+        else if (d.type === 'input_json_delta') partial[ev.index] = (partial[ev.index] || '') + (d.partial_json || '')
+        else if (d.type === 'citations_delta') { b.citations = [...(b.citations || []), d.citation] }
+        else if (d.type === 'thinking_delta') b.thinking = (b.thinking || '') + d.thinking
+        else if (d.type === 'signature_delta') b.signature = d.signature
+        break
+      }
+      case 'content_block_stop': {
+        const b = msg.content[ev.index]
+        if (b && (b.type === 'tool_use' || b.type === 'server_tool_use') && partial[ev.index]) {
+          try { b.input = JSON.parse(partial[ev.index]) } catch { b.input = {} }
+        }
+        break
+      }
+      case 'message_delta': if (ev.delta?.stop_reason !== undefined) msg.stop_reason = ev.delta.stop_reason; if (ev.usage) msg.usage = { ...(msg.usage || {}), ...ev.usage }; break
+      case 'error': failed = ev.error || ev; break
+    }
+  }
+  for (;;) {
+    const { value, done } = await reader.read()
+    if (done) break
+    buf += dec.decode(value, { stream: true })
+    let i: number
+    while ((i = buf.indexOf('\n\n')) >= 0) {
+      const chunk = buf.slice(0, i); buf = buf.slice(i + 2)
+      const line = chunk.split('\n').find(l => l.startsWith('data:'))
+      if (!line) continue
+      try { handle(JSON.parse(line.slice(5).trim())) } catch { /* keep-alive or partial */ }
+    }
+  }
+  if (failed) return { ok: false, status: /overload/i.test(JSON.stringify(failed)) ? 529 : 500, data: { error: failed } }
+  msg.content = msg.content.filter(Boolean)
+  return { ok: true, status: 200, data: msg }
+}
 
 async function callMessages(apiKey: string, body: any): Promise<{ ok: boolean; status: number; data: any }> {
   const res = await fetch('https://api.anthropic.com/v1/messages', {
@@ -197,7 +269,8 @@ export async function askClaude(params: AskClaudeParams): Promise<any> {
     }
   }
 
-  let r = await callMessages(apiKey, body)
+  const call = (b: any) => (params.onText ? callMessagesStream(apiKey, b, params.onText) : callMessages(apiKey, b))
+  let r = await call(body)
 
   // Self-heal on request shapes a model doesn't accept, then retry once.
   const errText = (x: typeof r) => JSON.stringify(x.data || '')
@@ -212,17 +285,17 @@ export async function askClaude(params: AskClaudeParams): Promise<any> {
       delete body.temperature
       patched = true
     }
-    if (patched) r = await callMessages(apiKey, body)
+    if (patched) r = await call(body)
   }
 
   const modelMissing = !r.ok && (r.status === 404 || errText(r).includes('not_found'))
   if (modelMissing) {
-    r = await callMessages(apiKey, { ...body, model: MODEL_FALLBACK })
+    r = await call({ ...body, model: MODEL_FALLBACK })
   }
   // One retry on overload / rate limit
   if (!r.ok && (r.status === 429 || r.status === 529 || r.status >= 500)) {
     await new Promise(res => setTimeout(res, 1500))
-    r = await callMessages(apiKey, body)
+    r = await call(body)
   }
 
   if (!r.ok) {
