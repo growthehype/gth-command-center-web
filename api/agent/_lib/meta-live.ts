@@ -14,7 +14,8 @@ async function graph(token: string, path: string, params: Record<string, string>
   if (!r.ok || j.error) {
     const e = j?.error || {}
     if (e.code === 190) throw new Error('The Meta token has expired. A new one goes in Jarvis settings, Connections.')
-    if (e.code === 200 || e.code === 10 || /permission/i.test(String(e.message))) throw new Error('PERMISSION: The Meta token can read but not change ads.')
+    if (method === 'POST' && (e.code === 200 || e.code === 10 || /permission/i.test(String(e.message)))) throw new Error('PERMISSION: The Meta token can read but not change ads.')
+    if (e.code === 200 || e.code === 10) throw new Error(`Meta won't share this with the saved token (${String(e.message || '').slice(0, 120)}). A token with ads_read for this account fixes it.`)
     throw new Error(`Meta: ${String(e.message || r.status).slice(0, 160)}`)
   }
   return j

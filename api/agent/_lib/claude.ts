@@ -231,6 +231,9 @@ async function callMessages(apiKey: string, body: any): Promise<{ ok: boolean; s
   return { ok: res.ok, status: res.status, data }
 }
 
+// Set once the API says this model can't switch thinking off; from then on short jobs ask for low effort instead
+let noThinkOff = false
+
 export async function askClaude(params: AskClaudeParams): Promise<any> {
   const apiKey = process.env.ANTHROPIC_API_KEY
   if (!apiKey) throw new Error('ANTHROPIC_API_KEY not configured')
@@ -276,7 +279,11 @@ export async function askClaude(params: AskClaudeParams): Promise<any> {
   // Short jobs (a brief, a verdict, a reminder) have small token budgets. The writing model thinks
   // first by default, and on a small budget the thinking can use it all up, leaving no answer.
   // So short jobs answer straight away.
-  if ((body.max_tokens <= 2000 || params.thinking === false) && !('thinking' in body)) body.thinking = { type: 'disabled' }
+  if ((body.max_tokens <= 2000 || params.thinking === false) && !('thinking' in body)) {
+    // The writing model doesn't take "thinking off", so ask for low effort and leave room for a short think
+    if (noThinkOff) { body.output_config = { ...(body.output_config || {}), effort: 'low' }; if (body.max_tokens <= 2000) body.max_tokens += 2000 }
+    else body.thinking = { type: 'disabled' }
+  }
   const call = (b: any) => (params.onText ? callMessagesStream(apiKey, b, params.onText, params.onTool) : callMessages(apiKey, b))
   let r = await call(body)
 
@@ -290,8 +297,14 @@ export async function askClaude(params: AskClaudeParams): Promise<any> {
       patched = true
     }
     if (/thinking/i.test(msg) && 'thinking' in body) {
+      noThinkOff = true
       delete body.thinking
-      body.max_tokens += 3000
+      body.output_config = { ...(body.output_config || {}), effort: 'low' }
+      if (body.max_tokens <= 2000) body.max_tokens += 2000
+      patched = true
+    }
+    if (/output_config|effort/i.test(msg) && body.output_config) {
+      delete body.output_config
       patched = true
     }
     if (/temperature/i.test(msg) && 'temperature' in body) {
