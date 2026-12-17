@@ -35,6 +35,8 @@ Omar's CRM for Grow The Hype. Live at https://app.growthehype.ca. Everything in 
 - Gmail `internalDate` from `searchMessageMeta` is an ISO string, not milliseconds.
 - `listEvents` gives all-day events a `date`, no `start`. Filter by `e.date`, not by parsing `start`.
 - The inbox job must ignore DRAFT messages, or Omar's own drafts look like client emails.
+- The `tasks` table only accepts priority high, medium or low, though the screens and tools also offer "urgent". Saves fall back to high. Check the table's constraints before offering a new value.
+- Any tool that returns tasks must say which ones are waiting on someone else (`tags` includes `waiting`), or Jarvis reads them out as Omar's to do.
 - Tool results are sliced to about 12k characters: put money and urgent items first in any overview.
 - iOS needs speech recognition started synchronously inside the tap. Android in desktop mode (Galaxy Fold) reports a Linux user agent with touch: use `src/lib/device.ts`.
 - The service worker deletes every cache except its own on update; keep the `jarvis-lines` cache exempt.
