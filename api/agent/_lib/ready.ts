@@ -17,13 +17,23 @@ async function fixDraft(agent: string, kind: string, text: string, facts: string
     systemPrompt: `You are ${agent} at Grow The Hype, fixing your own ${kind} before it goes to Omar. Iris (quality) found the problems below. Fix every one of them.
 - A claim, offer, price, date, name or promise that is not in the FACTS: take it out. Never swap in something else that isn't in the FACTS.
 - Keep the same greeting, voice and length; change only what the problems need. The result must still read naturally as one finished message.
+- It is written as Omar, in the first person. Return only the message body: no subject line, no sign-off or name (his signature is added automatically). Ignore problems about the subject line; that is handled separately.
 - Canadian spelling ("practice" with a c), no dashes as punctuation, no AI phrasing, no placeholders.${rules.length ? `\nYour standing lessons: ${rules.join(' | ')}` : ''}`,
     messages: [{ role: 'user', content: `FACTS:\n${facts || '(none given)'}\n\nPROBLEMS IRIS FOUND:\n${problems.map(p => `- ${p}`).join('\n')}\n\nDRAFT:\n${text}` }],
     tools: [tool], maxTokens: 1500, tier: 'write',
   })
-  const t = String(extractToolUse(r)?.input?.text || '').trim()
+  const t = bodyOnly(String(extractToolUse(r)?.input?.text || ''))
   return t.length > 20 ? t : text
 }
+
+/** Just the body: no "Subject:" line, no sign-off name (Omar's signature is added when it's drafted). */
+export function bodyOnly(t: string): string {
+  return String(t || '').replace(/\r/g, '').trim()
+    .replace(/^subject:[^\n]*\n+/i, '')
+    .replace(/\n+(?:omar(?: alladina)?|leo|nia|amara|carlos)\s*(?:\n+(?:grow the hype|gth)[^\n]*)?\s*$/i, '')
+    .trim()
+}
+const cleanSubject = (s?: string) => s ? s.replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/\s+/g, ' ').trim() : s
 
 /**
  * Self-check, Iris, fix, Iris again: returns the draft that's ready to send, or ready=false.
@@ -34,11 +44,12 @@ export async function makeReady(userId: string, a: {
   rewrite?: (draft: string, problems: string[]) => Promise<string>; maxFixes?: number; selfCheck?: boolean; record?: boolean
 }): Promise<Ready> {
   const rules = await lessonsFor(userId, a.agent, 12).catch(() => [] as string[])
-  let text = a.text
+  let text = bodyOnly(a.text)
+  a = { ...a, subject: cleanSubject(a.subject) }
   // 1. The agent's own check first (its critic, now always on), so Iris sees its best version
   if (a.selfCheck !== false) {
     const { polish } = await import('./coaching')
-    text = await polish(userId, a.agent, a.kind, text, a.facts, rules).catch(() => text)
+    text = bodyOnly(await polish(userId, a.agent, a.kind, text, a.facts, rules).catch(() => text)) || text
   }
   // 2. Iris
   let qa = await irisReviewText(userId, { agent: a.agent, kind: a.kind, ref: a.ref, to: a.to, subject: a.subject, text, facts: a.facts }, { lessons: rules, record: a.record })
@@ -48,7 +59,7 @@ export async function makeReady(userId: string, a: {
   for (; rounds < (a.maxFixes ?? 2); rounds++) {
     const problems = qa.issues.filter(i => i.severity !== 'note' && i.agent !== 'system').map(i => i.what)
     if (!problems.length) break
-    const next = await (a.rewrite ? a.rewrite(text, problems) : fixDraft(a.agent, a.kind, text, a.facts, problems, rules)).catch(() => text)
+    const next = bodyOnly(await (a.rewrite ? a.rewrite(text, problems) : fixDraft(a.agent, a.kind, text, a.facts, problems, rules)).catch(() => text))
     if (!next || next.trim() === text.trim()) break
     fixed.push(...problems)
     text = next

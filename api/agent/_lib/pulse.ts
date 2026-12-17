@@ -309,7 +309,7 @@ export async function draftFollowUps(userId: string, max = 5) {
     }).catch(() => null)
     const txt = (r?.content || []).filter((x: any) => x.type === 'text').map((x: any) => x.text).join('')
     let j: any = null; try { j = JSON.parse(txt.slice(txt.indexOf('{'), txt.lastIndexOf('}') + 1)) } catch { continue }
-    const subject = String(last?.subject ? (/^re:/i.test(last.subject) ? last.subject : `Re: ${last.subject}`) : j.subject || '').slice(0, 160)
+    const subject = String(last?.subject ? (/^re:/i.test(last.subject) ? last.subject : `Re: ${last.subject}`) : j.subject || '').replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/\s+/g, ' ').trim().slice(0, 160)
     let body = String(j.body || '').trim()
     if (!subject || body.length < 20) continue
     // Leo checks it end to end and fixes what Iris finds; only a ready one reaches Omar
