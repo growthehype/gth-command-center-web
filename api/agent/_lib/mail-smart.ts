@@ -262,15 +262,18 @@ export async function draftEmail(userId: string, input: any, clientInfo?: any) {
   const facts = `To: ${to.list.map(fmt).join(', ')}${ccList.length ? `; cc ${ccList.map(fmt).join(', ')}` : ''}. ${c ? `Client ${c.name}, contact ${c.contact || 'unknown'}.` : ''} What Omar asked for: ${String(input?.brief || input?.body || '').slice(0, 1500)}`
   const exact = !!input?.body && !input?.brief
   let body = exact ? String(input.body).replace(/<br\s*\/?>/gi, '\n').trim() : await niaWrite(userId, { brief: String(input?.brief || input?.body || ''), greet, subject, thread: threadText, client: clientName })
-  // Nia's critic (if she has one on staff) checks the draft before Iris does
-  if (!exact) body = await (await import('./coaching')).polish(userId, 'nia', 'client email', body, facts).catch(() => body)
-  let qa = await irisReviewText(userId, { agent: 'nia', kind: 'client_email', ref: `${clientName || to.list[0].email}: ${subject}`, to: to.list.map(fmt).join(', '), subject, text: body, facts })
-  const toFix = qa.issues.filter(i => i.severity !== 'note').map(i => i.what)
-  if (!exact && toFix.length) {
-    body = await niaWrite(userId, { brief: String(input?.brief || ''), greet, subject, thread: threadText, client: clientName, fix: toFix, draft: body })
-    qa = await irisReviewText(userId, { agent: 'nia', kind: 'client_email', ref: `${clientName || to.list[0].email}: ${subject} (revised)`, to: to.list.map(fmt).join(', '), subject, text: body, facts })
+  // Nia checks her own draft end to end and fixes what Iris finds before Omar sees it.
+  // Omar's own exact wording is checked but never rewritten.
+  let qa
+  if (exact) {
+    qa = await irisReviewText(userId, { agent: 'nia', kind: 'client_email', ref: `${clientName || to.list[0].email}: ${subject}`, to: to.list.map(fmt).join(', '), subject, text: body, facts })
+  } else {
+    const rd = await (await import('./ready')).makeReady(userId, { agent: 'nia', kind: 'client_email', ref: `${clientName || to.list[0].email}: ${subject}`, to: to.list.map(fmt).join(', '), subject, text: body, facts,
+      rewrite: (draft, problems) => niaWrite(userId, { brief: String(input?.brief || ''), greet, subject, thread: threadText, client: clientName, fix: problems, draft }) })
+    body = rd.text; qa = rd.qa
   }
-  if (!qa.passed) return { drafted: false, held_by: 'Iris', issues: qa.issues.map(i => i.what), body_preview: body.slice(0, 400) }
+  // Still not right after fixing: only a missing fact can be the cause, so ask Omar for that, not to review a draft
+  if (!qa.passed) return { drafted: false, need_from_omar: `Nia couldn't get this right without more from you: ${qa.issues.filter(i => i.severity === 'block').map(i => i.what).join('; ').slice(0, 600)}` }
   const d = await createDraft(userId, { to: to.list.map(fmt).join(', '), cc: ccList.length ? ccList.map(fmt).join(', ') : undefined, subject, body, threadId, replyToMessageId: replyTo })
   await rememberDraft(userId, { id: d.draftId, subject, to: to.list.map(x => x.email).join(', ') }).catch(() => {})
   // If Omar changes it before sending, what he changed becomes a lesson for Nia

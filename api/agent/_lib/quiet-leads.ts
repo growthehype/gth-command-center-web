@@ -4,7 +4,6 @@
 import { getAdminClient } from './supabase-admin'
 import { searchMessageMeta, createDraft } from './gmail-server'
 import { askClaude } from './claude'
-import { irisReviewText } from './quality'
 import { gthOptOutFooterHtml } from './gth-profile'
 
 const TZ = 'America/Edmonton'
@@ -53,15 +52,16 @@ export async function draftLeadCheckIns(userId: string, input: { leads?: string[
     let body = ''
     try { body = String(JSON.parse(txt.slice(txt.indexOf('{'), txt.lastIndexOf('}') + 1)).body || '').trim() } catch { body = '' }
     if (body.length < 30) { held.push(`${q.lead} (couldn't write it)`); continue }
-    body = await import('./coaching').then(m => m.polish(userId, 'leo', 'lead check-in email', body, `Lead ${q.lead}. Omar's last email ${q.last_sent}: "${q.subject}". No reply since.`)).catch(() => body)
     const subject = /^re:/i.test(q.subject) ? q.subject : `Re: ${q.subject}`
-    const qa = await irisReviewText(userId, { agent: 'leo', kind: 'lead_email', ref: `Check-in: ${q.lead}`.slice(0, 160), to: q.to, subject, text: body, facts: `Lead ${q.lead}, contact ${q.contact || 'unknown'}. Omar's last email ${q.last_sent}: "${q.subject}". No reply since.` }).catch(() => null)
-    if (!qa?.passed) { held.push(`${q.lead} (Iris: ${(qa?.issues || []).filter((i: any) => i.severity === 'block').map((i: any) => i.what).join('; ') || 'not checked'})`); continue }
+    // Leo checks it end to end and fixes what Iris finds; one that still isn't right is left out, not handed to Omar
+    const rd = await import('./ready').then(m => m.makeReady(userId, { agent: 'leo', kind: 'lead_email', ref: `Check-in: ${q.lead}`.slice(0, 160), to: q.to, subject, text: body, facts: `Lead ${q.lead}, contact ${q.contact || 'unknown'}. Omar's last email ${q.last_sent}: "${q.subject}": ${q.snippet}. No reply since. Omar's standing offer to leads: a look at the preview he sent, and happy to chat if they're interested.` })).catch(() => null)
+    if (!rd?.ready) { held.push(q.lead); continue }
+    body = rd.text
     try {
       const d = await createDraft(userId, { to: q.to, subject, body, threadId: q.thread_id, replyToMessageId: q.message_id || undefined, footerHtml: gthOptOutFooterHtml() })
       await import('./coaching').then(m => m.logAgentDraft(userId, 'leo', { draftId: d.draftId, threadId: d.threadId, to: q.to, subject, body })).catch(() => {})
       done.push(q.lead)
     } catch (e: any) { held.push(`${q.lead} (${String(e?.message || e).slice(0, 80)})`) }
   }
-  return { in_gmail_drafts: done, held, note: 'Check-ins are in his Gmail Drafts in each thread. Nothing was sent.' }
+  return { in_gmail_drafts: done, left_out: held.length, note: `Check-ins are in his Gmail Drafts in each thread, checked and ready to send. Nothing was sent.${held.length ? ` ${held.length} didn't come out right and were left out; nothing for Omar to review.` : ''}` }
 }

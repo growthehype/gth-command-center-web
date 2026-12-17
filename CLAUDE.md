@@ -5,6 +5,7 @@ Omar's CRM for Grow The Hype. Live at https://app.growthehype.ca. Everything in 
 ## Rules that never bend
 - Don't break the CRM. Every change is type-checked and built before it ships, and nothing touches client data destructively. Back up a table (`create table x_backup_YYYYMMDD as select * from x`) before any bulk update.
 - Nothing is sent to a client or lead without Omar's explicit yes. Agents draft into Gmail Drafts or `pending_messages`; sending happens only on his approval (voice "yes" or a tap).
+- Agents bring Omar only work that's ready to send, never a draft to review (Dec 17, 2026). Every agent draft goes through `makeReady` in `ready.ts`: the agent's own check, Iris, the agent fixes what she found, Iris again (two fix rounds). A draft that still fails stays internal (`pending_messages.status = 'held'`, never listed for Omar) and its lesson is filed. Task questions are only for things Omar alone knows (8 open at most); anything the team can check or do stays a task.
 - No secrets in code, chat or logs. Keys live in Supabase Vault or Vercel env. Never print `vault.decrypted_secrets` values.
 - Canadian spelling, no dashes as punctuation, no AI phrasing, never invent facts. Every statistic must be Canadian and verified at the source.
 - Never open files that could hold Omar's SIN.

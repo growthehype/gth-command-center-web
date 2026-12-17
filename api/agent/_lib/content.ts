@@ -37,16 +37,27 @@ export async function contentPlan(userId: string, a: { client: string; month?: s
     posts: { type: 'array', items: { type: 'object', properties: { date: { type: 'string', description: 'YYYY-MM-DD' }, platform: { type: 'string' }, format: { type: 'string', enum: ['reel', 'carousel', 'photo', 'story', 'video'] }, pillar: { type: 'string' }, hook: { type: 'string' }, caption: { type: 'string' }, shot_list: { type: 'string', description: 'What CK films or photographs for this post' } }, required: ['date', 'platform', 'format', 'pillar', 'hook', 'caption', 'shot_list'] } },
     shoot_day: { type: 'string', description: 'The full shot list for the shoot day, grouped by location or setup, with rough timings' },
   }, required: ['summary', 'pillars', 'posts', 'shoot_day'] } }
-  const r = await askClaude({
-    systemPrompt: `You are Carlos, Creative Director at Grow The Hype. You plan a month of social content for a client. ${STYLE}${lessons.length ? `\nLessons from Iris: ${lessons.join(' | ')}` : ''}\nReturn the plan with the save_plan tool.`,
+  const facts = `Client ${c.name}. What we know about them: ${String(c.notes || '').slice(0, 800)} ${docs.map(d => d.summary).join(' ').slice(0, 1200)}. Anything not in these facts (prices, awards, years in business, claims) must not be stated as fact.`
+  // Carlos checks his own plan end to end: when Iris finds problems he redoes it with her notes (up to twice), so Omar gets a plan that's ready
+  const draftPlan = async (fix: string[] = [], prev = '') => askClaude({
+    systemPrompt: `You are Carlos, Creative Director at Grow The Hype. You plan a month of social content for a client. ${STYLE}${lessons.length ? `\nLessons from Iris: ${lessons.join(' | ')}` : ''}${fix.length ? `\nIris checked your last version and found these problems. Fix every one; take out anything not backed by the facts rather than replacing it with a guess:\n${fix.map(x => `- ${x}`).join('\n')}\nYour last version's captions:\n${prev.slice(0, 6000)}` : ''}\nReturn the plan with the save_plan tool.`,
     messages: [{ role: 'user', content: `CLIENT: ${c.name}${c.service ? ` (${c.service})` : ''}${c.website ? `, ${c.website}` : ''}\nNOTES ON FILE: ${String(c.notes || '').slice(0, 2000) || 'none'}\nDOCUMENTS: ${docs.map(d => `${d.name} (${d.category}): ${String(d.summary || '').slice(0, 300)}`).join(' | ') || 'none'}\nMONTH: ${month}, ${perWeek} posts a week on ${a.platforms || 'Instagram and Facebook'}${a.shoot_date ? `\nSHOOT DAY WITH CK: ${a.shoot_date}` : ''}${a.focus ? `\nOMAR'S FOCUS FOR THE MONTH: ${a.focus}` : ''}\nRECENT POSTS (don't repeat these hooks): ${recent.map(p => p.hook).filter(Boolean).slice(0, 15).join(' | ') || 'none'}` }],
     tools: [tool], maxTokens: 8000, tier: 'write', temperature: 0.6,
   })
-  const plan: any = (r.content || []).find((x: any) => x.type === 'tool_use')?.input
+  const asText = (ps: Post[]) => ps.map(p => `${p.date} ${p.platform} ${p.format}\nHOOK: ${p.hook}\nCAPTION: ${p.caption}`).join('\n\n')
+  let plan: any = (await draftPlan()).content?.find((x: any) => x.type === 'tool_use')?.input
   if (!plan?.posts?.length) throw new Error('Carlos could not put the plan together. Try again with a bit more direction.')
-  const posts: Post[] = plan.posts.filter((p: Post) => /^\d{4}-\d{2}-\d{2}$/.test(p.date)).slice(0, 40)
-
-  const qa = await irisReviewText(userId, { agent: 'carlos', kind: 'content_plan', ref: `${c.name} content ${month}`, text: posts.map(p => `${p.date} ${p.platform} ${p.format}\nHOOK: ${p.hook}\nCAPTION: ${p.caption}`).join('\n\n'), facts: `Client ${c.name}. What we know about them: ${String(c.notes || '').slice(0, 800)} ${docs.map(d => d.summary).join(' ').slice(0, 1200)}. Anything not in these facts (prices, awards, years in business, claims) must not be stated as fact.` })
+  let posts: Post[] = plan.posts.filter((p: Post) => /^\d{4}-\d{2}-\d{2}$/.test(p.date)).slice(0, 40)
+  let qa = await irisReviewText(userId, { agent: 'carlos', kind: 'content_plan', ref: `${c.name} content ${month}`, text: asText(posts), facts })
+  for (let round = 0; round < 2; round++) {
+    const problems = qa.issues.filter(i => i.severity !== 'note' && i.agent !== 'system').map(i => i.what)
+    if (!problems.length) break
+    const again: any = (await draftPlan(problems, asText(posts)).catch(() => null))?.content?.find((x: any) => x.type === 'tool_use')?.input
+    const next: Post[] = (again?.posts || []).filter((p: Post) => /^\d{4}-\d{2}-\d{2}$/.test(p.date)).slice(0, 40)
+    if (!next.length) break
+    plan = again; posts = next
+    qa = await irisReviewText(userId, { agent: 'carlos', kind: 'content_plan', ref: `${c.name} content ${month} (revised)`, text: asText(posts), facts })
+  }
 
   const sb = getAdminClient()
   await sb.from('content_posts').insert(posts.map(p => ({ user_id: userId, client_id: c.id, plan_month: month, post_date: p.date, platform: p.platform, format: p.format, pillar: p.pillar, hook: p.hook, caption: p.caption, shot_list: p.shot_list, status: qa.passed ? 'planned' : 'needs_fix', qa })))
@@ -86,8 +97,11 @@ export async function writeContent(userId: string, a: { kind: string; topic: str
     maxTokens: 1500, tier: 'write', temperature: 0.7,
   })
   const text = (r.content || []).filter((x: any) => x.type === 'text').map((x: any) => x.text).join('').trim()
-  const qa = await irisReviewText(userId, { agent: 'nia', kind: `content_${kind}`, ref: `${agentRef}: ${kind}`, text, facts: context })
-  return { text, iris: qa.passed ? qa.summary : `Iris flagged: ${qa.issues.filter(i => i.severity !== 'note').map(i => i.what).join('; ')}` }
+  // Nia checks it end to end and fixes what Iris finds before Omar sees it
+  const rd = await (await import('./ready')).makeReady(userId, { agent: 'nia', kind: `content_${kind}`, ref: `${agentRef}: ${kind}`, text, facts: context })
+  return rd.ready
+    ? { text: rd.text, ready: true, iris: rd.qa.summary, ...(rd.fixed.length ? { nia_fixed: rd.fixed.length } : {}) }
+    : { ready: false, need_from_omar: `Nia couldn't get this right without more from you: ${rd.qa.issues.filter(i => i.severity === 'block').map(i => i.what).join('; ').slice(0, 600)}` }
 }
 
 /** What's planned: upcoming posts for a client (or everyone) in the next days. */

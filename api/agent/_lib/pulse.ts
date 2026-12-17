@@ -9,7 +9,6 @@ import { searchMessageMeta, sendEmail } from './gmail-server'
 import { listEvents } from './calendar-server'
 import { askClaude } from './claude'
 import { callTool } from './crm-tools'
-import { irisReviewText } from './quality'
 import { hudData } from './recap'
 import { growthStatus } from './growth'
 import { clientHealth } from './health'
@@ -283,9 +282,10 @@ export async function draftFollowUps(userId: string, max = 5) {
   const { date } = localNow()
   const [{ data: waiting }, { data: pend }] = await Promise.all([
     sb.from('tasks').select('id, text, due_date, client_id, description').eq('user_id', userId).eq('done', false).ilike('tags', '%waiting%').lte('due_date', date).order('due_date').limit(20),
-    sb.from('pending_messages').select('task_id').eq('user_id', userId).in('status', ['pending', 'held']),
+    // A draft that didn't come out right stays internal; the task gets a fresh try after 3 days
+    sb.from('pending_messages').select('task_id, status, created_at').eq('user_id', userId).in('status', ['pending', 'held']),
   ])
-  const taken = new Set((pend || []).map(p => p.task_id))
+  const taken = new Set((pend || []).filter(p => p.status === 'pending' || Date.now() - new Date(p.created_at).getTime() < 3 * 86400000).map(p => p.task_id))
   const todo = (waiting || []).filter(t => t.client_id && !taken.has(t.id)).slice(0, max)
   if (!todo.length) return 0
   const { data: clients } = await sb.from('clients').select('id, name, contact, email').in('id', todo.map(t => t.client_id))
@@ -299,9 +299,12 @@ export async function draftFollowUps(userId: string, max = 5) {
     if (recent.length) continue
     const last = (await searchMessageMeta(userId, `(to:${c.email} OR from:${c.email}) newer_than:60d`, 1).catch(() => []))[0]
     const name = firstName(c.contact) || 'there'
+    // The whole picture on file (projects, prices, recent activity), so Leo writes and Iris checks against the same facts
+    const onFile = await import('./ready').then(m => m.clientFacts(userId, c.id)).catch(() => '')
+    const facts = `${onFile}\nGreet ${name}. Waiting on: ${t.text}${t.description ? ` (${t.description})` : ''}. Waiting since ${t.due_date}. Last email: ${last ? `${last.subject}: ${last.snippet}` : 'none'}.`
     const r = await askClaude({
-      systemPrompt: `You are Leo, writing a short follow-up email in Omar's voice to an existing client. Omar is in touch with clients often, so open straight with "Hey ${name}," and the point, no "hope you're having a great week". Warm, caring, never pushy, no guilt, no "just following up again". 2 to 4 short sentences, offer to help or make it easy (e.g. a quick call), Canadian spelling, no dashes as punctuation, no sign-off name (his signature is added). Return JSON {"subject": string, "body": string}.`,
-      messages: [{ role: 'user', content: `CLIENT: ${c.name}\nWHAT WE'RE WAITING ON: ${t.text}${t.description ? `\nDETAILS: ${t.description}` : ''}\nWAITING SINCE: ${t.due_date}\nLAST EMAIL IN THE THREAD: ${last ? `${last.subject}: ${last.snippet}` : 'none found'}` }],
+      systemPrompt: `You are Leo, writing a short follow-up email in Omar's voice to an existing client. Omar is in touch with clients often, so open straight with "Hey ${name}," and the point, no "hope you're having a great week". Warm, caring, never pushy, no guilt, no "just following up again". 2 to 4 short sentences that make it easy to reply. Use only what's in the FACTS: offer nothing (calls, walkthroughs, summaries, changes) and state no price, date or detail that isn't there. Canadian spelling, no dashes as punctuation, no sign-off name (his signature is added). Return JSON {"subject": string, "body": string}.`,
+      messages: [{ role: 'user', content: `FACTS:\n${facts}\n\nCLIENT: ${c.name}\nWHAT WE'RE WAITING ON: ${t.text}${t.description ? `\nDETAILS: ${t.description}` : ''}\nWAITING SINCE: ${t.due_date}\nLAST EMAIL IN THE THREAD: ${last ? `${last.subject}: ${last.snippet}` : 'none found'}` }],
       maxTokens: 500, tier: 'write', temperature: 0.3,
     }).catch(() => null)
     const txt = (r?.content || []).filter((x: any) => x.type === 'text').map((x: any) => x.text).join('')
@@ -309,19 +312,19 @@ export async function draftFollowUps(userId: string, max = 5) {
     const subject = String(last?.subject ? (/^re:/i.test(last.subject) ? last.subject : `Re: ${last.subject}`) : j.subject || '').slice(0, 160)
     let body = String(j.body || '').trim()
     if (!subject || body.length < 20) continue
-    body = await import('./coaching').then(m => m.polish(userId, 'leo', 'client follow-up email', body, `Client ${c.name}, contact ${c.contact || 'unknown'} (greet ${name}). Waiting on: ${t.text}.`)).catch(() => body)
-    const qa = await irisReviewText(userId, { agent: 'leo', kind: 'client_follow_up', ref: `${c.name}: ${t.text}`.slice(0, 160), to: c.email, subject, text: body, facts: `Client ${c.name}, contact ${c.contact || 'unknown'} (greet ${name}). Waiting on: ${t.text}. Last email: ${last ? `${last.subject}: ${last.snippet}` : 'none'}.` })
-    await sb.from('pending_messages').insert({ user_id: userId, client_id: c.id, task_id: t.id, to_email: c.email, subject, body, thread_id: last?.threadId || null, reason: t.text, status: qa.passed ? 'pending' : 'held', qa })
-    if (qa.passed) n++
+    // Leo checks it end to end and fixes what Iris finds; only a ready one reaches Omar
+    const rd = await import('./ready').then(m => m.makeReady(userId, { agent: 'leo', kind: 'client_follow_up', ref: `${c.name}: ${t.text}`.slice(0, 160), to: c.email, subject, text: body, facts }))
+    await sb.from('pending_messages').insert({ user_id: userId, client_id: c.id, task_id: t.id, to_email: c.email, subject, body: rd.text, thread_id: last?.threadId || null, reason: t.text, status: rd.ready ? 'pending' : 'held', qa: { ...rd.qa, self_fixed: rd.fixed } })
+    if (rd.ready) n++
   }
-  if (n) await addEvent(userId, { kind: 'follow_ups', source_id: `fu:${date}:${n}`, title: `${n} follow-up${n === 1 ? '' : 's'} ready for your OK`, body: 'Leo drafted them and Iris checked them. Say "read me the follow-ups", or approve them on the Jarvis screen.' })
+  if (n) await addEvent(userId, { kind: 'follow_ups', source_id: `fu:${date}:${n}`, title: `${n} follow-up${n === 1 ? '' : 's'} ready to send`, body: 'Leo wrote and checked them, Iris passed them. Say "read me the follow-ups", or send them from the Jarvis screen.' })
   return n
 }
 
 export async function listFollowUps(userId: string) {
   const sb = getAdminClient()
   const [{ data: msgs }, { data: steps }] = await Promise.all([
-    sb.from('pending_messages').select('id, kind, client_id, to_email, cc, subject, body, reason, status, qa, created_at, clients(name)').eq('user_id', userId).in('status', ['pending', 'held']).order('created_at').limit(20),
+    sb.from('pending_messages').select('id, kind, client_id, to_email, cc, subject, body, reason, status, qa, created_at, clients(name)').eq('user_id', userId).eq('status', 'pending').order('created_at').limit(20),
     sb.from('outreach_steps').select('id, subject, body, step_number, outreach_sequences!inner(lead_id, outreach_leads(name, email))').eq('user_id', userId).eq('status', 'pending').eq('approval_status', 'pending').order('created_at').limit(20),
   ])
   return {
@@ -350,8 +353,9 @@ export async function decideFollowUps(userId: string, ids: string[] | 'all', dec
   }
   for (const s of pick(list.leads)) {
     if (decision === 'skip') { await sb.from('outreach_steps').update({ status: 'rejected', approval_status: 'rejected', updated_at: new Date().toISOString() }).eq('id', s.id); out.push(`Skipped ${s.lead}`); continue }
-    const qa = await irisReviewText(userId, { agent: 'leo', kind: 'lead_email', ref: `${s.lead}: ${s.subject}`.slice(0, 160), to: s.to, subject: s.subject, text: s.body, facts: `Lead: ${s.lead}. Cold outreach from Grow The Hype (Omar). Step ${s.step} of the sequence.` })
-    if (!qa.passed) { out.push(`Held by Iris, not drafted: ${s.lead} (${qa.issues.filter(i => i.severity === 'block').map(i => i.what).join('; ')})`); continue }
+    const rd = await import('./ready').then(m => m.makeReady(userId, { agent: 'leo', kind: 'lead_email', ref: `${s.lead}: ${s.subject}`.slice(0, 160), to: s.to, subject: s.subject, text: s.body, facts: `Lead: ${s.lead}. Cold outreach from Grow The Hype (Omar). Step ${s.step} of the sequence. Omar's standing offer to leads: happy to chat if they're interested.`, selfCheck: false }))
+    if (!rd.ready) { out.push(`Not ready, left out: ${s.lead}`); continue }
+    if (rd.text !== s.body) await sb.from('outreach_steps').update({ body: rd.text, updated_at: new Date().toISOString() }).eq('id', s.id)
     try { const { draftStepToGmail } = await import('./sender'); await draftStepToGmail({ userId, stepId: s.id }); out.push(`In Gmail Drafts: ${s.lead}`) }
     catch (e: any) { out.push(`Could not draft ${s.lead}: ${String(e?.message || e).slice(0, 100)}`) }
   }

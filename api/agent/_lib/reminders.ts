@@ -4,7 +4,7 @@
 // nothing goes to a client until Omar says send.
 import { getAdminClient } from './supabase-admin'
 import { askClaude } from './claude'
-import { irisReviewText, lessonsFor } from './quality'
+import { lessonsFor } from './quality'
 import { searchMessageMeta } from './gmail-server'
 
 const money = (n: number) => `$${Number(n || 0).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
@@ -45,11 +45,11 @@ export async function draftInvoiceReminders(userId: string, max = 4): Promise<nu
     let body = ''
     try { body = String(JSON.parse(txt.slice(txt.indexOf('{'), txt.lastIndexOf('}') + 1)).body || '').trim() } catch { continue }
     if (body.length < 30) continue
-    body = await import('./coaching').then(m => m.polish(userId, 'amara', 'invoice reminder', body, `Invoice ${inv.num} is ${money(inv.amount)} including GST, due ${inv.due_date}. Payment: ${pay}. Friendly, never pushy.`)).catch(() => body)
     const subject = sent?.subject ? (/^re:/i.test(sent.subject) ? sent.subject : `Re: ${sent.subject}`) : `Invoice ${inv.num} from Grow The Hype`
-    const qa = await irisReviewText(userId, { agent: 'amara', kind: 'invoice_reminder', ref: `${c.name}: ${inv.num} reminder`, to, subject, text: body, facts: `Client ${c.name}. Invoice ${inv.num} is ${money(inv.amount)} including GST, sent ${inv.sent_date}, was due ${inv.due_date}, not paid yet. Payment: ${pay}. Omar's rule: invoice emails are friendly, never pushy, no "due now".` })
-    await sb.from('pending_messages').insert({ user_id: userId, client_id: c.id, kind: 'invoice_reminder', to_email: to, cc: c.billing_cc || null, subject, body, thread_id: sent?.threadId || null, reason: `${inv.num} is ${late} days past due (${money(inv.amount)})`, status: qa.passed ? 'pending' : 'held', qa })
-    if (qa.passed) n++
+    // Amara checks it end to end and fixes what Iris finds; only a ready one reaches Omar
+    const rd = await import('./ready').then(m => m.makeReady(userId, { agent: 'amara', kind: 'invoice_reminder', ref: `${c.name}: ${inv.num} reminder`, to, subject, text: body, facts: `Client ${c.name}. Greet ${greet}. Invoice ${inv.num} is ${money(inv.amount)} including GST, sent ${inv.sent_date}, was due ${inv.due_date}, not paid yet. Payment: ${pay}. Omar's rule: invoice emails are friendly, never pushy, no "due now".` }))
+    await sb.from('pending_messages').insert({ user_id: userId, client_id: c.id, kind: 'invoice_reminder', to_email: to, cc: c.billing_cc || null, subject, body: rd.text, thread_id: sent?.threadId || null, reason: `${inv.num} is ${late} days past due (${money(inv.amount)})`, status: rd.ready ? 'pending' : 'held', qa: { ...rd.qa, self_fixed: rd.fixed } })
+    if (rd.ready) n++
   }
   return n
 }

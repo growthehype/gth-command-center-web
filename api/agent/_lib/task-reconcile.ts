@@ -59,10 +59,10 @@ const PROMPT = `You keep Omar's task list true. Omar runs Grow The Hype, a creat
 - done: the evidence clearly shows it is finished. Cite the exact evidence labels. Examples: an email Omar sent that does the thing; the client's reply that answers what Omar was waiting for; an invoice marked sent or paid; a meeting that already happened; a concept link that is live and was already emailed out. A "send the draft" task is done when a matching email from Omar went out after the task was made. A "waiting on them" task is done when they replied about it after Omar's message. A "reply to them" task is done when Omar replied after their message.
 - duplicate: another open task covers the same thing. Keep the clearer, more current one (usually the one with the later due date or more detail) and mark the other as duplicate_of it. Several "waiting on" tasks about the same reply are duplicates.
 - update: still open, but the name or date is wrong now (for example the date passed because the meeting moved, and the evidence gives the new date). Only change what the evidence supports.
-- ask: you genuinely cannot tell and Omar can answer in one word. Use it for old tasks with no evidence either way that look stale, e.g. "Did you set up the GTH AWS account?". Do not ask about tasks with a future date that are clearly planned work.
+- ask: only when the answer lives with Omar alone and no evidence could ever show it: something he did off email (a phone call, an in-person talk, a text), a decision only he can make, or something a person outside the CRM told him. One yes/no question he can answer in one word. Never ask about something the team can check or do itself (whether a site, form, setting, tracking, file, email or invoice exists or went out): keep those instead, the team works them. Do not ask about tasks with a future date that are clearly planned work.
 - keep: still open, or not enough evidence.
 
-Be thorough: Omar's assistant reads this list aloud, so stale and doubled items make it wrong. Look hard for duplicates: tasks about the same access, the same reply, the same meeting or the same decision are duplicates even when worded differently (for example "Confirm Meta access from Melody" and "Confirm Meta, Google, Shopify and website access items"). A task that is part of a bigger task already finished is done too. For a task older than a week with no due date or a past due date and no evidence either way, ask rather than keep, unless it is clearly long-running planned work.
+Be thorough: Omar's assistant reads this list aloud, so stale and doubled items make it wrong. Look hard for duplicates: tasks about the same access, the same reply, the same meeting or the same decision are duplicates even when worded differently (for example "Confirm Meta access from Melody" and "Confirm Meta, Google, Shopify and website access items"). A task that is part of a bigger task already finished is done too. A task older than a week with no evidence either way stays open (keep) unless it fits the narrow ask rule above. Omar's rule: the team checks its own work and only brings him what truly needs him, so questions are rare.
 
 Rules: never mark done on a guess or because a task is old. Evidence must be dated after the task was created (or the same day), except an invoice or email that the task itself refers to. Tasks with future due dates for planned reviews or check-ins stay open. Never invent facts. Reasons are one short sentence in plain Canadian English, no dashes.`
 
@@ -186,6 +186,8 @@ export async function reconcileClient(userId: string, clientId: string, opts: { 
   const { data: answered } = await sb.from('task_questions').select('task_id, status').eq('user_id', userId).in('task_id', tasks.map(t => t.id))
   const saidNo = new Set((answered || []).filter((q: any) => q.status === 'no').map((q: any) => q.task_id))
   const openQ = new Set((answered || []).filter((q: any) => q.status === 'open').map((q: any) => q.task_id))
+  const { count: openAll } = await sb.from('task_questions').select('id', { count: 'exact', head: true }).eq('user_id', userId).eq('status', 'open')
+  let openCount = openAll || 0
 
   const label = new Map(tasks.map((t, i) => [`T${i + 1}`, t]))
   const evIds = new Map(ev.map(e => [e.id, e]))
@@ -211,7 +213,8 @@ export async function reconcileClient(userId: string, clientId: string, opts: { 
     if (action === 'done') {
       // Proof must be real and not older than the task (a day's grace)
       const fresh = cites.some((x: string) => evIds.get(x)!.date >= addDays(dayOf(t.created_at), -1))
-      if (!cites.length || !fresh) { action = 'ask'; d.question = d.question || `Is "${t.text}" done?` }
+      // No proof: it stays open (the team keeps working it) rather than becoming a question for Omar
+      if (!cites.length || !fresh) action = 'keep'
     }
     const view = { task: t.text, action, reason, evidence: evText, duplicate_of: undefined as string | undefined, new_text: undefined as string | undefined, new_due: undefined as string | undefined, question: undefined as string | undefined }
     if (action === 'done') {
@@ -248,6 +251,9 @@ export async function reconcileClient(userId: string, clientId: string, opts: { 
       await log(t, 'update', reason, evText, { before: { text: t.text, due: t.due_date }, after: patch }, opts.apply)
     } else if (action === 'ask') {
       if (saidNo.has(t.id) || openQ.has(t.id)) { out.kept++; continue }
+      // Only a few open questions at a time: past that, the task simply stays open
+      if (openCount >= 8) { out.kept++; continue }
+      openCount++
       const q = clean(String(d.question || `Is "${t.text}" done?`)).slice(0, 300)
       view.question = q
       if (opts.apply) await sb.from('task_questions').insert({ user_id: userId, client_id: clientId, task_id: t.id, question: q, on_yes: { done: true } })

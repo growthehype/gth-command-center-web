@@ -695,6 +695,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (agentToken && b.mode === 'quiet_leads') {
     try { const { quietLeads } = await import('./agent/_lib/quiet-leads'); return res.status(200).json(await quietLeads(user.id, Number(b.min_days) || 7)) } catch (e: any) { return res.status(200).json({ error: String(e?.message || e).slice(0, 300) }) }
   }
+  // Test the ready-to-send check on a sample draft (nothing recorded, nothing drafted)
+  if (agentToken && b.mode === 'ready_test') {
+    const { makeReady } = await import('./agent/_lib/ready')
+    const r = await makeReady(user.id, { agent: String(b.agent || 'leo'), kind: String(b.kind || 'client_follow_up'), ref: 'Ready test', to: b.to, subject: b.subject, text: String(b.text || ''), facts: String(b.facts || ''), record: false })
+    return res.status(200).json({ ready: r.ready, rounds: r.rounds, fixed: r.fixed, text: r.text, issues: r.qa.issues })
+  }
   if (agentToken && b.mode === 'meta_check') {
     try { const { metaLive } = await import('./agent/_lib/meta-live'); return res.status(200).json(await metaLive(user.id, { client: String(b.client || 'Jasper') })) } catch (e: any) { return res.status(200).json({ error: String(e?.message || e).slice(0, 300) }) }
   }
