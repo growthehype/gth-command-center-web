@@ -456,7 +456,7 @@ async function getOverview(userId: string) {
     tasks_checked_against_email: checked?.[0]?.checked_at ? `Every open task was last checked against Gmail, invoices and the calendar at ${new Date(checked[0].checked_at).toLocaleString('en-CA', { timeZone: 'America/Edmonton', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : 'not checked yet',
     invoices_unpaid: (invoices || []).filter(i => i.status !== 'draft').map(i => ({ num: i.num, total: money(i.amount), sent: i.sent_date || null, due: i.due_date, client: names.get(i.client_id) || null, overdue: !!i.due_date && i.due_date < t })),
     invoices_draft_not_sent: (invoices || []).filter(i => i.status === 'draft' && !hostingOf(i)).map(i => ({ num: i.num, total: money(i.amount), client: names.get(i.client_id) || null, due: i.due_date || null })),
-    hosting_invoices_scheduled: (invoices || []).filter(i => i.status === 'draft' && hostingOf(i)).map(i => ({ num: i.num, total: money(i.amount), client: names.get(i.client_id) || null, for_period_starting: hostingOf(i), note: 'Goes out on the hosting schedule; not late' })),
+    hosting_invoices_scheduled: (invoices || []).filter(i => i.status === 'draft' && hostingOf(i)).map(i => ({ num: i.num, total: money(i.amount), client: names.get(i.client_id) || null, for_period_starting: hostingOf(i), note: 'Goes out on its recurring schedule (hosting or monthly service); not late' })),
     hosting_next_14_days: (plans || []).filter(p => sendOn(p) <= addDays(t, 14)).map(p => ({ client: names.get(p.client_id), cadence: p.cadence, sends: sendOn(p), amount_before_gst: money(p.amount), needs_first_approval: !p.verified })),
     questions_for_omar: (qs || []).map((q: any) => ({ id: q.id, client: names.get(q.client_id) || null, question: q.question })),
     due_today: open.filter(x => x.due_date === t).map(task),
@@ -481,7 +481,7 @@ async function findClient(userId: string, a: Args) {
     sb.from('projects').select('id, title, status, due_date, description').eq('client_id', c.id).order('updated_at', { ascending: false }).limit(10),
     sb.from('invoices').select('num, amount, status, sent_date, due_date').eq('client_id', c.id).order('created_at', { ascending: false }).limit(6),
     sb.from('activity_log').select('description, timestamp').eq('user_id', userId).eq('entity_id', c.id).order('timestamp', { ascending: false }).limit(10),
-    sb.from('hosting_plans').select('cadence, amount, next_date, status').eq('client_id', c.id).maybeSingle(),
+    sb.from('hosting_plans').select('cadence, amount, next_date, status, description').eq('client_id', c.id).order('created_at'),
   ])
   const { data: docs } = await sb.from('client_files').select('name, category, summary, uploaded_at').eq('client_id', c.id).order('uploaded_at', { ascending: false }).limit(10)
   return {
@@ -490,7 +490,9 @@ async function findClient(userId: string, a: Args) {
     open_tasks: (tasks || []).map(x => ({ id: x.id, text: x.text, due: x.due_date, priority: x.priority })),
     projects: projects || [],
     recent_invoices: (invoices || []).map(i => ({ ...i, amount: money(i.amount) })),
-    hosting: plan ? { ...plan, amount: money(plan.amount) } : null,
+    // A client can have more than one recurring plan (website hosting, ads management)
+    hosting: (() => { const ps = (plan as any[]) || []; const h = ps.find(p => !p.description || /hosting|website/i.test(p.description)); return h ? { ...h, amount: money(h.amount) } : null })(),
+    recurring_billing: ((plan as any[]) || []).map(p => ({ what: p.description || 'Website hosting', cadence: p.cadence, amount: money(p.amount), next_period: p.next_date, status: p.status })),
     recent_activity: (acts || []).map(x => `${x.timestamp.slice(0, 10)}: ${x.description}`),
     documents: (docs || []).map(d => ({ name: d.name, category: d.category, summary: d.summary, added: String(d.uploaded_at).slice(0, 10) })),
   }

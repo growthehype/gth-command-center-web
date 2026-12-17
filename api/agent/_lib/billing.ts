@@ -85,7 +85,7 @@ export async function billingCheck(userId: string, client: { id: string; name: s
   const { data: bill } = await sb.from('clients').select('email, billing_email, billing_cc').eq('id', client.id).maybeSingle()
   const [{ data: invs }, { data: plan }, payments] = await Promise.all([
     sb.from('invoices').select('id, num, amount, status, sent_date, due_date, paid_at, notes').eq('user_id', userId).eq('client_id', client.id).order('sent_date'),
-    sb.from('hosting_plans').select('cadence, amount, tax_rate, description, next_date, send_to, cc, contact_name, status').eq('user_id', userId).eq('client_id', client.id).eq('status', 'active').maybeSingle(),
+    sb.from('hosting_plans').select('cadence, amount, tax_rate, description, next_date, send_to, cc, contact_name, status').eq('user_id', userId).eq('client_id', client.id).eq('status', 'active').order('created_at').limit(1).maybeSingle(),
     etransfersFrom(userId, client.name, { email: client.email || bill?.email, billing_email: bill?.billing_email }),
   ])
   const invoices = (invs || []).map(i => ({ ...i, amount: Number(i.amount) }))
@@ -152,7 +152,7 @@ async function nextNum(userId: string, clientId: string, clientName: string) {
 export async function createInvoices(userId: string, client: { id: string; name: string; email?: string | null; contact?: string | null }, items: { date: string; amount_total: number; description?: string; paid?: boolean }[]) {
   const sb = getAdminClient()
   if (!items.length) throw new Error('Nothing to create.')
-  const { data: plan } = await sb.from('hosting_plans').select('id, cadence, amount, tax_rate, description, payment_instructions, contact_name, send_to, bill_day').eq('user_id', userId).eq('client_id', client.id).eq('status', 'active').maybeSingle()
+  const { data: plan } = await sb.from('hosting_plans').select('id, cadence, amount, tax_rate, description, payment_instructions, contact_name, send_to, bill_day').eq('user_id', userId).eq('client_id', client.id).eq('status', 'active').order('created_at').limit(1).maybeSingle()
   const { data: last } = await sb.from('invoices').select('notes').eq('user_id', userId).not('notes', 'is', null).order('created_at', { ascending: false }).limit(1)
   let from: any = {}
   try { from = { ...DEFAULT_FROM, ...JSON.parse(last?.[0]?.notes || '{}') } } catch { from = DEFAULT_FROM }
@@ -240,7 +240,7 @@ export async function emailInvoices(userId: string, client: { id: string; name: 
     throw new Error(`Not found for ${client.name}: ${a.invoices.filter(n => !found.has(n.toUpperCase())).join(', ')}`)
   }
   const [{ data: plan }, { data: bill }] = await Promise.all([
-    sb.from('hosting_plans').select('send_to, cc').eq('user_id', userId).eq('client_id', client.id).maybeSingle(),
+    sb.from('hosting_plans').select('send_to, cc').eq('user_id', userId).eq('client_id', client.id).order('created_at').limit(1).maybeSingle(),
     sb.from('clients').select('billing_email, billing_cc').eq('id', client.id).maybeSingle(),
   ])
   // Invoices go to the client's billing contact when one is set (e.g. their bookkeeper), with the owner copied
@@ -260,7 +260,7 @@ export async function emailInvoices(userId: string, client: { id: string; name: 
     const what = (n.line_items || []).map((l: any) => l.description).join('; ')
     return `Invoice ${i.num}: ${money(Number(i.amount))} incl. GST, dated ${i.sent_date}, ${i.status === 'paid' ? `PAID${i.paid_at ? ` on ${dayOf(new Date(i.paid_at))}` : ''}` : `NOT PAID yet, due ${i.due_date || 'on receipt'}`}${what ? `, for ${what}` : ''}${n.payment_instructions ? `. Payment instructions on the invoice: ${String(n.payment_instructions).slice(0, 200)}` : ''}${n.payment_terms ? `. Terms: ${n.payment_terms}` : ''}${n.gst_number ? `. GST number printed: ${n.gst_number} (Omar's own, confirmed)` : ''}${n.memo ? `. Notes printed on the invoice (written by Omar, confirmed accurate): ${String(n.memo).slice(0, 300)}` : ''}`
   })]
-  const { data: planFacts } = await sb.from('hosting_plans').select('notes').eq('user_id', userId).eq('client_id', client.id).maybeSingle()
+  const { data: planFacts } = await sb.from('hosting_plans').select('notes').eq('user_id', userId).eq('client_id', client.id).order('created_at').limit(1).maybeSingle()
   if (planFacts?.notes) facts.push(`Billing notes: ${String(planFacts.notes).slice(0, 600)}`)
   // Greet whoever the email is addressed to: the billing contact's name when invoices go to them
   const local = to.split('@')[0].split(/[._-]/)[0]

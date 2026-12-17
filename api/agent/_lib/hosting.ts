@@ -105,7 +105,8 @@ export async function buildInvoice(p: Plan, opts: { issueDate?: string; num?: st
   const label = periodLabel(p, period)
   const terms = due === issue ? 'Due on Receipt' : `Due ${long(due)}`
   const lineItems = [{ description: `${p.description}: ${label}`, qty: 1, rate: sub }]
-  const memo = p.cadence === 'monthly' ? `Thank you, ${firstName(contact) || client.name}. We appreciate you trusting us with your website.` : `Thank you for another year with us, ${firstName(contact) || client.name}.`
+  const isHosting = !p.description || /hosting|website/i.test(p.description)
+  const memo = !isHosting ? `Thank you, ${firstName(contact) || client.name}.` : p.cadence === 'monthly' ? `Thank you, ${firstName(contact) || client.name}. We appreciate you trusting us with your website.` : `Thank you for another year with us, ${firstName(contact) || client.name}.`
   const notes = {
     line_items: lineItems, tax_rate: Number(p.tax_rate), tax_label: 'GST', gst_number: from.gst_number, currency: 'CAD',
     payment_terms: terms, payment_instructions: p.payment_instructions, terms_text: '', memo,

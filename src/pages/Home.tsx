@@ -48,7 +48,9 @@ function parseCapture(raw: string, today: string, clients: { id: string; name: s
   return { text: text.replace(/\s+/g, ' ').trim(), due, priority, client: client || null }
 }
 
-type Plan = { id: string; client_id: string; cadence: 'monthly' | 'yearly'; amount: number; tax_rate: number; next_date: string; notice_days: number; verified: boolean; status: string }
+type Plan = { id: string; client_id: string; cadence: 'monthly' | 'yearly'; amount: number; tax_rate: number; next_date: string; notice_days: number; verified: boolean; status: string; description?: string | null }
+// Recurring plans can be hosting or another monthly service (e.g. ads management); only hosting counts as hosting income
+const isHostingPlan = (p: Plan) => !p.description || /hosting|website/i.test(p.description)
 type Need = { key: string; tone: 'err' | 'warn' | 'info'; icon: any; kind: string; title: string; meta: string; action?: { label: string; run: () => void }; open: () => void }
 
 export default function Home() {
@@ -64,7 +66,7 @@ export default function Home() {
 
   useEffect(() => { try { localStorage.setItem('gth_home_h', horizon) } catch { /* private mode */ } }, [horizon])
   useEffect(() => {
-    supabase.from('hosting_plans').select('id, client_id, cadence, amount, tax_rate, next_date, notice_days, verified, status').eq('status', 'active')
+    supabase.from('hosting_plans').select('id, client_id, cadence, amount, tax_rate, next_date, notice_days, verified, status, description').eq('status', 'active')
       .then(({ data }) => setPlans((data || []).map((p: any) => ({ ...p, amount: Number(p.amount), tax_rate: Number(p.tax_rate) }))))
     supabase.from('outreach_steps').select('id', { count: 'exact', head: true }).eq('step_number', 1).eq('status', 'pending')
       .then(({ count }) => setDrafts(count || 0))
@@ -113,7 +115,7 @@ export default function Home() {
     for (const i of invoices.filter(i => (i.status === 'sent' || i.status === 'overdue') && i.due_date && i.due_date < today))
       out.push({ key: 'u' + i.id, tone: 'err', icon: CircleDollarSign, kind: 'Unpaid', title: `${i.client_name || cname(i.client_id)} · ${i.num} · ${money(i.amount, true)}`, meta: `due ${when(i.due_date!, today)}`, open: () => openInvoice(i.id) })
     for (const i of invoices.filter(i => i.status === 'draft'))
-      out.push({ key: 'd' + i.id, tone: 'warn', icon: hostingInv(i.notes) ? Server : Receipt, kind: hostingInv(i.notes) ? 'Approve' : 'Draft', title: `${i.client_name || cname(i.client_id)} · ${i.num} · ${money(i.amount, true)}`, meta: hostingInv(i.notes) ? 'Hosting invoice waiting for your OK' : 'Invoice ready to send', open: () => hostingInv(i.notes) ? setCurrentPage('hosting') : openInvoice(i.id) })
+      out.push({ key: 'd' + i.id, tone: 'warn', icon: hostingInv(i.notes) ? Server : Receipt, kind: hostingInv(i.notes) ? 'Approve' : 'Draft', title: `${i.client_name || cname(i.client_id)} · ${i.num} · ${money(i.amount, true)}`, meta: hostingInv(i.notes) ? 'Recurring invoice waiting for your OK' : 'Invoice ready to send', open: () => hostingInv(i.notes) ? setCurrentPage('hosting') : openInvoice(i.id) })
     for (const t of open.filter(t => (t.tags || '').includes('from-email') && Date.now() - new Date(t.created_at).getTime() < 3 * 86400000))
       out.push({ key: 'e' + t.id, tone: 'info', icon: Mail, kind: 'New ask', title: t.text, meta: `${t.client_name || 'Client'} emailed ${ago(t.created_at)}`, action: { label: 'Done', run: () => complete(t.id, t.text) }, open: () => openTask(t.id) })
     for (const l of leads.filter(l => /repl|interest|meeting/i.test(l.stage || '')).slice(0, 3))
@@ -133,7 +135,7 @@ export default function Home() {
     for (const e of crmEventsOn(today)) rows.push({ time: e.start_time || 'All day', title: e.title, sub: e.client_name || undefined, kind: 'event' })
     rows.sort((a, b) => a.time.localeCompare(b.time))
     for (const t of dueOn(today)) rows.push({ time: 'Due', title: t.text, sub: t.client_name || undefined, kind: 'task', onClick: () => openTask(t.id), taskId: t.id })
-    for (const p of plansOn(today)) rows.push({ time: '8:00', title: `Hosting invoice · ${cname(p.client_id)}`, sub: `${money(withTax(p), true)} ${p.verified ? 'goes out automatically' : 'waits for your OK'}`, kind: 'money', onClick: () => setCurrentPage('hosting') })
+    for (const p of plansOn(today)) rows.push({ time: '8:00', title: `${isHostingPlan(p) ? 'Hosting invoice' : `${p.description} invoice`} · ${cname(p.client_id)}`, sub: `${money(withTax(p), true)} ${p.verified ? 'goes out automatically' : 'waits for your OK'}`, kind: 'money', onClick: () => setCurrentPage('hosting') })
     for (const i of invDueOn(today)) rows.push({ time: 'Due', title: `${i.client_name || cname(i.client_id)} pays ${i.num}`, sub: money(i.amount, true), kind: 'money', onClick: () => openInvoice(i.id) })
     return rows
   }, [tasks, events, gEvents, plans, invoices, today])
@@ -148,7 +150,7 @@ export default function Home() {
   const invoiced = invoices.filter(i => i.status !== 'draft' && (i.sent_date || '').startsWith(m0)).reduce((s, i) => s + Number(i.amount), 0)
   const collected = invoices.filter(i => i.status === 'paid' && (i.paid_at || '').startsWith(m0)).reduce((s, i) => s + Number(i.amount), 0)
   const outstanding = invoices.filter(i => i.status === 'sent' || i.status === 'overdue').reduce((s, i) => s + Number(i.amount), 0)
-  const recurring = plans.reduce((s, p) => s + (p.cadence === 'monthly' ? p.amount : p.amount / 12), 0)
+  const recurring = plans.filter(isHostingPlan).reduce((s, p) => s + (p.cadence === 'monthly' ? p.amount : p.amount / 12), 0)
   const billingLeft = plans.filter(p => sendOn(p) >= today && sendOn(p) <= monthEnd)
   const doneThisMonth = tasks.filter(t => t.done && (t.completed_at || '').startsWith(m0)).length
   const monthPct = Math.round((Number(today.slice(8)) / Number(monthEnd.slice(8))) * 100)
@@ -188,7 +190,7 @@ export default function Home() {
     { label: '1 to 30 days late', tone: 'warn', value: unpaid.filter(i => i.due_date && i.due_date < today && diff(today, i.due_date) <= 30).reduce((s, i) => s + Number(i.amount), 0) },
     { label: 'Over 30 days late', tone: 'err', value: unpaid.filter(i => i.due_date && diff(today, i.due_date) > 30).reduce((s, i) => s + Number(i.amount), 0) },
   ]
-  const hostingShare = Object.values(plans.reduce((acc: Record<string, { label: string; value: number }>, p) => {
+  const hostingShare = Object.values(plans.filter(isHostingPlan).reduce((acc: Record<string, { label: string; value: number }>, p) => {
     const k = p.client_id; acc[k] = acc[k] || { label: cname(k) || 'Client', value: 0 }; acc[k].value += p.cadence === 'monthly' ? p.amount : p.amount / 12; return acc
   }, {})).sort((a, b) => b.value - a.value)
   const weekLoad = (d: string) => gOn(d).length + crmEventsOn(d).length + dueOn(d).length + plansOn(d).length + invDueOn(d).length
@@ -268,7 +270,7 @@ export default function Home() {
         </button>
         <button className="hm-pt hm-rise" style={{ ['--i' as string]: 3 }} onClick={() => setCurrentPage('hosting')}>
           <Donut parts={hostingShare.length ? hostingShare : [{ label: 'none', value: 0 }]} center={money(recurring)} sub="/ month" />
-          <div className="hm-pt-txt"><p className="hm-k">Hosting income</p><p className="hm-pt-n"><CountUp value={plans.length} /> sites</p><p className="hm-pt-s">{money(recurring * 12)} a year</p></div>
+          <div className="hm-pt-txt"><p className="hm-k">Hosting income</p><p className="hm-pt-n"><CountUp value={plans.filter(isHostingPlan).length} /> sites</p><p className="hm-pt-s">{money(recurring * 12)} a year</p></div>
         </button>
       </div>
 

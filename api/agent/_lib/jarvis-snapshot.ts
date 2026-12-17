@@ -30,7 +30,7 @@ export async function buildSnapshot(userId: string) {
     `Calendar tomorrow (${tomorrow}): ${day(tomorrow)}`,
     ov ? `Unpaid invoices: ${list(ov.invoices_unpaid, (i: any) => `${i.num} ${i.client || ''} ${i.total} due ${i.due}${i.overdue ? ' OVERDUE' : ''}`)}` : '',
     ov ? `Invoice drafts not sent: ${list(ov.invoices_draft_not_sent, (i: any) => `${i.num} ${i.client || ''} ${i.total}`)}` : '',
-    ov?.hosting_invoices_scheduled?.length ? `Hosting invoices waiting on their schedule (not late): ${list(ov.hosting_invoices_scheduled, (i: any) => `${i.num} ${i.client || ''} ${i.total}`)}` : '',
+    ov?.hosting_invoices_scheduled?.length ? `Recurring invoices (hosting, ads management) waiting on their schedule or Omar's OK (not late): ${list(ov.hosting_invoices_scheduled, (i: any) => `${i.num} ${i.client || ''} ${i.total}`)}` : '',
     ov ? `Tasks due today: ${list(ov.due_today, task)}` : '',
     ov ? `Overdue (his, not waiting on anyone): ${(ov.overdue_tasks || []).length}: ${list(ov.overdue_tasks, task, 6)}. Overdue on prospects: ${(ov.overdue_prospect_tasks || []).length}.` : '',
     ov?.check_ins_due?.length ? `Waiting on others, check-in due: ${list(ov.check_ins_due, task, 6)}` : '',
