@@ -48,8 +48,9 @@ export type JEvent = { kind: string; title: string; body?: string; data?: any; s
 /** Store an event once (source_id makes it idempotent) and push it to Omar's phone. */
 export async function addEvent(userId: string, ev: JEvent) {
   const sb = getAdminClient()
-  const { data, error } = await sb.from('jarvis_events').insert({ user_id: userId, kind: ev.kind, title: ev.title.slice(0, 200), body: ev.body?.slice(0, 4000) || null, data: ev.data || {}, source_id: ev.source_id, client_id: ev.client_id || null }).select('id').maybeSingle()
-  if (error || !data) return false // already known
+  // Already stored: the database skips it and returns no row (a plain insert logged an error every time)
+  const { data, error } = await sb.from('jarvis_events').upsert({ user_id: userId, kind: ev.kind, title: ev.title.slice(0, 200), body: ev.body?.slice(0, 4000) || null, data: ev.data || {}, source_id: ev.source_id, client_id: ev.client_id || null }, { onConflict: 'user_id,source_id', ignoreDuplicates: true }).select('id')
+  if (error || !data?.length) return false // already known
   // Game time: only money, new business, a site down and his fantasy lineup reach his phone; the rest waits in the bell
   let push = ev.push !== false
   if (push && !['payment', 'lead', 'ads', 'site_down', 'fantasy'].includes(ev.kind)) {

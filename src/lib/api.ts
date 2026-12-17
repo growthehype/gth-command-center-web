@@ -114,6 +114,9 @@ export const clients = {
 // ============================================
 // TASKS
 // ============================================
+/** The tasks table only takes high, medium or low. If it turns "urgent" away, save it as high rather than lose the task. */
+const urgentRefused = (error: any, priority: any) => priority === 'urgent' && error?.code === '23514' && /priority/.test(String(error?.message || ''))
+
 export const tasks = {
   async getAll() {
     const { data, error } = await supabase.from('tasks').select('*, clients(name)').eq(...scope()).order('created_at', { ascending: false })
@@ -122,12 +125,15 @@ export const tasks = {
   },
   async create(d: any) {
     const userId = await uid()
-    const { data, error } = await supabase.from('tasks').insert({ ...d, user_id: userId, ...(_currentTenantId ? { tenant_id: _currentTenantId } : {}), created_at: new Date().toISOString() }).select().single()
+    const save = (row: any) => supabase.from('tasks').insert({ ...row, user_id: userId, ...(_currentTenantId ? { tenant_id: _currentTenantId } : {}), created_at: new Date().toISOString() }).select().single()
+    let { data, error } = await save(d)
+    if (urgentRefused(error, d?.priority)) ({ data, error } = await save({ ...d, priority: 'high' }))
     if (error) throw error
     return data
   },
   async update(id: string, d: any) {
-    const { error } = await supabase.from('tasks').update(d).eq('id', id)
+    let { error } = await supabase.from('tasks').update(d).eq('id', id)
+    if (urgentRefused(error, d?.priority)) ({ error } = await supabase.from('tasks').update({ ...d, priority: 'high' }).eq('id', id))
     if (error) throw error
     return { success: true }
   },
