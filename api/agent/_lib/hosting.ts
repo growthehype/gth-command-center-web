@@ -125,7 +125,8 @@ export async function buildInvoice(p: Plan, opts: { issueDate?: string; num?: st
   const pay = p.payment_instructions.trim().replace(/[.\s]+$/, '') + '.'
   const hi = firstName(contact) ? `Hi ${firstName(contact)},` : 'Hello,'
 
-  const what = (p.description || 'Website hosting').trim().replace(/^./, c => c.toLowerCase())
+  // "Website hosting" reads as "website hosting" mid-sentence; names like Google keep their capital
+  const what = (p.description || 'Website hosting').trim().replace(/^(Website|Hosting|Monthly|Yearly|Annual|Ads|Social|Search|Email)\b/, w => w.toLowerCase())
   const dueLine = due === issue ? 'Due: on receipt' : `Due by: ${long(due)}`
   const subject = p.cadence === 'monthly'
     ? `${client.name}: ${what} for ${monthName(period)} (invoice ${num})`
