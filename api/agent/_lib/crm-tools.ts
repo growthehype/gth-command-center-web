@@ -477,6 +477,15 @@ const waitingFlag = (x: any) => (String(x.tags || '').includes('waiting') ? { wa
 /** The tasks table only takes high, medium or low. If it turns "urgent" away, save it as high rather than lose the task. */
 const urgentRefused = (error: any, priority: any) => priority === 'urgent' && error?.code === '23514' && /priority/.test(String(error?.message || ''))
 
+/** Counts worked out here, so Jarvis never has to count a list himself. Takes rows as list_tasks and find_client return them. */
+export function taskCounts(rows: any[]) {
+  const t = today()
+  const open = rows.filter(x => !x.done)
+  const his = open.filter(x => !x.waiting_on_them), waiting = open.filter(x => x.waiting_on_them)
+  const late = (xs: any[]) => xs.filter(x => x.due && x.due < t).length
+  return { open: open.length, his_to_do: his.length, his_past_due: late(his), his_due_today: his.filter(x => x.due === t).length, waiting_on_others: waiting.length, waiting_past_due: late(waiting), no_due_date: open.filter(x => !x.due).length }
+}
+
 async function findClient(userId: string, a: Args) {
   const sb = getAdminClient()
   const c = await resolveClient(userId, a.query)
@@ -489,10 +498,12 @@ async function findClient(userId: string, a: Args) {
     sb.from('hosting_plans').select('cadence, amount, next_date, status, description').eq('client_id', c.id).order('created_at'),
   ])
   const { data: docs } = await sb.from('client_files').select('name, category, summary, uploaded_at').eq('client_id', c.id).order('uploaded_at', { ascending: false }).limit(10)
+  const openTasks = (tasks || []).map(x => ({ id: x.id, text: x.text, due: x.due_date, priority: x.priority, ...waitingFlag(x) }))
   return {
     client: { id: c.id, name: c.name, status: c.status, service: c.service, contact: c.contact, email: c.email, phone: c.phone, website: c.website, mrr: c.mrr, last_activity: c.last_activity, notes: c.notes },
     contacts: contacts || [],
-    open_tasks: (tasks || []).map(x => ({ id: x.id, text: x.text, due: x.due_date, priority: x.priority, ...waitingFlag(x) })),
+    open_task_counts: taskCounts(openTasks),
+    open_tasks: openTasks,
     projects: projects || [],
     recent_invoices: (invoices || []).map(i => ({ ...i, amount: money(i.amount) })),
     // A client can have more than one recurring plan (website hosting, ads management)

@@ -5,7 +5,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { createClient } from '@supabase/supabase-js'
 import { askClaude } from './agent/_lib/claude'
-import { TOOLS, callTool, ToolError } from './agent/_lib/crm-tools'
+import { TOOLS, callTool, taskCounts, ToolError } from './agent/_lib/crm-tools'
 import { checkRateLimit, incrementCounter } from './agent/_lib/rate-limiter'
 import { getAdminClient } from './agent/_lib/supabase-admin'
 import { hudData } from './agent/_lib/recap'
@@ -134,6 +134,22 @@ const JARVIS = `You are JARVIS, the voice of Omar's Command Center at Grow The H
 const YARD = `Voice style: you speak with a warm Jamaican flavour, fun and full of energy, never stiff or robotic. Open most answers with a short greeting like "Wah gwan, boss!", "Yes boss!" or "Bless up, boss." Sprinkle light patois where it fits naturally ("mi deh yah", "nuh worry", "everyting criss", "big tings", "respect"), at most two touches per answer. Keep client names, numbers, dates and amounts in plain, clear English so they are easy to follow. Facts and accuracy never change.`
 
 const READ_ONLY = new Set(['get_overview', 'find_client', 'list_tasks', 'list_projects', 'list_invoices', 'list_calendar', 'time_summary', 'list_time', 'business_recap', 'revenue_stats', 'get_client_documents', 'agent_report', 'billing_check', 'revenue_by_month', 'project_balances'])
+
+// ── Tool results ──
+const TOOL_MAX = 12000
+/** A tool result as text. If it has to be cut, say so, or a partial list gets read out and counted as the whole thing. */
+function toolText(out: any) {
+  const t = JSON.stringify(out) ?? ''
+  return t.length <= TOOL_MAX ? t : `${t.slice(0, TOOL_MAX)} [Cut off here: the rest did not fit. Don't count this list or call it complete.]`
+}
+/** Tasks with their counts first. The long details go before any task does, so a busy client's whole list fits. */
+function taskListText(rows: any[], input: any) {
+  const limit = Math.min(Number(input?.limit) || 50, 200)
+  const head = { ...(rows.some(r => !r.done) ? { counts: taskCounts(rows) } : { count: rows.length }), ...(rows.length >= limit ? { note: `Stopped at ${limit} tasks, there may be more.` } : {}) }
+  const full = { ...head, tasks: rows }
+  if (JSON.stringify(full).length <= TOOL_MAX) return toolText(full)
+  return toolText({ ...head, details: 'left out to fit', tasks: rows.map(({ detail: _detail, ...r }) => r) })
+}
 
 // ── ElevenLabs voice ──
 // Free-plan friendly premade voices first; library voices need a paid plan.
@@ -1081,20 +1097,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             if (agentToken && OPS_WRITE.some(t => t.name === u.name)) throw new ToolError('Read only')
             const out = await opsTool(u.name, u.input || {}, user.id)
             if (OPS_WRITE.some(t => t.name === u.name)) { changed.push(u.name); await noteDone(user.id, u.name, u.input, out).catch(() => {}) }
-            results.push({ type: 'tool_result', tool_use_id: u.id, content: tagSources(u.name, u.input, out) + JSON.stringify(out).slice(0, 12000) })
+            results.push({ type: 'tool_result', tool_use_id: u.id, content: tagSources(u.name, u.input, out) + toolText(out) })
             return results[0]
           }
           if (LIFE_TOOLS.some(t => t.name === u.name)) {
             const feed = u.name === 'weather' ? 'weather' : u.name === 'ads_report' ? 'Google Ads' : u.name === 'team_schedule' ? 'NHL' : ''
             const out = await lifeTool(u.name, u.input || {}, user.id, here).catch((e: any) => { throw new ToolError(feed ? `The ${feed} feed didn't answer.${u.name === 'ads_report' ? '' : ' Try web_search instead.'}` : String(e?.message || e).slice(0, 300)) })
-            results.push({ type: 'tool_result', tool_use_id: u.id, content: tagSources(u.name, u.input, out) + JSON.stringify(out).slice(0, 12000) })
+            results.push({ type: 'tool_result', tool_use_id: u.id, content: tagSources(u.name, u.input, out) + toolText(out) })
             return results[0]
           }
           if (agentToken && !READ_ONLY.has(u.name)) throw new ToolError('Read only')
           let out = await callTool(user.id, u.name, u.input || {})
           if (u.name === 'list_calendar' && Array.isArray(out?.events)) out = { count: out.events.length, events: out.events.map((e: any) => ({ title: e.title, when: e.when, location: e.location })) }
           if (!/^(get_|find_|list_|time_summary|business_recap|revenue_stats|agent_report|billing_check|revenue_by_month|project_balances)/.test(u.name)) { changed.push(u.name); if (!agentToken) await noteDone(user.id, u.name, u.input, out).catch(() => {}) }
-          results.push({ type: 'tool_result', tool_use_id: u.id, content: tagSources(u.name, u.input, out) + JSON.stringify(out).slice(0, 12000) })
+          results.push({ type: 'tool_result', tool_use_id: u.id, content: tagSources(u.name, u.input, out) + (u.name === 'list_tasks' && Array.isArray(out) ? taskListText(out, u.input) : toolText(out)) })
         } catch (e: any) {
           // Give Jarvis the real reason so he can fix it or tell Omar exactly what's wrong
           results.push({ type: 'tool_result', tool_use_id: u.id, is_error: true, content: e instanceof ToolError ? e.message : `${u.name} failed: ${String(e?.message || e).replace(/\s+/g, ' ').slice(0, 300)}` })
