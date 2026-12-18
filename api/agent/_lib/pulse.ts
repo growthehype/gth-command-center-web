@@ -148,6 +148,8 @@ export async function prepPeople(userId: string): Promise<PrepPeople> {
   return { clients: clients || [], people: people || [] }
 }
 
+const FREE_MAIL = /^(gmail|googlemail|hotmail|outlook|live|msn|yahoo|ymail|icloud|me|mac|aol|proton|protonmail|shaw|telus|rogers|sympatico|gmx)\.[a-z.]+$/
+
 /** Which client a calendar event is with: a guest who is one of their contacts wins, then the name in the title. */
 export function prepClient(e: any, { clients, people }: PrepPeople) {
   const t = String(e.title).toLowerCase()
@@ -156,7 +158,9 @@ export function prepClient(e: any, { clients, people }: PrepPeople) {
   const c = (byGuest && clients.find(c => c.id === byGuest.client_id)) || clients.find(c => {
     const nm = c.name.toLowerCase()
     const key = nm.split(/\s+/).filter((w: string) => w.length >= 4 && !/^(the|and|centre|center|group|inc|ltd|llp)$/.test(w))
-    const dom = String(c.email || c.website || '').toLowerCase().replace(/^https?:\/\//, '').split(/[@/]/).pop() || ''
+    // Company domain only: a client whose email is @gmail.com must not match every Gmail guest
+    const domOf = (s: string) => String(s || '').toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0].split('@').pop() || ''
+    const dom = [domOf(c.email), domOf(c.website)].find(d => d.includes('.') && !FREE_MAIL.test(d)) || ''
     return t.includes(nm) || key.some((w: string) => t.includes(w)) || guests.some((a: string) => a === String(c.email || '').toLowerCase() || (dom.includes('.') && a.endsWith('@' + dom.replace(/^www\./, ''))))
   })
   const who = people.filter(p => guests.includes(String(p.email).toLowerCase())).map(p => p.name)
