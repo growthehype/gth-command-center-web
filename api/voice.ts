@@ -508,8 +508,22 @@ async function opsTool(name: string, input: any, userId: string) {
     const day = (n: number) => new Date(Date.now() + n * 86400000).toLocaleDateString('en-CA', { timeZone: 'America/Edmonton' })
     const from = /^\d{4}-\d{2}-\d{2}$/.test(String(input?.from || '')) ? String(input.from) : day(-30)
     const to = /^\d{4}-\d{2}-\d{2}$/.test(String(input?.to || '')) ? String(input.to) : day(120)
-    const ev = await listEvents(userId, from, to, String(input?.query || '').slice(0, 80))
-    return { searched: `${from} to ${to}`, query: input?.query, count: ev.length, events: ev.slice(0, 25).map((e: any) => ({ title: e.title, when: e.when, location: e.location })) }
+    const query = String(input?.query || '').slice(0, 80)
+    let ev = await listEvents(userId, from, to, query)
+    // Calendar search only matches words, so "Ideal Integration" misses "Lighting Retrofit Meeting" with emma@idealintegration.com.
+    // When the words name a client, also take the coming 60 days' events whose guests are that client's people.
+    const { prepPeople, prepClient } = await import('./agent/_lib/pulse')
+    const pp = await prepPeople(userId).catch(() => null)
+    const ql = query.toLowerCase().trim()
+    const client = ql.length >= 3 ? pp?.clients.find((c: any) => { const n = String(c.name || '').toLowerCase(); return n === ql || n.includes(ql) || ql.includes(n) }) : null
+    if (pp && client) {
+      const s = from > day(0) ? from : day(0), e2 = to < day(60) ? to : day(60)
+      const near = s <= e2 ? await listEvents(userId, s, e2).catch(() => [] as any[]) : []
+      const mine = near.filter((e: any) => prepClient(e, { clients: [client], people: pp.people.filter((p: any) => p.client_id === client.id) })?.c)
+      const seen = new Set(ev.map((e: any) => e.id))
+      ev = [...ev, ...mine.filter((e: any) => !seen.has(e.id))].sort((a: any, b: any) => String(a.start || a.date).localeCompare(String(b.start || b.date)))
+    }
+    return { searched: `${from} to ${to}`, query: input?.query, ...(client ? { also_matched_guests_of: client.name } : {}), count: ev.length, events: ev.slice(0, 25).map((e: any) => ({ title: e.title, when: e.when, location: e.location })) }
   }
   return null
 }
