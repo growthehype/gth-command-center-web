@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { GameBoard, GameDayChips, type NflBoard, type UfcCard } from '../components/jarvis/GameBoard'
 import { WatchList, WatchSheet, type WatchData, type WatchRow } from '../components/jarvis/ClientWatch'
 import { createPortal } from 'react-dom'
-import { Mic, X, Settings2, Square, ArrowUp, Check, KeyRound, Radio, LayoutGrid, ArrowUpRight, Building2, Kanban, CheckSquare, Calendar, Inbox, Send, Bot, Receipt, Server, TrendingUp, Clock, HardDrive, Settings as Cog, Home, Music2, Play, Pause, SkipForward, SkipBack, Heart, ListMusic, Trash2, Monitor, Camera, Sun, Moon, Cloud, CloudSun, CloudMoon, CloudFog, CloudRain, CloudSnow, CloudDrizzle, CloudLightning, Wind, Bell, Sunrise, Target, HeartPulse } from 'lucide-react'
+import { Mic, X, Settings2, Square, ArrowUp, Check, KeyRound, Radio, LayoutGrid, ArrowUpRight, Building2, Kanban, CheckSquare, Calendar, Inbox, Send, Bot, Receipt, Server, TrendingUp, Clock, HardDrive, Settings as Cog, Home, Music2, Play, Pause, SkipForward, SkipBack, Heart, ListMusic, Trash2, Monitor, Camera, Sun, Moon, Cloud, CloudSun, CloudMoon, CloudFog, CloudRain, CloudSnow, CloudDrizzle, CloudLightning, Wind, Bell, Sunrise, Target, HeartPulse, Lock, LockOpen, EyeOff } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { useAppStore } from '@/lib/store'
 import { primeSpeech, listen, canListen, type ListenHandle } from '@/lib/voice'
@@ -95,8 +95,10 @@ const phoneListenPref = () => { try { return localStorage.getItem(PHONE_LISTEN_K
 // null until the server says whether the ElevenLabs key may transcribe; false falls back to the browser
 let sttOk: boolean | null = null
 function phoneListening() { return canRecord() && sttOk !== false && ((MOBILE && phoneListenPref() !== 'browser') || !canListen()) }
-const SHORT_ROLE: Record<string, string> = { fatima: 'Executive Assistant', amara: 'Finance Director', carlos: 'Creative Director', leo: 'Business Development', nia: 'Communications', kenji: 'Technical Director', zara: 'Account Director', iris: 'Director of Quality' }
-const SUGGESTIONS = ['Recap today', 'Are the Oilers playing tonight?', 'Play some Drake', "What's on my calendar today?", "What's outstanding today?", 'Break down revenue for the last 60 days', "What's our MRR?", 'What did the team do this week?']
+// One word each so the whole team fits in one row; the full title is on each teammate's card
+const SHORT_ROLE: Record<string, string> = { fatima: 'Assistant', amara: 'Finance', carlos: 'Creative', leo: 'Growth', nia: 'Comms', kenji: 'Tech', zara: 'Accounts', iris: 'Quality' }
+// Shown on screen, often with people around: nothing here answers with private money numbers
+const SUGGESTIONS = ['Recap today', "What's on my calendar today?", "What needs me today?", 'What did the team do this week?', 'Are the Oilers playing tonight?', 'Play some Drake']
 const PROBLEM: Record<string, string> = {
   no_key: "Using the device voice. Add your ElevenLabs key in settings for Jarvis's voice.",
   bad_key: 'ElevenLabs rejected the saved key. Paste a new one in settings.',
@@ -108,6 +110,12 @@ const PROBLEM: Record<string, string> = {
 
 const cents = (n: number) => '$' + Number(n).toLocaleString('en-CA', { minimumFractionDigits: Number.isInteger(Number(n)) ? 0 : 2, maximumFractionDigits: 2 })
 const money = (n: number) => '$' + Math.round(n).toLocaleString('en-CA')
+/** $6.2k: fits a narrow tab without cutting the number off */
+const kMoney = (n: number) => n >= 10000 ? `$${Math.round(n / 1000)}k` : n >= 1000 ? `$${(n / 1000).toFixed(1).replace(/\.0$/, '')}k` : money(n)
+/** Private mode hides dollar amounts in running text (the live line, an agent's log) */
+const hideMoney = (t: string) => t.replace(/\$\s?\d[\d,]*(?:\.\d+)?k?/gi, '$ ••••')
+/** How long the private numbers stay showing before they hide again on their own */
+const SHOW_FOR_MS = 3 * 60 * 1000
 const timeOf = (iso: string | null, when: string) => iso ? new Date(iso).toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Edmonton' }).replace('a.m.', 'am').replace('p.m.', 'pm') : /all day/.test(when) ? 'All day' : when
 
 const ago = (iso: string, now: Date) => { const m = Math.max(0, Math.round((now.getTime() - new Date(iso).getTime()) / 60000)); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago` }
@@ -245,6 +253,19 @@ export default function Jarvis() {
   const audioOk = useRef(false)
   const pendingSay = useRef('')
   const [revMonth, setRevMonth] = useState('')
+  // Private by default: MRR, ARR, collected and the money panels stay hidden until Omar taps to show them,
+  // because he opens this screen in front of people. They hide again after 3 minutes or when he leaves the tab.
+  const [priv, setPriv] = useState(true)
+  const [shownAt, setShownAt] = useState(0)
+  const showMoney = () => { setPriv(false); setShownAt(Date.now()) }
+  const hideNow = () => setPriv(true)
+  useEffect(() => {
+    if (priv) return
+    const t = window.setTimeout(() => setPriv(true), Math.max(1000, SHOW_FOR_MS - (Date.now() - shownAt)))
+    const away = () => { if (document.hidden) setPriv(true) }
+    document.addEventListener('visibilitychange', away)
+    return () => { clearTimeout(t); document.removeEventListener('visibilitychange', away) }
+  }, [priv, shownAt])
   const [music, setMusic] = useState<MusicState | null>(null)
   const [mstatus, setMstatus] = useState<{ configured: boolean } | null>(null)
   const [ytInput, setYtInput] = useState('')
@@ -994,6 +1015,9 @@ export default function Jarvis() {
     const t = `${heard} ${answer}`.toLowerCase()
     return (hud?.team || []).filter(a => new RegExp(`\\b${a.name.toLowerCase()}\\b`).test(t)).map(a => a.id)
   }, [heard, answer, hud])
+  // One live line under the team: each teammate's latest move, taking turns
+  const crewWith = (hud?.team || []).filter(a => a.headline)
+  const crewNow = crewWith.length ? crewWith[tick % crewWith.length] : null
   const statusLabel = state === 'boot' ? 'Standing by' : state === 'armed' ? 'Listening, go ahead' : state === 'listening' ? 'Listening' : state === 'thinking' ? (ack ? ack.replace(/\.$/, '') : 'Checking the Command Center') : state === 'speaking' ? 'Speaking' : needsMic ? 'Click anywhere to turn on voice' : wakeOn ? 'Say "Hey Jarvis"' : 'Tap the mic or press space'
   // While the answer is still arriving, show it as it comes; once it's all in, follow along with the voice
   const parts: { t: string; i: number }[] = streaming || !chunk.parts.length ? (answer ? [{ t: answer, i: -2 }] : []) : chunk.parts.map((t, i) => ({ t, i })).filter(x => x.t !== ack)
@@ -1026,26 +1050,47 @@ export default function Jarvis() {
         </div>
       </header>
 
-      <section className="jv-kpis" aria-label="Key numbers">
-        <Kpi label="Monthly recurring" value={hud?.mrr} money onClick={() => go('financials')} />
-        <Kpi label="Annual recurring" value={hud?.annual_recurring} money onClick={() => go('hosting')} />
-        <Kpi label="Collected this year" value={hud?.collected_this_year} money onClick={() => go('financials')} />
+      <section className={`jv-kpis ${priv ? 'is-private' : ''}`} aria-label="Key numbers">
         <Kpi label={hud?.unpaid.overdue ? `Awaiting payment · ${hud.unpaid.overdue} late` : 'Awaiting payment'} value={hud?.unpaid.total} money tone={hud?.unpaid.overdue ? 'warn' : ''} onClick={() => go('invoices')} />
-        <Kpi label={hud?.drafts.count ? `Invoice drafts · ${money(hud.drafts.total)}` : 'Invoice drafts'} value={hud?.drafts.count} tone={hud?.drafts.count ? 'hot' : ''} onClick={() => go('invoices')} />
-        <Kpi label="Emails to approve" value={hud?.emails_to_approve} tone={hud?.emails_to_approve ? 'hot' : ''} onClick={() => go('outreach')} />
         <Kpi label="Still to collect" value={hud ? (hud.contracts?.totals.still_to_bill || 0) + hud.unpaid.total + hud.drafts.total : undefined} money tone="hot" onClick={() => go('invoices')} />
+        <Kpi label="Emails to approve" value={hud?.emails_to_approve} tone={hud?.emails_to_approve ? 'hot' : ''} onClick={() => go('outreach')} />
+        <Kpi label={hud?.drafts.count && !priv ? `Invoice drafts · ${money(hud.drafts.total)}` : 'Invoice drafts'} value={hud?.drafts.count} onClick={() => go('invoices')} />
+        <div className="jv-vault" role="group" aria-label="Private numbers">
+          <button className="jv-vault-key" onClick={() => (priv ? showMoney() : hideNow())} aria-pressed={!priv} aria-label={priv ? 'Show private numbers' : 'Hide private numbers'} title={priv ? 'Show for 3 minutes' : 'Hide now'}>
+            {priv ? <Lock size={14} /> : <LockOpen size={14} />}<span>{priv ? 'Private' : 'Hide'}</span>
+          </button>
+          <Kpi label="Monthly recurring" value={hud?.mrr} money hidden={priv} onClick={() => (priv ? showMoney() : go('financials'))} />
+          <Kpi label="Annual recurring" value={hud?.annual_recurring} money hidden={priv} onClick={() => (priv ? showMoney() : go('hosting'))} />
+          <Kpi label="Collected this year" value={hud?.collected_this_year} money hidden={priv} onClick={() => (priv ? showMoney() : go('financials'))} />
+        </div>
       </section>
 
-      <nav className="jv-team" aria-label="Your AI team">
-        <span className="jv-team-l">Team</span>
-        {(hud?.team || []).map(a => (
-          <button key={a.id} className={`jv-agent ${talkingAbout.includes(a.id) ? 'is-on' : ''} ${agentOpen === a.id ? 'is-open' : ''}`} style={{ ['--ag' as any]: LOOKS[a.id].accent }} onClick={() => setAgentOpen(o => (o === a.id ? null : a.id))} title={`${a.name} · ${a.role}`}>
-            <AgentAvatar agent={a.id} size={38} speaking={talkingAbout.includes(a.id) && state === 'speaking'} />
-            <span className="jv-agent-t"><b>{a.name}</b><em>{SHORT_ROLE[a.id] || a.role}</em></span>
-            <i className="jv-agent-n">{a.count}</i>
+      <nav className="jv-crew" aria-label="Your AI team">
+        <div className="jv-crew-row">
+          {(hud?.team || []).map(a => {
+            const score = a.growth?.score != null ? Math.max(0, Math.min(100, Math.round(a.growth.score))) : null
+            const on = talkingAbout.includes(a.id)
+            return (
+              <button key={a.id} className={`jv-mate ${on ? 'is-on' : ''} ${agentOpen === a.id ? 'is-open' : ''} ${a.id === 'iris' ? 'is-iris' : ''} ${crewNow?.id === a.id ? 'is-live' : ''}`} style={{ ['--ag' as any]: LOOKS[a.id].accent }} onClick={() => setAgentOpen(o => (o === a.id ? null : a.id))} aria-label={`${a.name}, ${a.role}${score != null ? `, score ${score}` : ''}, ${a.count} this week`}>
+                <span className="jv-mate-av">
+                  <svg className="jv-mate-ring" viewBox="0 0 52 52" aria-hidden="true">
+                    <circle cx="26" cy="26" r="24" className="is-track" />
+                    {score != null && <circle cx="26" cy="26" r="24" className="is-score" pathLength={100} strokeDasharray={`${score} 100`} />}
+                  </svg>
+                  <AgentAvatar agent={a.id} size={40} speaking={on && state === 'speaking'} />
+                  {a.count > 0 && <i className="jv-mate-n">{a.count}</i>}
+                </span>
+                <span className="jv-mate-t"><b>{a.name}{score != null && <s>{score}</s>}</b><em>{SHORT_ROLE[a.id] || a.role}</em></span>
+              </button>
+            )
+          })}
+          {!hud && <div className="jv-skel is-row"><i /><i /><i /></div>}
+        </div>
+        {crewNow && (
+          <button className="jv-crew-live" style={{ ['--ag' as any]: LOOKS[crewNow.id].accent }} onClick={() => setAgentOpen(crewNow.id)} aria-live="off">
+            <i aria-hidden="true" /><b>{crewNow.name}</b><span key={crewNow.id}>{priv ? hideMoney(crewNow.headline) : crewNow.headline}</span>
           </button>
-        ))}
-        {!hud && <div className="jv-skel is-row"><i /><i /><i /></div>}
+        )}
       </nav>
 
       <main className="jv-main">
@@ -1170,6 +1215,14 @@ export default function Jarvis() {
         </section>
 
         <aside className="jv-col">
+          {priv ? (
+            <section className="jv-panel jv-vault-card">
+              <span className="jv-vault-ico"><Lock size={18} /></span>
+              <h3>Finances are private</h3>
+              <p>This month, revenue, balances and recurring stay hidden while people can see your screen.</p>
+              <button onClick={showMoney}><EyeOff size={13} /> Show for 3 minutes</button>
+            </section>
+          ) : <>
           <Panel label="This month" to={() => go('financials')} meta={hud?.goal ? `${hud.goal.days_left} days left` : ''}>
             {!hud ? <Skel /> : hud.goal?.goal.monthly_revenue ? (() => {
               const g = hud.goal!, target = g.goal.monthly_revenue!
@@ -1187,12 +1240,14 @@ export default function Jarvis() {
               </form>
             )}
           </Panel>
+          </>}
           <Panel label="Client watch" to={() => go('clients')} meta={hud?.client_watch ? (hud.client_watch.needs_you ? `${hud.client_watch.needs_you} to check` : 'All good') : ''}>
             {!hud ? <Skel /> : <>
               <WatchList w={hud.client_watch} onOpen={r => { setCard(null); setWatchOpen(r) }} />
               {hud.health && hud.health.upsell_ready.length > 0 && <p className="jv-upsell"><b>Ready for more:</b> {hud.health.upsell_ready.map(u => u.client).join(', ')}</p>}
             </>}
           </Panel>
+          {!priv && <>
           <Panel label="Revenue" to={() => go('financials')} meta={hud?.revenue_months?.length ? `Last ${hud.revenue_months.length} months` : ''}>
             {!hud ? <Skel /> : (() => {
               const ms = hud.revenue_months || []
@@ -1205,7 +1260,7 @@ export default function Jarvis() {
                     <button key={m.month} role="tab" aria-selected={m.month === sel.month} className={m.month === sel.month ? 'is-on' : ''} onClick={() => setRevMonth(m.month)}>
                       <i style={{ height: `${Math.max(6, (m.total / maxM) * 100)}%` }} />
                       <span>{new Date(m.month + '-15').toLocaleDateString('en-CA', { month: 'short' })}</span>
-                      <b>{money(m.total)}</b>
+                      <b>{kMoney(m.total)}</b>
                     </button>
                   ))}
                 </div>
@@ -1247,6 +1302,7 @@ export default function Jarvis() {
               {hud.next_renewal?.renews && <div className="jv-row"><span>Next renewal · {hud.next_renewal.client}</span><b>{shortDate(hud.next_renewal.renews)}</b></div>}
             </>}
           </Panel>
+          </>}
         </aside>
       </main>
 
@@ -1265,7 +1321,7 @@ export default function Jarvis() {
           </form>
         </div>
         {hud && hud.activity.length > 0 && (
-          <p className="jv-ticker" aria-live="off"><b>Live</b><span key={tick}>{hud.activity[tick % hud.activity.length].text}</span><em>{ago(hud.activity[tick % hud.activity.length].at, clock)}</em></p>
+          <p className="jv-ticker" aria-live="off"><b>Live</b><span key={tick}>{priv ? hideMoney(hud.activity[tick % hud.activity.length].text) : hud.activity[tick % hud.activity.length].text}</span><em>{ago(hud.activity[tick % hud.activity.length].at, clock)}</em></p>
         )}
         {hudErr && <p className="jv-err jv-hud-err">{hudErr}</p>}
       </footer>
@@ -1273,7 +1329,7 @@ export default function Jarvis() {
       {agentOpen && hud?.team && (() => {
         const a = hud.team.find(x => x.id === agentOpen)!
         const look = LOOKS[a.id]
-        const stats = Object.entries(a.stats).filter(([, v]) => v !== 0 && v !== '$0')
+        const stats = Object.entries(a.stats).filter(([, v]) => v !== 0 && v !== '$0').map(([k, v]) => [k, priv && /\$/.test(String(v)) ? '$ ••••' : v] as [string, string | number])
         return (
           <div className="jv-agent-sheet" role="dialog" aria-label={`${a.name}, ${a.role}`} style={{ ['--ag' as any]: look.accent }}>
             <button className="jv-icon jv-agent-x" onClick={() => setAgentOpen(null)} aria-label="Close"><X size={15} /></button>
@@ -1296,7 +1352,7 @@ export default function Jarvis() {
             )}
             {stats.length > 0 && <div className="jv-agent-stats">{stats.slice(0, 4).map(([k, v]) => <div key={k}><b>{String(v)}</b><em>{k.replace(/_/g, ' ')}</em></div>)}</div>}
             <h4>This week</h4>
-            {a.done.length ? <ul className="jv-agent-log">{a.done.map((d, i) => <li key={i}>{d}</li>)}</ul> : <p className="jv-hint">Nothing logged for {a.name} yet this week.</p>}
+            {a.done.length ? <ul className="jv-agent-log">{a.done.map((d, i) => <li key={i}>{priv ? hideMoney(d) : d}</li>)}</ul> : <p className="jv-hint">Nothing logged for {a.name} yet this week.</p>}
             <button className="jv-agent-ask" disabled={state === 'boot'} onClick={() => { primeAudio(); ask(`What has ${a.name} done this week?`) }}><Mic size={14} /> Ask Jarvis about {a.name}</button>
           </div>
         )
@@ -1529,10 +1585,10 @@ export default function Jarvis() {
   return createPortal(screen, document.body)
 }
 
-function Kpi({ label, value, money: isMoney, tone, onClick }: { label: string; value: number | undefined; money?: boolean; tone?: string; onClick?: () => void }) {
+function Kpi({ label, value, money: isMoney, tone, onClick, hidden }: { label: string; value: number | undefined; money?: boolean; tone?: string; onClick?: () => void; hidden?: boolean }) {
   return (
-    <div className={`jv-kpi ${tone ? `is-${tone}` : ''}`} role="button" tabIndex={0} onClick={onClick} onKeyDown={e => { if (e.key === 'Enter') onClick?.() }}>
-      <b>{value == null ? '—' : <CountUp value={value} format={isMoney ? money : (n: number) => String(Math.round(n))} />}</b>
+    <div className={`jv-kpi ${tone ? `is-${tone}` : ''} ${hidden ? 'is-hidden' : ''}`} role="button" tabIndex={0} onClick={onClick} onKeyDown={e => { if (e.key === 'Enter') onClick?.() }} aria-label={hidden ? `${label}, hidden. Tap to show.` : undefined}>
+      <b>{hidden ? <span className="jv-mask" aria-hidden="true">$<i /><i /><i /><i /></span> : value == null ? '—' : <CountUp value={value} format={isMoney ? money : (n: number) => String(Math.round(n))} />}</b>
       <em>{label}</em>
     </div>
   )
