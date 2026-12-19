@@ -69,6 +69,8 @@ export async function findLead(userId: string, a: { query?: string; found?: stri
   let query = sb.from('outreach_leads').select('*', { count: 'exact' }).eq('user_id', userId).gte('created_at', from).lt('created_at', to)
   if (word) query = query.or(`name.ilike.%${word}%,industry.ilike.%${word}%`)
   if (a.stage) query = query.ilike('stage', String(a.stage).replace(/[%_,]/g, ''))
+  // Chains and leads Omar passed on are set aside as 'skipped': left out unless he asks for them
+  else query = query.neq('stage', 'skipped')
   const [{ data: rows, count }, { data: runs }] = await Promise.all([
     query.order('qualification_score', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false }).limit(limit),
     sb.from('agent_runs').select('status, started_at').eq('user_id', userId).eq('agent_type', 'lead_gen').gte('started_at', from).lt('started_at', to).limit(500),
@@ -95,7 +97,7 @@ export async function teamTodayLine(userId: string) {
   const sb = getAdminClient()
   const from = startOf(dayOf(new Date()))
   const [{ data: leads, count }, { data: qa }, { count: ready }] = await Promise.all([
-    sb.from('outreach_leads').select('name, qualification_score', { count: 'exact' }).eq('user_id', userId).gte('created_at', from).order('qualification_score', { ascending: false, nullsFirst: false }).limit(4),
+    sb.from('outreach_leads').select('name, qualification_score', { count: 'exact' }).eq('user_id', userId).gte('created_at', from).neq('stage', 'skipped').order('qualification_score', { ascending: false, nullsFirst: false }).limit(4),
     sb.from('qa_reviews').select('passed').eq('user_id', userId).gte('created_at', from).neq('agent', 'selftest').limit(500),
     sb.from('pending_messages').select('id', { count: 'exact', head: true }).eq('user_id', userId).eq('status', 'pending'),
   ])

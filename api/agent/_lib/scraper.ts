@@ -1,6 +1,7 @@
 // Lead scraping engine using Google Places API (New) Text Search
 import { getAdminClient } from './supabase-admin'
 import { nextRotation } from './gth-profile'
+import { isChain, brandOf, countableBrand } from './chains'
 
 // ─── Types ──────────────────────────────────────────────────────
 
@@ -505,7 +506,11 @@ export async function scrapeLeads(params: ScrapeParams): Promise<ScrapeResult> {
     // Dedupe on place id, website domain and business name: the same business
     // must never be contacted twice, whichever agent found it first.
     const existingSet = new Set<string>()
+    // How many branches of each brand we already have: a third one means a chain
+    const brandCount = new Map<string, number>()
     for (const l of existingLeads || []) {
+      const b = brandOf(l.name)
+      if (b) brandCount.set(b, (brandCount.get(b) || 0) + 1)
       if (l.google_place_id) existingSet.add(`pid:${l.google_place_id}`)
       const dom = l.website ? extractRootDomain(l.website) : null
       if (dom) existingSet.add(`dom:${dom}`)
@@ -538,6 +543,10 @@ export async function scrapeLeads(params: ScrapeParams): Promise<ScrapeResult> {
 
       if (keys.some(k => existingSet.has(k))) continue
       if (place.businessStatus && place.businessStatus !== 'OPERATIONAL') continue
+      // Chains and franchises: head office runs their marketing, so a single branch is no lead for Omar
+      const brand = brandOf(name)
+      // (a fourth branch of the same name counts as a chain; two or three can still be a local owner)
+      if (isChain(name) || (countableBrand(brand) && (brandCount.get(brand) || 0) >= 3)) continue
       if (typeof params.maxNew === 'number' && newLeads.length >= params.maxNew) break
 
       // Skip excluded businesses (case-insensitive substring match)
@@ -554,6 +563,7 @@ export async function scrapeLeads(params: ScrapeParams): Promise<ScrapeResult> {
       if (minRating > 0 && place.rating && place.rating < minRating) continue
 
       keys.forEach(k => existingSet.add(k))
+      if (brand) brandCount.set(brand, (brandCount.get(brand) || 0) + 1)
 
       newLeads.push({
         user_id: userId,
