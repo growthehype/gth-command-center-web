@@ -484,13 +484,23 @@ export async function scrapeLeads(params: ScrapeParams): Promise<ScrapeResult> {
     }
 
     // 2. Fetch existing leads for deduplication (by name + website)
-    const { data: existingLeads } = await sb
-      .from('outreach_leads')
-      .select('name, website, google_place_id')
-      .eq('user_id', userId)
-      // Each agent keeps its own list: a dentist in Frank's list can still be
-      // a fresh lead for GTH, but never twice for the same agent.
-      .match(params.agentConfigId ? { agent_config_id: params.agentConfigId } : {})
+    // Every existing lead, page by page: a single select stops at 1,000 rows, and once the list
+    // passed that the agent re-added the same businesses every day (10,477 copies, cleaned Dec 18, 2026).
+    const existingLeads: { name: string | null; website: string | null; google_place_id: string | null }[] = []
+    for (let from = 0; ; from += 1000) {
+      const { data: page, error: pageErr } = await sb
+        .from('outreach_leads')
+        .select('name, website, google_place_id')
+        .eq('user_id', userId)
+        // Each agent keeps its own list: a dentist in Frank's list can still be
+        // a fresh lead for GTH, but never twice for the same agent.
+        .match(params.agentConfigId ? { agent_config_id: params.agentConfigId } : {})
+        .order('id')
+        .range(from, from + 999)
+      if (pageErr) throw pageErr
+      existingLeads.push(...(page || []))
+      if (!page || page.length < 1000) break
+    }
 
     // Dedupe on place id, website domain and business name: the same business
     // must never be contacted twice, whichever agent found it first.
@@ -597,9 +607,10 @@ export async function scrapeLeads(params: ScrapeParams): Promise<ScrapeResult> {
 
     // 4. Insert new leads
     if (newLeads.length > 0) {
+      // The database also refuses a second copy of the same business for the same agent
       const { error: insertErr } = await sb
         .from('outreach_leads')
-        .insert(newLeads)
+        .upsert(newLeads, { onConflict: 'user_id,agent_config_id,google_place_id', ignoreDuplicates: true })
 
       if (insertErr) {
         console.error('Error inserting leads:', insertErr)

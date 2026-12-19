@@ -56,7 +56,7 @@ export async function teamReports(userId: string, period: Period = 'week'): Prom
     sb.from('activity_log').select('description, timestamp').eq('user_id', userId).gte('timestamp', from).lt('timestamp', to).order('timestamp', { ascending: false }).limit(300),
     sb.from('tasks').select('text, client_id').eq('user_id', userId).eq('done', true).gte('completed_at', from).lt('completed_at', to).limit(200),
     sb.from('agent_runs').select('status, steps_completed, summary').eq('user_id', userId).eq('agent_type', 'lead_gen').gte('started_at', from).lt('started_at', to).limit(500),
-    sb.from('outreach_leads').select('id').eq('user_id', userId).gte('created_at', from).lt('created_at', to).limit(2000),
+    sb.from('outreach_leads').select('id, name, qualification_score').eq('user_id', userId).gte('created_at', from).lt('created_at', to).order('qualification_score', { ascending: false, nullsFirst: false }).limit(2000),
     sb.from('outreach_steps').select('subject, lead_id').eq('user_id', userId).eq('status', 'sent').gte('executed_at', from).lt('executed_at', to).limit(200),
     sb.from('email_task_log').select('message_id', { count: 'exact', head: true }).eq('user_id', userId).like('outcome', 'seen:%').gte('created_at', from).lt('created_at', to),
     sb.from('client_files').select('name, client_id').eq('user_id', userId).eq('category', 'agreement').gte('uploaded_at', from).lt('uploaded_at', to),
@@ -102,7 +102,7 @@ export async function teamReports(userId: string, period: Period = 'week'): Prom
 
   // Leo: lead hunting and outreach
   const found = (leads || []).length
-  if (found) add('leo', `Found ${found} new ${found === 1 ? 'lead' : 'leads'}`, found)
+  if (found) add('leo', `Found ${found} new ${found === 1 ? 'lead' : 'leads'}, best: ${(leads || []).slice(0, 4).map((l: any) => `${l.name}${l.qualification_score != null ? ` (${l.qualification_score})` : ''}`).join(', ')}`, found)
   for (const s of sent || []) add('leo', `Outreach sent: ${String(s.subject || 'email').slice(0, 100)}`)
   out.get('leo')!.stats.leads_found = found
   out.get('leo')!.stats.searches_run = (runs || []).length

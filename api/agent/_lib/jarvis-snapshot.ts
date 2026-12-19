@@ -17,10 +17,11 @@ export async function buildSnapshot(userId: string) {
   const t0 = Date.now()
   const today = dayOf(new Date())
   const tomorrow = dayOf(new Date(Date.now() + 86400000))
-  const [ov, evs, g] = await Promise.all([
+  const [ov, evs, g, team] = await Promise.all([
     callTool(userId, 'get_overview', {}).catch(() => null) as Promise<any>,
     listEvents(userId, today, tomorrow).catch(() => [] as any[]),
     growthStatus(userId).catch(() => null) as Promise<any>,
+    import('./lead-lookup').then(m => m.teamTodayLine(userId)).catch(() => ''),
   ])
   const day = (d: string) => evs.filter((e: any) => e.date === d).map((e: any) => `${e.title} (${e.when.replace(/^[A-Za-z]{3}, [A-Za-z]{3} \d{1,2}, /, '')})${e.attendees?.length ? ` with ${e.attendees.length} guest${e.attendees.length === 1 ? '' : 's'}` : ''}`).join('; ') || 'nothing'
   const list = (xs: any[] | undefined, f: (x: any) => string, max = 8) => (xs || []).length ? `${(xs || []).slice(0, max).map(f).join('; ')}${(xs || []).length > max ? `; and ${(xs || []).length - max} more` : ''}` : 'none'
@@ -35,6 +36,7 @@ export async function buildSnapshot(userId: string) {
     ov ? `Overdue (his, not waiting on anyone): ${(ov.overdue_tasks || []).length}: ${list(ov.overdue_tasks, task, 6)}. Overdue on prospects: ${(ov.overdue_prospect_tasks || []).length}.` : '',
     ov?.check_ins_due?.length ? `Waiting on others, check-in due: ${list(ov.check_ins_due, task, 6)}` : '',
     ov?.questions_for_omar?.length ? `Open yes/no questions for Omar: ${(ov.questions_for_omar || []).length}` : '',
+    team || '',
     g ? `Money this month: collected $${g.collected}, invoiced $${g.booked}, MRR $${g.mrr_now ?? 'unknown'} (monthly billing only)${g.pipeline?.contract_balances_still_to_bill ? `, still to bill on contracts $${g.pipeline.contract_balances_still_to_bill}` : ''}` : '',
   ].filter(Boolean)
   const snap = { at: new Date().toISOString(), text: wd(lines.join('\n')), took_ms: Date.now() - t0 }
