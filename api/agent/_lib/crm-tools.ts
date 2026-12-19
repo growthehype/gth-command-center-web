@@ -8,6 +8,9 @@ const TZ = 'America/Edmonton'
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
 const addDays = (d: string, n: number) => { const t = new Date(d + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10) }
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+// Never let the model work out weekdays: dates also go out spelled with the day ("Mon Dec 21").
+// The raw YYYY-MM-DD fields stay as they are, since screens read them.
+const dayOf = (d: any) => (d && DATE_RE.test(String(d).slice(0, 10)) ? new Date(String(d).slice(0, 10) + 'T12:00:00Z').toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' }).replace(/,/g, '') : undefined)
 const money = (n: number) => '$' + Number(n || 0).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
 export class ToolError extends Error {}
@@ -477,19 +480,27 @@ async function findClient(userId: string, a: Args) {
   const c = await resolveClient(userId, a.query)
   const [{ data: contacts }, { data: tasks }, { data: projects }, { data: invoices }, { data: acts }, { data: plan }] = await Promise.all([
     sb.from('contacts').select('name, role, email, phone, is_primary').eq('client_id', c.id).limit(20),
-    sb.from('tasks').select('id, text, due_date, priority, done').eq('client_id', c.id).eq('done', false).order('due_date', { nullsFirst: false }),
+    sb.from('tasks').select('id, text, due_date, priority, done, tags').eq('client_id', c.id).eq('done', false).order('due_date', { nullsFirst: false }),
     sb.from('projects').select('id, title, status, due_date, description').eq('client_id', c.id).order('updated_at', { ascending: false }).limit(10),
     sb.from('invoices').select('num, amount, status, sent_date, due_date').eq('client_id', c.id).order('created_at', { ascending: false }).limit(6),
     sb.from('activity_log').select('description, timestamp').eq('user_id', userId).eq('entity_id', c.id).order('timestamp', { ascending: false }).limit(10),
     sb.from('hosting_plans').select('cadence, amount, next_date, status, description').eq('client_id', c.id).order('created_at'),
   ])
   const { data: docs } = await sb.from('client_files').select('name, category, summary, uploaded_at').eq('client_id', c.id).order('uploaded_at', { ascending: false }).limit(10)
+  // Counts and money first: results are cut at about 12k characters, and a long task list
+  // (40+ for a busy client) pushed invoices off the end and left the model counting by hand.
+  const t = today()
+  const open = (tasks || []) as any[]
+  const isWaiting = (x: any) => String(x.tags || '').includes('waiting')
+  const ours = open.filter(x => !isWaiting(x))
   return {
     client: { id: c.id, name: c.name, status: c.status, service: c.service, contact: c.contact, email: c.email, phone: c.phone, website: c.website, mrr: c.mrr, last_activity: c.last_activity, notes: c.notes },
+    today: `${dayOf(t)} (${t})`,
+    task_counts: { open: open.length, ours: ours.length, ours_late: ours.filter(x => x.due_date && x.due_date < t).length, ours_due_today: ours.filter(x => x.due_date === t).length, waiting_on_them: open.length - ours.length, waiting_past_check_in: open.filter(x => isWaiting(x) && x.due_date && x.due_date < t).length },
+    recent_invoices: (invoices || []).map(i => ({ ...i, amount: money(i.amount), due_day: dayOf(i.due_date) })),
     contacts: contacts || [],
-    open_tasks: (tasks || []).map(x => ({ id: x.id, text: x.text, due: x.due_date, priority: x.priority })),
+    open_tasks: open.map(x => ({ id: x.id, text: x.text, due: x.due_date, due_day: dayOf(x.due_date), ...(x.due_date && x.due_date < t ? { late: true } : {}), ...(isWaiting(x) ? { waiting_on_them: true } : {}), priority: x.priority })),
     projects: projects || [],
-    recent_invoices: (invoices || []).map(i => ({ ...i, amount: money(i.amount) })),
     // A client can have more than one recurring plan (website hosting, ads management)
     hosting: (() => { const ps = (plan as any[]) || []; const h = ps.find(p => !p.description || /hosting|website/i.test(p.description)); return h ? { ...h, amount: money(h.amount) } : null })(),
     recurring_billing: ((plan as any[]) || []).map(p => ({ what: p.description || 'Website hosting', cadence: p.cadence, amount: money(p.amount), next_period: p.next_date, status: p.status })),
@@ -511,7 +522,7 @@ async function getClientDocuments(userId: string, a: Args) {
 async function listTasks(userId: string, a: Args) {
   const sb = getAdminClient()
   const names = await clientNames(userId)
-  let q = sb.from('tasks').select('id, text, description, due_date, priority, done, client_id, completed_at').eq('user_id', userId)
+  let q = sb.from('tasks').select('id, text, description, due_date, priority, done, client_id, completed_at, tags').eq('user_id', userId)
   const status = a.status || 'open'
   if (status === 'open') q = q.eq('done', false)
   if (status === 'done') q = q.eq('done', true)
@@ -519,7 +530,7 @@ async function listTasks(userId: string, a: Args) {
   const before = date(a.due_before, 'due_before')
   if (before) q = q.lte('due_date', before)
   const { data } = await q.order(status === 'done' ? 'completed_at' : 'due_date', { ascending: status !== 'done', nullsFirst: false }).limit(Math.min(Number(a.limit) || 50, 200))
-  return (data || []).map(x => ({ id: x.id, text: x.text, detail: x.description || undefined, due: x.due_date || null, priority: x.priority || null, done: !!x.done, client: names.get(x.client_id) || null }))
+  return (data || []).map(x => ({ id: x.id, text: x.text, detail: x.description || undefined, due: x.due_date || null, due_day: dayOf(x.due_date), priority: x.priority || null, done: !!x.done, ...(String(x.tags || '').includes('waiting') ? { waiting_on_them: true } : {}), client: names.get(x.client_id) || null }))
 }
 
 async function addTask(userId: string, a: Args) {

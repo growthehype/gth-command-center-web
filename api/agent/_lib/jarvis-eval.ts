@@ -44,7 +44,8 @@ export async function buildQuestions(userId: string, max = 30): Promise<Q[]> {
 
   const qs: Q[] = [
     { topic: 'money', question: 'Who owes us money right now?', evidence: `Unpaid invoices (sent or overdue): ${inv(unpaid)}` },
-    { topic: 'money', question: 'Do I have any invoice drafts that haven\'t gone out?', evidence: `Invoice drafts: ${inv(drafts)}. Hosting invoices (notes mention a hosting plan) wait on purpose until their send date and aren't late: ${drafts.filter((i: any) => /hosting_plan_id/.test(JSON.stringify(i.notes || ''))).map((i: any) => i.num).join(', ') || 'none'}.` },
+    // Same split as the CRM overview Jarvis reads: a hosting invoice is scheduled, not an unsent draft
+    { topic: 'money', question: 'Do I have any invoice drafts that haven\'t gone out?', evidence: (() => { const isHost = (i: any) => /hosting_plan_id/.test(JSON.stringify(i.notes || '')); const own = drafts.filter(i => !isHost(i)), host = drafts.filter(isHost); return `Drafts that haven't gone out: ${own.length} (${inv(own)})${own.some(i => i.due_date && i.due_date < today) ? `; past their due date: ${own.filter(i => i.due_date && i.due_date < today).map(i => i.num).join(', ')}` : ''}. Also ${host.length} recurring hosting or service invoice${host.length === 1 ? '' : 's'} (${inv(host)}) that go out on their own schedule and aren't late. Counting only the first group as unsent, or all of them while saying which are scheduled, are both right.` })() },
     { topic: 'calendar', question: "What's on my calendar today?", evidence: `Today (${today}): ${evList(evOn(today))}` },
     { topic: 'calendar', question: "What's on my calendar tomorrow?", evidence: `Tomorrow (${tomorrow}): ${evList(evOn(tomorrow))}` },
     { topic: 'tasks', question: 'How many overdue tasks do I have?', evidence: `Past due and not waiting on someone else: ${odClients.length} for clients or internal${odClients.length ? ` (${odClients.slice(0, 10).map(t => `${t.text.slice(0, 70)}, due ${t.due_date}`).join('; ')})` : ''}, plus ${odProspects.length} on prospects. Either total, or the split, is a right answer.` },
@@ -59,9 +60,10 @@ export async function buildQuestions(userId: string, max = 30): Promise<Q[]> {
     const contacts = pp.people.filter(p => p.client_id === c.id)
     const who = contacts[0] || { name: c.name, email: c.email }
     const emails = [...new Set([...contacts.map(p => String(p.email).toLowerCase()), String(c.email || '').toLowerCase()].filter(e => e.includes('@')))].slice(0, 5)
-    const mail = await searchMessageMeta(userId, `(${emails.map(e => `from:${e}`).join(' OR ')}) newer_than:120d -in:drafts`, 3).catch(() => [])
+    // No date limit: Jarvis searches all of Gmail, so an older last email is a right answer, not a made-up one
+    const mail = await searchMessageMeta(userId, `(${emails.map(e => `from:${e}`).join(' OR ')}) -in:drafts`, 3).catch(() => [])
     const last = mail[0]
-    qs.push({ topic: 'email', question: contacts[0] ? `When did ${first(who.name)} from ${c.name} last email me?` : `When did ${c.name} last email me?`, evidence: last ? `Newest email from ${emails.join(', ')} in the last 120 days: ${say(new Date(last.internalDate))} from ${last.from}, subject "${last.subject}". (Others at the company may have written since; answering about them is fine if the answer is clear about who.)` : `No email from ${emails.join(', ')} in the last 120 days.` })
+    qs.push({ topic: 'email', question: contacts[0] ? `When did ${first(who.name)} from ${c.name} last email me?` : `When did ${c.name} last email me?`, evidence: last ? `Newest email from ${emails.join(', ')} in Gmail: ${say(new Date(last.internalDate))} from ${last.from}, subject "${last.subject}". (Others at the company may have written since; answering about them is fine if the answer is clear about who.)` : `No email from ${emails.join(', ')} in Gmail.` })
     const ci = (invoices || []).filter(i => i.client_id === c.id)
     qs.push({ topic: 'money', question: `Does ${c.name} owe us anything?`, evidence: `${c.name} unpaid invoices: ${inv(ci.filter(i => i.status !== 'draft'))}. Drafts not sent: ${inv(ci.filter(i => i.status === 'draft'))}.` })
     const next = events.find((e: any) => new Date(e.start).getTime() > Date.now() && prepClient(e, { clients: [c], people: contacts })?.c)
