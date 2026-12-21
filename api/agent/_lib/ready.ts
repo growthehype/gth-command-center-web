@@ -81,6 +81,8 @@ export async function clientFacts(userId: string, clientId: string): Promise<str
   if (!c) return ''
   return [
     `Client ${c.name}${c.contact ? `, contact ${c.contact}` : ''}${c.service ? `. Service: ${c.service}` : ''}${c.website ? `. Website: ${c.website}` : ''}.`,
+    // The address the draft goes to must be in the facts, or Iris blocks it as unverified
+    c.email ? `Email on file: ${c.email}` : 'No email on file.',
     c.notes ? `Notes: ${String(c.notes).slice(0, 600)}` : '',
     ...(projects || []).map(p => `Project "${p.title}" (${p.status}): ${String(p.description || '').slice(0, 700)}`),
     (invs || []).length ? `Unpaid invoices: ${(invs || []).map(i => `${i.num} $${Number(i.amount).toFixed(2)} due ${i.due_date}`).join('; ')}` : '',

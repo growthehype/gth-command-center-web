@@ -511,7 +511,7 @@ async function getClientDocuments(userId: string, a: Args) {
 async function listTasks(userId: string, a: Args) {
   const sb = getAdminClient()
   const names = await clientNames(userId)
-  let q = sb.from('tasks').select('id, text, description, due_date, priority, done, client_id, completed_at').eq('user_id', userId)
+  let q = sb.from('tasks').select('id, text, description, due_date, priority, done, client_id, completed_at, tags').eq('user_id', userId)
   const status = a.status || 'open'
   if (status === 'open') q = q.eq('done', false)
   if (status === 'done') q = q.eq('done', true)
@@ -519,7 +519,7 @@ async function listTasks(userId: string, a: Args) {
   const before = date(a.due_before, 'due_before')
   if (before) q = q.lte('due_date', before)
   const { data } = await q.order(status === 'done' ? 'completed_at' : 'due_date', { ascending: status !== 'done', nullsFirst: false }).limit(Math.min(Number(a.limit) || 50, 200))
-  return (data || []).map(x => ({ id: x.id, text: x.text, detail: x.description || undefined, due: x.due_date || null, priority: x.priority || null, done: !!x.done, client: names.get(x.client_id) || null }))
+  return (data || []).map(x => ({ id: x.id, text: x.text, detail: x.description || undefined, due: x.due_date || null, priority: x.priority || null, done: !!x.done, client: names.get(x.client_id) || null, ...(String(x.tags || '').includes('waiting') ? { waiting: true } : {}) }))
 }
 
 async function addTask(userId: string, a: Args) {
