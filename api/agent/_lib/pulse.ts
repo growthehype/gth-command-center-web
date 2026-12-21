@@ -100,15 +100,34 @@ async function scanPayments(userId: string) {
 
 async function scanForms(userId: string) {
   const msgs = await searchMessageMeta(userId, '(from:formresponses@netlify.com OR from:no-reply@netlify.com OR subject:"form submission" OR subject:"new submission") newer_than:2d -from:me', 20).catch(() => [])
+  if (!msgs.length) return 0
+  const { data: clients } = await getAdminClient().from('clients').select('id, name, website').eq('user_id', userId)
+  // A client's site belongs to it when the site name holds the client's first word ("NAKH Institute" -> NAKH Collective) or its domain
+  const clientFor = (site: string) => {
+    const s = site.toLowerCase()
+    if (!s) return null
+    return (clients || []).find(c => {
+      const first = String(c.name || '').toLowerCase().split(/\s+/).find((w: string) => w.length >= 3 && w !== 'the') || ''
+      const dom = String(c.website || '').toLowerCase().replace(/^https?:\/\/(www\.)?/, '').split('/')[0]
+      return (first && s.split(/[^a-z0-9]+/).includes(first)) || (dom && s.includes(dom))
+    }) || null
+  }
   let n = 0
   for (const m of msgs) {
     const snip = decode(m.snippet)
+    // GTH-set Netlify subjects read "NAKH Institute: new form submission from school-contact"
+    const tagged = m.subject.match(/^(.+?):\s*new form submission from\s+(.+)$/i)
     // Which site and who: Webflow and Netlify both name them in the notice
-    const site = (snip.match(/(?:your website|Site)\s+(.+?)(?:\.|\s+(?:Parent|Name|Full|Email|Phone|Submitted|Form)\b)/i)?.[1] || m.subject.match(/from (.+?)(?:\s*$|\s*-|\s*\|)/i)?.[1] || '').replace(/\[Netlify\]\s*/i, '').trim().slice(0, 60)
-    const person = (snip.match(/(?:Full Name|Name)\s*:\s*([A-Za-z'.-]+(?:\s+[A-Za-z'.-]+){0,2})/i)?.[1] || '').trim()
-    const form = (m.subject.match(/(?:for|Webflow)\s+(.+?)$/i)?.[1] || '').replace(/^for\s+/i, '').trim()
-    const title = `New lead${site ? ` on ${site}` : ''}${person ? `: ${person}` : ''}`
-    const ok = await addEvent(userId, { kind: 'lead', source_id: `form:${m.id}`, title, body: `${form ? `${form}. ` : ''}${snip}`.slice(0, 300), data: { subject: m.subject, thread: m.threadId, site, person } })
+    const site = (tagged?.[1] || snip.match(/(?:your website|Site)\s+(.+?)(?:\.|\s+(?:Parent|Name|Full|Email|Phone|Submitted|Form)\b)/i)?.[1] || m.subject.match(/from (.+?)(?:\s*$|\s*-|\s*\|)/i)?.[1] || '').replace(/\[Netlify\]\s*/i, '').trim().slice(0, 60)
+    const person = (snip.match(/(?:Full Name|Your name|First name|Name)\s*:\s*([A-Za-z'.-]+(?:\s+[A-Za-z'.-]+){0,2})/i)?.[1] || '').trim()
+    const form = (tagged?.[2] || m.subject.match(/(?:for|Webflow)\s+(.+?)$/i)?.[1] || '').replace(/^for\s+/i, '').trim()
+    // Where they came from, when the page passed campaign tags (e.g. Meta ads, january-intake)
+    const camp = snip.match(/Utm Campaign:\s*([\w-]+)/i)?.[1] || ''
+    const src = snip.match(/Utm Source:\s*([\w-]+)/i)?.[1] || ''
+    const from = camp ? ` (${/^(facebook|instagram|meta)$/i.test(src) ? 'Meta ads' : src || 'campaign'}, ${camp})` : ''
+    const client = clientFor(site)
+    const title = `New lead${site ? ` on ${site}` : ''}${person ? `: ${person}` : ''}${from}`
+    const ok = await addEvent(userId, { kind: 'lead', source_id: `form:${m.id}`, client_id: client?.id || null, title, body: `${form ? `${form}. ` : ''}${snip}`.slice(0, 300), data: { subject: m.subject, thread: m.threadId, site, person, form, campaign: camp || null, source: src || null, client: client?.name || null } })
     if (ok) n++
   }
   return n
