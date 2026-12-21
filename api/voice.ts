@@ -529,6 +529,39 @@ async function fantasyAny(userId: string) {
 }
 
 const edm = (iso: string) => new Date(iso).toLocaleString('en-CA', { timeZone: 'America/Edmonton', weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+
+/** "2026-12-21" -> "Mon, Dec 21" (the weekday written in, never left to the model). */
+const dayLabel = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-CA', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' })
+
+/**
+ * Open tasks as Jarvis hears them: counts first, then late, due today, waiting on others, the rest,
+ * every due date with its weekday. A busy client (41 tasks with long details) used to overflow the
+ * 12k tool slice, so Jarvis said "at least 29" and lost the tail. Details shrink to fit the list.
+ */
+function taskBrief(rows: any[], input: any) {
+  if (input?.status && input.status !== 'open') return rows
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Edmonton' }).format(new Date())
+  const room = Math.min(200, Math.floor(3000 / Math.max(1, rows.length)))
+  const one = (t: any) => ({
+    id: t.id, text: String(t.text || '').slice(0, 160),
+    due: t.due ? `${dayLabel(t.due)} (${t.due})` : null,
+    ...(t.priority && t.priority !== 'medium' ? { priority: t.priority } : {}),
+    ...(t.client && !input?.client ? { client: t.client } : {}),
+    ...(t.detail && room >= 40 ? { detail: String(t.detail).replace(/\s+/g, ' ').slice(0, room) } : {}),
+  })
+  const late = rows.filter(t => !t.waiting && t.due && t.due < today)
+  const dueToday = rows.filter(t => !t.waiting && t.due === today)
+  const waiting = rows.filter(t => t.waiting)
+  const rest = rows.filter(t => !t.waiting && (!t.due || t.due > today))
+  const limit = Math.min(Number(input?.limit) || 50, 200)
+  return {
+    total_open: rows.length,
+    ...(rows.length >= limit ? { more: `Showing the first ${limit}; there may be more. Ask again with a higher limit for the full count.` } : {}),
+    today: dayLabel(today),
+    counts: { late_ours: late.length, due_today: dueToday.length, waiting_on_others: waiting.length, waiting_past_due: waiting.filter(t => t.due && t.due < today).length, upcoming_or_no_date: rest.length },
+    late_ours: late.map(one), due_today: dueToday.map(one), waiting_on_others: waiting.map(one), upcoming_or_no_date: rest.map(one),
+  }
+}
 const clean = (t: string) => String(t || '').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
 
 /** Gmail search for Jarvis: newest first, compact. */
@@ -1101,6 +1134,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           }
           if (agentToken && !READ_ONLY.has(u.name)) throw new ToolError('Read only')
           let out = await callTool(user.id, u.name, u.input || {})
+          if (u.name === 'list_tasks' && Array.isArray(out)) out = taskBrief(out, u.input || {})
           if (u.name === 'list_calendar' && Array.isArray(out?.events)) out = { count: out.events.length, events: out.events.map((e: any) => ({ title: e.title, when: e.when, location: e.location })) }
           if (!/^(get_|find_|list_|time_summary|business_recap|revenue_stats|agent_report|billing_check|revenue_by_month|project_balances)/.test(u.name)) { changed.push(u.name); if (!agentToken) await noteDone(user.id, u.name, u.input, out).catch(() => {}) }
           results.push({ type: 'tool_result', tool_use_id: u.id, content: tagSources(u.name, u.input, out) + JSON.stringify(out).slice(0, 12000) })

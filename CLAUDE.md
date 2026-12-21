@@ -32,7 +32,8 @@ Omar's CRM for Grow The Hype. Live at https://app.growthehype.ca. Everything in 
 - The writing model thinks before answering by default. On a small `max_tokens` budget the thinking can use it all and return no text. `askClaude` turns thinking off for jobs of 2000 tokens or less (falls back to low effort), so keep it that way.
 - `askClaude` heals rejected request fields (thinking, output_config, temperature) in up to three rounds. One round wasn't enough: a call needing two fixes failed, and Iris held work she couldn't review. Keep the loop.
 - Plain voice questions run with low effort: it was faster and scored better on the exam than full thinking.
-- Never let the model work out weekdays. Write them into the data ("Tue Dec 22") or give a list of days.
+- Never let the model work out weekdays. Write them into the data ("Tue Dec 22") or give a list of days. That goes for the exam's judge too, with the year: without it the judge called a task due three days ago "almost a year away" (Dec 20, 2026) and Jarvis learned from wrong verdicts.
+- Long lists for Jarvis: counts first, then the items, with long fields trimmed to fit. A client's 41 tasks with full details overflowed the 12k slice and Jarvis reported "at least 29". `taskBrief` in voice.ts does this for list_tasks.
 - Gmail `internalDate` from `searchMessageMeta` is an ISO string, not milliseconds.
 - `listEvents` gives all-day events a `date`, no `start`. Filter by `e.date`, not by parsing `start`.
 - The inbox job must ignore DRAFT messages, or Omar's own drafts look like client emails.

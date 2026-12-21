@@ -14,6 +14,9 @@ const money = (n: number) => '$' + Number(n || 0).toLocaleString('en-CA', { mini
 const dayOf = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: TZ })
 const say = (d: Date) => d.toLocaleString('en-CA', { timeZone: TZ, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 const first = (n: string) => String(n || '').trim().split(/\s+/)[0]
+// "2026-12-18" -> "Fri Dec 18, 2026-12-18": the judge must never work out a weekday or guess the year
+const withDay = (d: string) => `${new Date(`${d}T12:00:00Z`).toLocaleDateString('en-CA', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' })}, ${d}`
+const daysAround = () => [...Array(29)].map((_, i) => new Date(Date.now() + (i - 14) * 86400000).toLocaleDateString('en-CA', { timeZone: TZ, weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })).join('; ')
 
 type Q = { topic: string; question: string; evidence: string }
 
@@ -31,7 +34,7 @@ export async function buildQuestions(userId: string, max = 30): Promise<Q[]> {
     listEvents(userId, today, in30).catch(() => [] as any[]),
   ])
   const name = new Map((clients || []).map(c => [c.id, c.name]))
-  const inv = (rows: any[]) => rows.length ? rows.map(i => `${i.num} ${name.get(i.client_id) || ''} ${money(i.amount)} ${i.status}${i.due_date ? ` due ${i.due_date}` : ''}`).join('; ') : 'none'
+  const inv = (rows: any[]) => rows.length ? rows.map(i => `${i.num} ${name.get(i.client_id) || ''} ${money(i.amount)} ${i.status}${i.due_date ? ` due ${withDay(i.due_date)}` : ''}`).join('; ') : 'none'
   const unpaid = (invoices || []).filter(i => i.status !== 'draft')
   const drafts = (invoices || []).filter(i => i.status === 'draft')
   const evOn = (d: string) => events.filter((e: any) => e.date === d)
@@ -47,7 +50,7 @@ export async function buildQuestions(userId: string, max = 30): Promise<Q[]> {
     { topic: 'money', question: 'Do I have any invoice drafts that haven\'t gone out?', evidence: `Invoice drafts: ${inv(drafts)}. Hosting invoices (notes mention a hosting plan) wait on purpose until their send date and aren't late: ${drafts.filter((i: any) => /hosting_plan_id/.test(JSON.stringify(i.notes || ''))).map((i: any) => i.num).join(', ') || 'none'}.` },
     { topic: 'calendar', question: "What's on my calendar today?", evidence: `Today (${today}): ${evList(evOn(today))}` },
     { topic: 'calendar', question: "What's on my calendar tomorrow?", evidence: `Tomorrow (${tomorrow}): ${evList(evOn(tomorrow))}` },
-    { topic: 'tasks', question: 'How many overdue tasks do I have?', evidence: `Past due and not waiting on someone else: ${odClients.length} for clients or internal${odClients.length ? ` (${odClients.slice(0, 10).map(t => `${t.text.slice(0, 70)}, due ${t.due_date}`).join('; ')})` : ''}, plus ${odProspects.length} on prospects. Either total, or the split, is a right answer.` },
+    { topic: 'tasks', question: 'How many overdue tasks do I have?', evidence: `Past due and not waiting on someone else: ${odClients.length} for clients or internal${odClients.length ? ` (${odClients.slice(0, 10).map(t => `${t.text.slice(0, 70)}, due ${withDay(t.due_date)}`).join('; ')})` : ''}, plus ${odProspects.length} on prospects. Either total, or the split, is a right answer.` },
   ]
   try { const g: any = await growthStatus(userId); qs.push({ topic: 'money', question: "What's our monthly recurring revenue?", evidence: `Growth status: ${JSON.stringify(g).slice(0, 1200)}` }) } catch { /* skip */ }
 
@@ -61,13 +64,13 @@ export async function buildQuestions(userId: string, max = 30): Promise<Q[]> {
     const emails = [...new Set([...contacts.map(p => String(p.email).toLowerCase()), String(c.email || '').toLowerCase()].filter(e => e.includes('@')))].slice(0, 5)
     const mail = await searchMessageMeta(userId, `(${emails.map(e => `from:${e}`).join(' OR ')}) newer_than:120d -in:drafts`, 3).catch(() => [])
     const last = mail[0]
-    qs.push({ topic: 'email', question: contacts[0] ? `When did ${first(who.name)} from ${c.name} last email me?` : `When did ${c.name} last email me?`, evidence: last ? `Newest email from ${emails.join(', ')} in the last 120 days: ${say(new Date(last.internalDate))} from ${last.from}, subject "${last.subject}". (Others at the company may have written since; answering about them is fine if the answer is clear about who.)` : `No email from ${emails.join(', ')} in the last 120 days.` })
+    qs.push({ topic: 'email', question: contacts[0] ? `When did ${first(who.name)} from ${c.name} last email me?` : `When did ${c.name} last email me?`, evidence: last ? `Newest email from ${emails.join(', ')} in the last 120 days: ${say(new Date(last.internalDate))} from ${last.from}, subject "${last.subject}". (Others at the company may have written since; answering about them is fine if the answer is clear about who.)` : `No email from ${emails.join(', ')} in the last 120 days. Older mail wasn't searched for this check, so an older date is fine as long as the answer doesn't call it recent.` })
     const ci = (invoices || []).filter(i => i.client_id === c.id)
     qs.push({ topic: 'money', question: `Does ${c.name} owe us anything?`, evidence: `${c.name} unpaid invoices: ${inv(ci.filter(i => i.status !== 'draft'))}. Drafts not sent: ${inv(ci.filter(i => i.status === 'draft'))}.` })
     const next = events.find((e: any) => new Date(e.start).getTime() > Date.now() && prepClient(e, { clients: [c], people: contacts })?.c)
     qs.push({ topic: 'calendar', question: `When's my next meeting with ${c.name}?`, evidence: next ? `Next event with them in the next 30 days: ${next.title} at ${say(new Date(next.start))}` : 'No meeting with them in the next 30 days on the calendar.' })
     const ct = (tasks || []).filter(t => t.client_id === c.id)
-    qs.push({ topic: 'tasks', question: `What's open for ${c.name}?`, evidence: `${ct.length} open tasks for ${c.name}: ${ct.slice(0, 45).map(t => `${t.text}${t.due_date ? ` (due ${t.due_date})` : ''}${(t.tags || []).includes('waiting') ? ' [waiting on them]' : ''}`).join('; ') || 'none'}` })
+    qs.push({ topic: 'tasks', question: `What's open for ${c.name}?`, evidence: `${ct.length} open tasks for ${c.name}: ${ct.slice(0, 45).map(t => `${t.text}${t.due_date ? ` (due ${withDay(t.due_date)})` : ''}${String(t.tags || '').includes('waiting') ? ' [waiting on them]' : ''}`).join('; ') || 'none'}` })
   }
   return qs.slice(0, max)
 }
@@ -75,7 +78,7 @@ export async function buildQuestions(userId: string, max = 30): Promise<Q[]> {
 async function judge(q: Q, answer: string) {
   const tool = { name: 'verdict', description: 'Report the verdict.', input_schema: { type: 'object', properties: { verdict: { type: 'string', enum: ['right', 'partly', 'wrong', 'cant_tell'] }, note: { type: 'string', description: 'One short sentence: what was wrong or missing. Empty when right.' } }, required: ['verdict'] } }
   const r = await askClaude({
-    systemPrompt: `You check a voice assistant's answers against the records. Judge only the main point the question asks about. "right": the main point matches the evidence, even if the answer adds details the evidence doesn't show (the assistant can see more records than you). "partly": it gets the main point mostly right but misses or blurs something the evidence shows clearly. "wrong": it states something the evidence contradicts (a wrong date, amount, count or person, or says nothing is there when something is, or the reverse). "cant_tell": the evidence says nothing about the main point. Extra detail beyond the evidence is fine unless it contradicts it (the assistant can see more than you). Small wording and rounding are fine; "tomorrow" or a weekday that matches the date is fine. Right now it is ${new Date().toLocaleString('en-CA', { timeZone: TZ, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} in Edmonton, so events earlier today have passed. For "what's open" questions, a good answer picks out what matters (due soon, late, waiting) rather than listing everything: don't mark it down for leaving out minor tasks or for not giving the total. Always give a note when the verdict isn't right.`,
+    systemPrompt: `You check a voice assistant's answers against the records. Judge only the main point the question asks about. "right": the main point matches the evidence, even if the answer adds details the evidence doesn't show (the assistant can see more records than you). "partly": it gets the main point mostly right but misses or blurs something the evidence shows clearly. "wrong": it states something the evidence contradicts (a wrong date, amount, count or person, or says nothing is there when something is, or the reverse). "cant_tell": the evidence says nothing about the main point. Extra detail beyond the evidence is fine unless it contradicts it (the assistant can see more than you). Small wording and rounding are fine; "tomorrow" or a weekday that matches the date is fine. Right now it is ${new Date().toLocaleString('en-CA', { timeZone: TZ, weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })} in Edmonton (today is ${dayOf(new Date())}), so events earlier today have passed and dates before today are in the past. Weekdays around today, use these and never work one out: ${daysAround()}. The evidence covers only the records named in it (tasks, invoices, a window of email or calendar): don't fault an answer for a fact from another record unless the evidence contradicts it. For "what's open" questions, a good answer picks out what matters (due soon, late, waiting) rather than listing everything: don't mark it down for leaving out minor tasks or for not giving the total. Always give a note when the verdict isn't right.`,
     messages: [{ role: 'user', content: `QUESTION: ${q.question}\nEVIDENCE FROM THE RECORDS: ${q.evidence}\nASSISTANT'S ANSWER: ${answer}` }],
     tools: [tool], maxTokens: 400, tier: 'write',
   })
