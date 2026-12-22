@@ -870,10 +870,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             const { testMapsKey } = await import('./agent/_lib/traffic')
             try { await testMapsKey(k) } catch (e: any) { return res.status(400).json({ error: String(e?.message || e).slice(0, 160) }) }
           } else {
-            const ok = name === 'netlify_token'
-              ? (await fetch('https://api.netlify.com/api/v1/user', { headers: { Authorization: `Bearer ${k}` } })).ok
-              : (await fetch(`https://graph.facebook.com/v23.0/me/adaccounts?fields=account_id&limit=1&access_token=${encodeURIComponent(k)}`)).ok
-            if (!ok) return res.status(400).json({ error: name === 'netlify_token' ? 'Netlify refused that token.' : 'Meta refused that token, or it has no ads_read access.' })
+            if (name === 'netlify_token') {
+              const ok = (await fetch('https://api.netlify.com/api/v1/user', { headers: { Authorization: `Bearer ${k}` } })).ok
+              if (!ok) return res.status(400).json({ error: 'Netlify refused that token.' })
+            } else {
+              // Say what Meta actually said, so a refused token can be fixed (the token itself is never echoed)
+              const r = await fetch(`https://graph.facebook.com/v23.0/me/adaccounts?fields=account_id,name&limit=50&access_token=${encodeURIComponent(k)}`)
+              const j: any = await r.json().catch(() => ({}))
+              if (!r.ok || j?.error) {
+                const e = j?.error || {}
+                const said = String(e.error_user_msg || e.message || `HTTP ${r.status}`).split(k).join('[token]').slice(0, 220)
+                return res.status(400).json({ error: `Meta refused that token: ${said}${e.code ? ` (code ${e.code}${e.error_subcode ? `/${e.error_subcode}` : ''})` : ''}` })
+              }
+              if (!(j?.data || []).length) return res.status(400).json({ error: 'Meta accepted the token, but it can see no ad accounts. In System users, assign the ad accounts to this system user, then paste it again.' })
+            }
           }
         }
         const { error } = await getAdminClient().rpc('integration_key_set', { n: name, k })
