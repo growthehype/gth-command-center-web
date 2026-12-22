@@ -178,7 +178,7 @@ export const TOOLS = [
   },
   {
     name: 'find_client',
-    description: 'Look up a client by name (partial is fine). Returns their details, contacts, open tasks, projects, recent invoices and recent activity.',
+    description: 'Look up a client by name (partial is fine). Returns the open task count, their open tasks (waiting_on_them marks tasks that wait on someone else, not late work of Omar\'s), details, contacts, projects, recent invoices and recent activity.',
     inputSchema: { type: 'object', properties: { query: { type: 'string', description: 'Client name or part of it' } }, required: ['query'] },
     annotations: { readOnlyHint: true },
   },
@@ -190,7 +190,7 @@ export const TOOLS = [
   },
   {
     name: 'list_tasks',
-    description: 'List tasks. Defaults to open tasks, soonest due first.',
+    description: 'List tasks. Defaults to open tasks, soonest due first. waiting_on_them marks a task that waits on someone else: its date is a check-in, not a deadline Omar missed.',
     inputSchema: { type: 'object', properties: {
       status: { type: 'string', enum: ['open', 'done', 'all'] },
       client: { type: 'string', description: 'Client name or id to filter by' },
@@ -407,7 +407,7 @@ export const TOOLS = [
   },
   {
     name: 'list_invoices',
-    description: 'List invoices with their status (draft, sent, paid, overdue).',
+    description: 'List invoices with their status (draft, sent, paid, overdue). A draft with scheduled set is a recurring hosting or service invoice that goes out on its own date: when asked about drafts, name these too and say they are scheduled, not late.',
     inputSchema: { type: 'object', properties: { client: { type: 'string' }, status: { type: 'string', enum: ['draft', 'sent', 'paid', 'overdue', 'unpaid', 'all'] }, limit: { type: 'number' } } },
     annotations: { readOnlyHint: true },
   },
@@ -477,7 +477,7 @@ async function findClient(userId: string, a: Args) {
   const c = await resolveClient(userId, a.query)
   const [{ data: contacts }, { data: tasks }, { data: projects }, { data: invoices }, { data: acts }, { data: plan }] = await Promise.all([
     sb.from('contacts').select('name, role, email, phone, is_primary').eq('client_id', c.id).limit(20),
-    sb.from('tasks').select('id, text, due_date, priority, done').eq('client_id', c.id).eq('done', false).order('due_date', { nullsFirst: false }),
+    sb.from('tasks').select('id, text, due_date, priority, done, tags').eq('client_id', c.id).eq('done', false).order('due_date', { nullsFirst: false }),
     sb.from('projects').select('id, title, status, due_date, description').eq('client_id', c.id).order('updated_at', { ascending: false }).limit(10),
     sb.from('invoices').select('num, amount, status, sent_date, due_date').eq('client_id', c.id).order('created_at', { ascending: false }).limit(6),
     sb.from('activity_log').select('description, timestamp').eq('user_id', userId).eq('entity_id', c.id).order('timestamp', { ascending: false }).limit(10),
@@ -486,8 +486,11 @@ async function findClient(userId: string, a: Args) {
   const { data: docs } = await sb.from('client_files').select('name, category, summary, uploaded_at').eq('client_id', c.id).order('uploaded_at', { ascending: false }).limit(10)
   return {
     client: { id: c.id, name: c.name, status: c.status, service: c.service, contact: c.contact, email: c.email, phone: c.phone, website: c.website, mrr: c.mrr, last_activity: c.last_activity, notes: c.notes },
+    // Count and tasks before the long fields: tool results are cut at about 12k characters
+    open_task_count: (tasks || []).length,
+    waiting_on_them_count: (tasks || []).filter(x => isWaiting(x)).length,
+    open_tasks: (tasks || []).map(x => ({ id: x.id, text: x.text, due: x.due_date, priority: x.priority, ...(isWaiting(x) ? { waiting_on_them: true } : {}) })),
     contacts: contacts || [],
-    open_tasks: (tasks || []).map(x => ({ id: x.id, text: x.text, due: x.due_date, priority: x.priority })),
     projects: projects || [],
     recent_invoices: (invoices || []).map(i => ({ ...i, amount: money(i.amount) })),
     // A client can have more than one recurring plan (website hosting, ads management)
@@ -508,10 +511,15 @@ async function getClientDocuments(userId: string, a: Args) {
   return { client: c.name, documents: data.map(d => ({ name: d.name, category: d.category, added: String(d.uploaded_at).slice(0, 10), summary: d.summary, text: d.text_content ? d.text_content.slice(0, 30000) : '(no text saved for this file)' })) }
 }
 
+/** A task waiting on someone else (tags hold 'waiting'), as the CRM shows it. */
+const isWaiting = (t: any) => String(t?.tags || '').includes('waiting')
+/** A hosting or recurring-service invoice (notes carry hosting_plan_id): its draft waits for its send date on purpose. */
+const isHostingInvoice = (i: any) => { try { const n = typeof i.notes === 'string' ? JSON.parse(i.notes) : i.notes; return !!n?.hosting_plan_id } catch { return false } }
+
 async function listTasks(userId: string, a: Args) {
   const sb = getAdminClient()
   const names = await clientNames(userId)
-  let q = sb.from('tasks').select('id, text, description, due_date, priority, done, client_id, completed_at').eq('user_id', userId)
+  let q = sb.from('tasks').select('id, text, description, due_date, priority, done, client_id, completed_at, tags').eq('user_id', userId)
   const status = a.status || 'open'
   if (status === 'open') q = q.eq('done', false)
   if (status === 'done') q = q.eq('done', true)
@@ -519,7 +527,7 @@ async function listTasks(userId: string, a: Args) {
   const before = date(a.due_before, 'due_before')
   if (before) q = q.lte('due_date', before)
   const { data } = await q.order(status === 'done' ? 'completed_at' : 'due_date', { ascending: status !== 'done', nullsFirst: false }).limit(Math.min(Number(a.limit) || 50, 200))
-  return (data || []).map(x => ({ id: x.id, text: x.text, detail: x.description || undefined, due: x.due_date || null, priority: x.priority || null, done: !!x.done, client: names.get(x.client_id) || null }))
+  return (data || []).map(x => ({ id: x.id, text: x.text, detail: x.description || undefined, due: x.due_date || null, priority: x.priority || null, done: !!x.done, client: names.get(x.client_id) || null, ...(isWaiting(x) ? { waiting_on_them: true } : {}) }))
 }
 
 async function addTask(userId: string, a: Args) {
@@ -733,13 +741,13 @@ async function updateInvoice(userId: string, a: Args) {
 async function listInvoices(userId: string, a: Args) {
   const sb = getAdminClient()
   const names = await clientNames(userId)
-  let q = sb.from('invoices').select('num, amount, status, sent_date, due_date, paid_at, client_id').eq('user_id', userId)
+  let q = sb.from('invoices').select('num, amount, status, sent_date, due_date, paid_at, client_id, notes').eq('user_id', userId)
   const s = a.status || 'all'
   if (s === 'unpaid') q = q.in('status', ['sent', 'overdue'])
   else if (s !== 'all') q = q.eq('status', s)
   if (a.client) q = q.eq('client_id', (await resolveClient(userId, a.client)).id)
   const { data } = await q.order('created_at', { ascending: false }).limit(Math.min(Number(a.limit) || 30, 100))
-  return (data || []).map(i => ({ num: i.num, client: names.get(i.client_id) || null, total: money(i.amount), status: i.status, issued: i.sent_date, due: i.due_date, paid: i.paid_at ? i.paid_at.slice(0, 10) : null }))
+  return (data || []).map(i => ({ num: i.num, client: names.get(i.client_id) || null, total: money(i.amount), status: i.status, issued: i.sent_date, due: i.due_date, paid: i.paid_at ? i.paid_at.slice(0, 10) : null, ...(i.status === 'draft' && isHostingInvoice(i) ? { scheduled: 'Recurring hosting or service invoice: still a draft, goes out on its own schedule, not late' } : {}) }))
 }
 
 async function createInvoiceDraft(userId: string, a: Args) {
