@@ -57,7 +57,7 @@ function textTex(lines: { t: string; font: string; color: string; y: number; x?:
   return tex(c)
 }
 // chevron walnut: planks meeting in a V, the floor of a custom build
-function chevron() {
+function chevron(rep: [number, number] = [W / 3.2, D / 3.2]) {
   const [c, g] = canvas(1024, 1024)
   const cw = 128, h = 40
   g.fillStyle = '#2a1c12'; g.fillRect(0, 0, 1024, 1024)
@@ -73,7 +73,7 @@ function chevron() {
       g.restore()
     }
   }
-  return tex(c, [W / 3.2, D / 3.2])
+  return tex(c, rep)
 }
 // Calacatta-style marble: warm white with grey and gold veining
 function calacatta(rep: [number, number] = [2, 2]) {
@@ -117,6 +117,14 @@ function onyxTex() {
   const bg = g.createLinearGradient(0, 0, 0, 256); bg.addColorStop(0, '#ffcf8a'); bg.addColorStop(1, '#c97a2c')
   g.fillStyle = bg; g.fillRect(0, 0, 512, 256)
   for (let i = 0; i < 40; i++) { g.strokeStyle = `rgba(255,240,210,${0.2 + rnd('ox' + i) * 0.4})`; g.lineWidth = 1 + rnd('ow' + i) * 6; g.beginPath(); const y = rnd('oy' + i) * 256; g.moveTo(0, y); g.bezierCurveTo(170, y + (rnd('o1' + i) - 0.5) * 120, 340, y + (rnd('o2' + i) - 0.5) * 120, 512, y + (rnd('o3' + i) - 0.5) * 60); g.stroke() }
+  return tex(c)
+}
+function boardRug() {
+  const [c, g] = canvas(512, 512)
+  g.fillStyle = '#26231f'; g.fillRect(0, 0, 512, 512)
+  for (let i = 0; i < 2600; i++) { g.fillStyle = rnd('br' + i) > 0.5 ? 'rgba(255,245,230,0.035)' : 'rgba(0,0,0,0.08)'; g.fillRect(rnd('bx' + i) * 512, rnd('by' + i) * 512, 2, 2) }
+  g.strokeStyle = '#cdbfa6'; g.lineWidth = 3; g.strokeRect(26, 26, 460, 460)
+  g.strokeStyle = 'rgba(205,191,166,0.35)'; g.lineWidth = 1; g.strokeRect(40, 40, 432, 432)
   return tex(c)
 }
 function chevronless() {
@@ -579,7 +587,11 @@ export class OfficeEngine {
 
     // ---------- café and bar ----------
     const cafe = new THREE.Group(); g.add(cafe)
-    this.plane(cafe, 0, 6.2, 8.4, D, 0.003, new THREE.MeshStandardMaterial({ map: checker([2.2, 2.3]), color: '#dcd8d2', roughness: 0.14, envMapIntensity: 0.55 })).receiveShadow = true
+    // the dining room floor: smoked walnut chevron, framed in black marble with a brass reveal
+    this.plane(cafe, 0, 6.2, 8.4, D, 0.002, new THREE.MeshStandardMaterial({ map: nero([3, 3]), roughness: 0.1, envMapIntensity: 0.85 })).receiveShadow = true
+    this.plane(cafe, 0.95, 6.75, 7.85, D - 0.45, 0.003, new THREE.MeshStandardMaterial({ map: chevron([6.9 / 2.6, 7.8 / 2.6]), color: '#9a8576', roughness: 0.32, envMapIntensity: 0.45 })).receiveShadow = true
+    ;[[0.9, 6.7, 7.9, 6.74], [0.9, D - 0.44, 7.9, D - 0.4], [0.9, 6.7, 0.94, D - 0.4], [7.86, 6.7, 7.9, D - 0.4]].forEach(([a, b, c2, d2]) => this.box(cafe, a, b, 0, c2, d2, 0.005, brass))
+    void checker
     this.box(cafe, 0.02, 6.7, 0, 0.8, 11.4, 1.0, this.std('#1d1916', 0.5), 0.02)
     const onyx = new THREE.Mesh(new THREE.PlaneGeometry(4.5, 0.86), new THREE.MeshBasicMaterial({ map: onyxTex(), color: new THREE.Color('#ffffff').multiplyScalar(1.15), toneMapped: false })); onyx.rotation.y = Math.PI / 2; onyx.position.copy(V(0.805, 9.05, 0.5)); cafe.add(onyx)
     this.box(cafe, 0.0, 6.65, 1.0, 0.9, 11.45, 1.06, marble, 0.01)
@@ -630,13 +642,21 @@ export class OfficeEngine {
     // ---------- boardroom ----------
     const br = new THREE.Group(); g.add(br)
     const gw = (a: number, b: number, alongX: boolean, at2: number) => { const p = new THREE.Mesh(new THREE.PlaneGeometry(b - a, 3.0), glass); if (alongX) p.position.copy(V((a + b) / 2, at2, 1.5)); else { p.rotation.y = Math.PI / 2; p.position.copy(V(at2, (a + b) / 2, 1.5)) } br.add(p) }
-    gw(8, D, false, 19); gw(19, 19.55, true, 8); gw(20.7, W, true, 8)
+    gw(8, D, false, 19); gw(19, 19.55, true, 8); gw(20.7, 21.3, true, 8)
+    this.slats(br, 'y', 8, 21.3, W, 0, 3.0, 1)
+    this.box(br, 21.3, 7.94, 2.96, W, 8.06, 3.04, this.std('#0d0d0f', 0.78, 0.25))
     this.box(br, 19, 7.97, 2.97, W, 8.03, 3.03, brass); this.box(br, 18.97, 8, 2.97, 19.03, D, 3.03, brass)
     ;[19.55, 20.7].forEach(x => this.box(br, x - 0.03, 7.97, 0, x + 0.03, 8.03, 3.0, brass))
-    this.plane(br, 20.0, 9.4, 25.8, 13.3, 0.005, new THREE.MeshStandardMaterial({ map: rugTex('#8fb8e8'), roughness: 1 })).receiveShadow = true
+    this.plane(br, 20.1, 9.3, 25.7, 13.3, 0.005, new THREE.MeshStandardMaterial({ map: boardRug(), roughness: 1 })).receiveShadow = true
     const screenMat = new THREE.MeshBasicMaterial({ toneMapped: false }); this.dyn.screen = screenMat
-    const frame = this.box(br, 21.9, 8.04, 1.1, 25.3, 8.1, 2.85, this.std('#0c0d10', 0.3, 0.5)); void frame
-    const scr = new THREE.Mesh(new THREE.PlaneGeometry(3.3, 1.65), screenMat); scr.position.copy(V(23.6, 8.105, 1.975)); br.add(scr)
+    // a 160-inch screen on the media wall, a soft backlight, a slim walnut console under it
+    const tvX = 23.65, tvZ = 1.72, tvW = 3.7, tvH = tvW * 9 / 16
+    const tvGlow = new THREE.Mesh(new THREE.PlaneGeometry(tvW + 1.2, tvH + 0.9), new THREE.MeshBasicMaterial({ map: radial('rgba(190,215,255,0.5)'), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }))
+    tvGlow.position.copy(V(tvX, 8.115, tvZ)); br.add(tvGlow)
+    this.box(br, tvX - tvW / 2 - 0.03, 8.12, tvZ - tvH / 2 - 0.03, tvX + tvW / 2 + 0.03, 8.17, tvZ + tvH / 2 + 0.03, this.std('#060607', 0.25, 0.6), 0.01)
+    const scr = new THREE.Mesh(new THREE.PlaneGeometry(tvW, tvH), screenMat); scr.position.copy(V(tvX, 8.172, tvZ)); br.add(scr)
+    this.box(br, 21.9, 8.1, 0, 25.4, 8.52, 0.5, this.mat('woodB', () => new THREE.MeshStandardMaterial({ map: chevronless(), color: '#7a5034', roughness: 0.42 })), 0.02)
+    this.box(br, 21.9, 8.1, 0.5, 25.4, 8.52, 0.52, this.std('#0d0d0f', 0.5, 0.3))
     this.box(br, 20.9, 10.6, 0.7, 24.9, 12, 0.78, walnut, 0.05)
     this.inlay(br, 22.9, 11.3, 0.78, 1.05)
     ;[21.5, 24.3].forEach(x => this.box(br, x - 0.06, 11.15, 0, x + 0.06, 11.45, 0.7, brass))
@@ -644,7 +664,7 @@ export class OfficeEngine {
     this.box(br, 21.4, 11.27, 2.3, 24.4, 11.33, 2.36, brass); this.box(br, 21.45, 11.29, 2.28, 24.35, 11.31, 2.3, this.glow('#fff0d6', 2.4))
     ;[21.6, 24.2].forEach(x => this.cyl(br, x, 11.3, 2.36, WALL, 0.004, brass))
     this.plant(br, 25.4, 14.5, true)
-    this.art(br, W - 0.07, 11.3, 1.7, -1, '#8fb8e8', 'board')
+    this.art(br, W - 0.07, 11.3, 1.7, -1, '#c9a66b', 'board')
 
     // ---------- reception and the way in ----------
     const rc = new THREE.Group(); g.add(rc)
@@ -844,7 +864,8 @@ export class OfficeEngine {
       { t: `${inOffice} in the office now`, font: '600 40px Inter, system-ui, sans-serif', color: '#7cc0ff', x: 560, y: 220 },
       { t: top ? `Most active: ${top.name} (${top.count})` : '', font: '600 36px Inter, system-ui, sans-serif', color: '#e9e4da', x: 560, y: 290 },
       { t: 'Stand-up 9:15 at Jarvis', font: '500 32px Inter, system-ui, sans-serif', color: '#9aa3ad', x: 560, y: 350 },
-    ], 1024, 512, '#090b10')
+      { t: 'GROW THE HYPE', font: '800 26px Inter, system-ui, sans-serif', color: '#5d636c', x: 64, y: 520, spacing: 10 },
+    ], 1024, 576, '#090b10')
     const old = this.dyn.screen.map; this.dyn.screen.map = t; this.dyn.screen.needsUpdate = true; old?.dispose()
   }
 
