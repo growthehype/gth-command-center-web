@@ -21,7 +21,7 @@ export async function getRules(userId: string): Promise<Rule[]> {
   return getJson<Rule[]>(userId, 'jarvis_rules', [])
 }
 
-/** Save a rule Omar taught. Emails also become a lesson for Nia, who writes them, and Iris checks against it. */
+/** Save a rule Omar taught. Emails also become a lesson for Reply Charles, who writes them, and Notorious Q.C. checks against it. */
 export async function teach(userId: string, a: { rule: string; area?: string }) {
   const rule = String(a.rule || '').replace(/\s+/g, ' ').trim().slice(0, 300)
   if (rule.length < 8) return { saved: false, note: 'Say the rule in a sentence.' }

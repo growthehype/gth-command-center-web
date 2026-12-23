@@ -5574,3 +5574,8 @@ button.brf-goal:hover { border-color: var(--color-border-hard); }
 .of.is-3d:fullscreen { width: 100vw; height: 100vh; background: #05070b; }
 .of.is-3d:fullscreen .o3-stage { height: 100vh; min-height: 100vh; border-radius: 0; }
 @media (max-width: 860px) { .o3-teambtn { right: 128px; } }
+
+/* Snax the office dog */
+.o3-tag.is-pet { --ag: #c9782f; min-width: 0; padding: 4px 8px 5px; font-size: 9px; opacity: .92; }
+.o3-tag.is-pet i { background: #c9782f; }
+.o3-tag.is-pet::after { height: 10px; }

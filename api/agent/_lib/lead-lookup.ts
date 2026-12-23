@@ -102,5 +102,5 @@ export async function teamTodayLine(userId: string) {
     sb.from('pending_messages').select('id', { count: 'exact', head: true }).eq('user_id', userId).eq('status', 'pending'),
   ])
   const passed = (qa || []).filter(r => r.passed).length
-  return `Team today: Leo's prospector added ${count || 0} new lead${count === 1 ? '' : 's'}${(leads || []).length ? ` (best: ${(leads || []).map(l => `${l.name}${l.qualification_score != null ? ` ${l.qualification_score}` : ''}`).join(', ')})` : ''}; Iris checked ${(qa || []).length} piece${(qa || []).length === 1 ? '' : 's'} of work (${passed} passed); ${ready || 0} follow-up${ready === 1 ? '' : 's'} ready to send.`
+  return `Team today: Leads Zeppelin's prospector added ${count || 0} new lead${count === 1 ? '' : 's'}${(leads || []).length ? ` (best: ${(leads || []).map(l => `${l.name}${l.qualification_score != null ? ` ${l.qualification_score}` : ''}`).join(', ')})` : ''}; Notorious Q.C. checked ${(qa || []).length} piece${(qa || []).length === 1 ? '' : 's'} of work (${passed} passed); ${ready || 0} follow-up${ready === 1 ? '' : 's'} ready to send.`
 }

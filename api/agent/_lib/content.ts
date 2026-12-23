@@ -1,6 +1,6 @@
-// Content for clients and for Omar's own brand. Carlos (Creative Director) plans the
+// Content for clients and for Omar's own brand. Brandsy (Creative Director) plans the
 // month: dated posts with the hook, caption, format and what CK needs to shoot.
-// Nia writes single pieces on request. Iris checks the words before Omar sees them.
+// Reply Charles writes single pieces on request. Notorious Q.C. checks the words before Omar sees them.
 // Plans are saved on the client (Files tab, category Content) and in content_posts.
 import { getAdminClient } from './supabase-admin'
 import { askClaude } from './claude'
@@ -38,15 +38,15 @@ export async function contentPlan(userId: string, a: { client: string; month?: s
     shoot_day: { type: 'string', description: 'The full shot list for the shoot day, grouped by location or setup, with rough timings' },
   }, required: ['summary', 'pillars', 'posts', 'shoot_day'] } }
   const facts = `Client ${c.name}. What we know about them: ${String(c.notes || '').slice(0, 800)} ${docs.map(d => d.summary).join(' ').slice(0, 1200)}. Anything not in these facts (prices, awards, years in business, claims) must not be stated as fact.`
-  // Carlos checks his own plan end to end: when Iris finds problems he redoes it with her notes (up to twice), so Omar gets a plan that's ready
+  // Brandsy checks his own plan end to end: when Notorious Q.C. finds problems he redoes it with her notes (up to twice), so Omar gets a plan that's ready
   const draftPlan = async (fix: string[] = [], prev = '') => askClaude({
-    systemPrompt: `You are Carlos, Creative Director at Grow The Hype. You plan a month of social content for a client. ${STYLE}${lessons.length ? `\nLessons from Iris: ${lessons.join(' | ')}` : ''}${fix.length ? `\nIris checked your last version and found these problems. Fix every one; take out anything not backed by the facts rather than replacing it with a guess:\n${fix.map(x => `- ${x}`).join('\n')}\nYour last version's captions:\n${prev.slice(0, 6000)}` : ''}\nReturn the plan with the save_plan tool.`,
+    systemPrompt: `You are Brandsy, Creative Director at Grow The Hype. You plan a month of social content for a client. ${STYLE}${lessons.length ? `\nLessons from Notorious Q.C.: ${lessons.join(' | ')}` : ''}${fix.length ? `\nIris checked your last version and found these problems. Fix every one; take out anything not backed by the facts rather than replacing it with a guess:\n${fix.map(x => `- ${x}`).join('\n')}\nYour last version's captions:\n${prev.slice(0, 6000)}` : ''}\nReturn the plan with the save_plan tool.`,
     messages: [{ role: 'user', content: `CLIENT: ${c.name}${c.service ? ` (${c.service})` : ''}${c.website ? `, ${c.website}` : ''}\nNOTES ON FILE: ${String(c.notes || '').slice(0, 2000) || 'none'}\nDOCUMENTS: ${docs.map(d => `${d.name} (${d.category}): ${String(d.summary || '').slice(0, 300)}`).join(' | ') || 'none'}\nMONTH: ${month}, ${perWeek} posts a week on ${a.platforms || 'Instagram and Facebook'}${a.shoot_date ? `\nSHOOT DAY WITH CK: ${a.shoot_date}` : ''}${a.focus ? `\nOMAR'S FOCUS FOR THE MONTH: ${a.focus}` : ''}\nRECENT POSTS (don't repeat these hooks): ${recent.map(p => p.hook).filter(Boolean).slice(0, 15).join(' | ') || 'none'}` }],
     tools: [tool], maxTokens: 8000, tier: 'write', temperature: 0.6,
   })
   const asText = (ps: Post[]) => ps.map(p => `${p.date} ${p.platform} ${p.format}\nHOOK: ${p.hook}\nCAPTION: ${p.caption}`).join('\n\n')
   let plan: any = (await draftPlan()).content?.find((x: any) => x.type === 'tool_use')?.input
-  if (!plan?.posts?.length) throw new Error('Carlos could not put the plan together. Try again with a bit more direction.')
+  if (!plan?.posts?.length) throw new Error('Brandsy could not put the plan together. Try again with a bit more direction.')
   let posts: Post[] = plan.posts.filter((p: Post) => /^\d{4}-\d{2}-\d{2}$/.test(p.date)).slice(0, 40)
   let qa = await irisReviewText(userId, { agent: 'carlos', kind: 'content_plan', ref: `${c.name} content ${month}`, text: asText(posts), facts })
   for (let round = 0; round < 2; round++) {
@@ -62,7 +62,7 @@ export async function contentPlan(userId: string, a: { client: string; month?: s
   const sb = getAdminClient()
   await sb.from('content_posts').insert(posts.map(p => ({ user_id: userId, client_id: c.id, plan_month: month, post_date: p.date, platform: p.platform, format: p.format, pillar: p.pillar, hook: p.hook, caption: p.caption, shot_list: p.shot_list, status: qa.passed ? 'planned' : 'needs_fix', qa })))
   // A readable copy on the client's Files tab
-  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(c.name)} content plan ${month}</title><style>body{font-family:Montserrat,Arial,sans-serif;background:#f6f1e7;color:#111;max-width:880px;margin:0 auto;padding:32px 20px;line-height:1.5}h1{font-size:28px;margin:0 0 6px}h2{font-size:18px;margin:32px 0 10px}.meta{color:#666;font-size:13px}.post{background:#fff;border:1px solid #e6dfd2;border-radius:12px;padding:16px 18px;margin:12px 0}.tag{display:inline-block;font-size:11px;letter-spacing:.08em;text-transform:uppercase;background:#111;color:#f6f1e7;border-radius:99px;padding:3px 9px;margin-right:6px}.hook{font-weight:700;margin:10px 0 6px}.shots{color:#555;font-size:13px;margin-top:8px}pre{white-space:pre-wrap;font-family:inherit}</style></head><body><h1>${esc(c.name)}: content for ${month}</h1><p class="meta">Planned by Carlos, checked by Iris${qa.passed ? '' : ' (some captions need a fix, see notes)'}.</p><p>${esc(plan.summary)}</p><p class="meta">Pillars: ${plan.pillars.map(esc).join(' · ')}</p><h2>Posts</h2>${posts.map(p => `<div class="post"><span class="tag">${esc(p.date)}</span><span class="tag">${esc(p.format)}</span><span class="tag">${esc(p.platform)}</span><div class="hook">${esc(p.hook)}</div><pre>${esc(p.caption)}</pre><div class="shots"><b>Shoot:</b> ${esc(p.shot_list)}</div></div>`).join('')}<h2>Shoot day for CK</h2><pre>${esc(plan.shoot_day)}</pre>${qa.issues.length ? `<h2>Iris's notes</h2><ul>${qa.issues.map(i => `<li>${esc(i.what)}</li>`).join('')}</ul>` : ''}</body></html>`
+  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(c.name)} content plan ${month}</title><style>body{font-family:Montserrat,Arial,sans-serif;background:#f6f1e7;color:#111;max-width:880px;margin:0 auto;padding:32px 20px;line-height:1.5}h1{font-size:28px;margin:0 0 6px}h2{font-size:18px;margin:32px 0 10px}.meta{color:#666;font-size:13px}.post{background:#fff;border:1px solid #e6dfd2;border-radius:12px;padding:16px 18px;margin:12px 0}.tag{display:inline-block;font-size:11px;letter-spacing:.08em;text-transform:uppercase;background:#111;color:#f6f1e7;border-radius:99px;padding:3px 9px;margin-right:6px}.hook{font-weight:700;margin:10px 0 6px}.shots{color:#555;font-size:13px;margin-top:8px}pre{white-space:pre-wrap;font-family:inherit}</style></head><body><h1>${esc(c.name)}: content for ${month}</h1><p class="meta">Planned by Brandsy, checked by Notorious Q.C.${qa.passed ? '' : ' (some captions need a fix, see notes)'}.</p><p>${esc(plan.summary)}</p><p class="meta">Pillars: ${plan.pillars.map(esc).join(' · ')}</p><h2>Posts</h2>${posts.map(p => `<div class="post"><span class="tag">${esc(p.date)}</span><span class="tag">${esc(p.format)}</span><span class="tag">${esc(p.platform)}</span><div class="hook">${esc(p.hook)}</div><pre>${esc(p.caption)}</pre><div class="shots"><b>Shoot:</b> ${esc(p.shot_list)}</div></div>`).join('')}<h2>Shoot day for CK</h2><pre>${esc(plan.shoot_day)}</pre>${qa.issues.length ? `<h2>Notorious Q.C.'s notes</h2><ul>${qa.issues.map(i => `<li>${esc(i.what)}</li>`).join('')}</ul>` : ''}</body></html>`
   const path = `${userId}/clients/${c.id}/content/${crypto.randomUUID()}.html`
   const bytes = Buffer.from(html, 'utf-8')
   let filed = false
@@ -92,16 +92,16 @@ export async function writeContent(userId: string, a: { kind: string; topic: str
   const lessons = await lessonsFor(userId, 'nia', 8).catch(() => [])
   const kind = String(a.kind || 'caption')
   const r = await askClaude({
-    systemPrompt: `You are Nia, Communications Manager at Grow The Hype. ${STYLE}${lessons.length ? `\nLessons from Iris: ${lessons.join(' | ')}` : ''}\nFor a reel script: a hook line for the first two seconds, then beats with what's on screen and what's said, under 45 seconds, and the caption. Write it ready to use, plain text, no preamble.`,
+    systemPrompt: `You are Reply Charles, Communications Manager at Grow The Hype. ${STYLE}${lessons.length ? `\nLessons from Notorious Q.C.: ${lessons.join(' | ')}` : ''}\nFor a reel script: a hook line for the first two seconds, then beats with what's on screen and what's said, under 45 seconds, and the caption. Write it ready to use, plain text, no preamble.`,
     messages: [{ role: 'user', content: `${context}\nWRITE: ${kind}${a.platform ? ` for ${a.platform}` : ''}\nABOUT: ${a.topic}` }],
     maxTokens: 1500, tier: 'write', temperature: 0.7,
   })
   const text = (r.content || []).filter((x: any) => x.type === 'text').map((x: any) => x.text).join('').trim()
-  // Nia checks it end to end and fixes what Iris finds before Omar sees it
+  // Reply Charles checks it end to end and fixes what Notorious Q.C. finds before Omar sees it
   const rd = await (await import('./ready')).makeReady(userId, { agent: 'nia', kind: `content_${kind}`, ref: `${agentRef}: ${kind}`, text, facts: context })
   return rd.ready
     ? { text: rd.text, ready: true, iris: rd.qa.summary, ...(rd.fixed.length ? { nia_fixed: rd.fixed.length } : {}) }
-    : { ready: false, need_from_omar: `Nia couldn't get this right without more from you: ${rd.qa.issues.filter(i => i.severity === 'block').map(i => i.what).join('; ').slice(0, 600)}` }
+    : { ready: false, need_from_omar: `Reply Charles couldn't get this right without more from you: ${rd.qa.issues.filter(i => i.severity === 'block').map(i => i.what).join('; ').slice(0, 600)}` }
 }
 
 /** What's planned: upcoming posts for a client (or everyone) in the next days. */

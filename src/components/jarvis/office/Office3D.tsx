@@ -97,7 +97,7 @@ export default function Office3D({ team, now, live, status, talking, snowing, pa
                       <AgentAvatar agent={m.id} size={38} />
                       <span className="o3-row">
                         <span className="o3-row-top"><b>{m.name}</b><i style={{ background: dot }} /><em>{lbl}</em></span>
-                        <span className="o3-row-role">{NICK[m.id]} · {SHORT[m.id]} · {m.count || 0} done this week{m.score != null ? ` · score ${m.score}` : ''}</span>
+                        <span className="o3-row-role">{SHORT[m.id]} · {m.count || 0} done this week{m.score != null ? ` · score ${m.score}` : ''}</span>
                         {m.headline && <span className="o3-row-now">{m.headline}</span>}
                       </span>
                     </button>

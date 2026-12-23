@@ -1,6 +1,6 @@
-// Amara's friendly invoice reminders. When an invoice is a few days past due and
+// Penny Lane's friendly invoice reminders. When an invoice is a few days past due and
 // nobody has nudged in ten days, she drafts a short, warm note in the same email
-// thread as the invoice. Iris checks it and it waits in "Ready for your OK":
+// thread as the invoice. Notorious Q.C. checks it and it waits in "Ready for your OK":
 // nothing goes to a client until Omar says send.
 import { getAdminClient } from './supabase-admin'
 import { askClaude } from './claude'
@@ -37,7 +37,7 @@ export async function draftInvoiceReminders(userId: string, max = 4): Promise<nu
     if (paid.length) continue
     const greet = first((c.billing_email && c.billing_email !== c.email ? c.billing_email.split('@')[0] : '') || c.contact) || 'there'
     const r = await askClaude({
-      systemPrompt: `You are Amara, Director of Finance at Grow The Hype, writing a short invoice reminder in Omar's voice. Open with "Hey ${greet[0].toUpperCase() + greet.slice(1)}," and the point. Warm and easy: assume it slipped through, offer to resend or help, never pushy, no "due now", "overdue", "final notice" or guilt. Two to four short sentences. Mention the invoice number and amount exactly as given, and how to pay. Canadian spelling, no dashes as punctuation, no sign-off name (the signature is added). Return JSON {"body": string}.${lessons.length ? `\nLessons from Iris: ${lessons.join(' | ')}` : ''}`,
+      systemPrompt: `You are Penny Lane, Director of Finance at Grow The Hype, writing a short invoice reminder in Omar's voice. Open with "Hey ${greet[0].toUpperCase() + greet.slice(1)}," and the point. Warm and easy: assume it slipped through, offer to resend or help, never pushy, no "due now", "overdue", "final notice" or guilt. Two to four short sentences. Mention the invoice number and amount exactly as given, and how to pay. Canadian spelling, no dashes as punctuation, no sign-off name (the signature is added). Return JSON {"body": string}.${lessons.length ? `\nLessons from Notorious Q.C.: ${lessons.join(' | ')}` : ''}`,
       messages: [{ role: 'user', content: `CLIENT: ${c.name}\nINVOICE: ${inv.num}, ${money(inv.amount)} including GST, sent ${inv.sent_date}, due ${inv.due_date} (${late} days ago)\nHOW TO PAY: ${pay}` }],
       maxTokens: 400, tier: 'write', temperature: 0.3,
     }).catch(() => null)
@@ -46,7 +46,7 @@ export async function draftInvoiceReminders(userId: string, max = 4): Promise<nu
     try { body = String(JSON.parse(txt.slice(txt.indexOf('{'), txt.lastIndexOf('}') + 1)).body || '').trim() } catch { continue }
     if (body.length < 30) continue
     const subject = sent?.subject ? (/^re:/i.test(sent.subject) ? sent.subject : `Re: ${sent.subject}`) : `Invoice ${inv.num} from Grow The Hype`
-    // Amara checks it end to end and fixes what Iris finds; only a ready one reaches Omar
+    // Penny Lane checks it end to end and fixes what Notorious Q.C. finds; only a ready one reaches Omar
     const rd = await import('./ready').then(m => m.makeReady(userId, { agent: 'amara', kind: 'invoice_reminder', ref: `${c.name}: ${inv.num} reminder`, to, subject, text: body, facts: `Client ${c.name}. Greet ${greet}. Invoice ${inv.num} is ${money(inv.amount)} including GST, sent ${inv.sent_date}, was due ${inv.due_date}, not paid yet. Payment: ${pay}. Omar's rule: invoice emails are friendly, never pushy, no "due now".` }))
     await sb.from('pending_messages').insert({ user_id: userId, client_id: c.id, kind: 'invoice_reminder', to_email: to, cc: c.billing_cc || null, subject, body: rd.text, thread_id: sent?.threadId || null, reason: `${inv.num} is ${late} days past due (${money(inv.amount)})`, status: rd.ready ? 'pending' : 'held', qa: { ...rd.qa, self_fixed: rd.fixed } })
     if (rd.ready) n++

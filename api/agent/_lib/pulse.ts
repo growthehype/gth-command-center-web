@@ -2,7 +2,7 @@
 // to hear about right away (a payment, a website lead, a client reply, a call
 // from the ads, a meeting about to start), writes each one as an event the
 // Jarvis screen speaks, and pushes it to his phone. It also writes the morning
-// briefing and end-of-day wrap, and has Leo draft follow-ups for Omar to approve.
+// briefing and end-of-day wrap, and has Leads Zeppelin draft follow-ups for Omar to approve.
 import webpush from 'web-push'
 import { getAdminClient } from './supabase-admin'
 import { searchMessageMeta, sendEmail } from './gmail-server'
@@ -294,7 +294,7 @@ async function briefings(userId: string) {
   return n
 }
 
-// ── Follow-ups Leo drafts for Omar to approve ─────────────────────
+// ── Follow-ups Leads Zeppelin drafts for Omar to approve ─────────────────────
 
 export async function draftFollowUps(userId: string, max = 5) {
   const sb = getAdminClient()
@@ -318,11 +318,11 @@ export async function draftFollowUps(userId: string, max = 5) {
     if (recent.length) continue
     const last = (await searchMessageMeta(userId, `(to:${c.email} OR from:${c.email}) newer_than:60d`, 1).catch(() => []))[0]
     const name = firstName(c.contact) || 'there'
-    // The whole picture on file (projects, prices, recent activity), so Leo writes and Iris checks against the same facts
+    // The whole picture on file (projects, prices, recent activity), so Leads Zeppelin writes and Notorious Q.C. checks against the same facts
     const onFile = await import('./ready').then(m => m.clientFacts(userId, c.id)).catch(() => '')
     const facts = `${onFile}\nGreet ${name}. Waiting on: ${t.text}${t.description ? ` (${t.description})` : ''}. Waiting since ${t.due_date}. Last email: ${last ? `${last.subject}: ${last.snippet}` : 'none'}.`
     const r = await askClaude({
-      systemPrompt: `You are Leo, writing a short follow-up email in Omar's voice to an existing client. Omar is in touch with clients often, so open straight with "Hey ${name}," and the point, no "hope you're having a great week". Warm, caring, never pushy, no guilt, no "just following up again". 2 to 4 short sentences that make it easy to reply. Use only what's in the FACTS: offer nothing (calls, walkthroughs, summaries, changes) and state no price, date or detail that isn't there. Canadian spelling, no dashes as punctuation, no sign-off name (his signature is added). Return JSON {"subject": string, "body": string}.`,
+      systemPrompt: `You are Leads Zeppelin, writing a short follow-up email in Omar's voice to an existing client. Omar is in touch with clients often, so open straight with "Hey ${name}," and the point, no "hope you're having a great week". Warm, caring, never pushy, no guilt, no "just following up again". 2 to 4 short sentences that make it easy to reply. Use only what's in the FACTS: offer nothing (calls, walkthroughs, summaries, changes) and state no price, date or detail that isn't there. Canadian spelling, no dashes as punctuation, no sign-off name (his signature is added). Return JSON {"subject": string, "body": string}.`,
       messages: [{ role: 'user', content: `FACTS:\n${facts}\n\nCLIENT: ${c.name}\nWHAT WE'RE WAITING ON: ${t.text}${t.description ? `\nDETAILS: ${t.description}` : ''}\nWAITING SINCE: ${t.due_date}\nLAST EMAIL IN THE THREAD: ${last ? `${last.subject}: ${last.snippet}` : 'none found'}` }],
       maxTokens: 500, tier: 'write', temperature: 0.3,
     }).catch(() => null)
@@ -331,12 +331,12 @@ export async function draftFollowUps(userId: string, max = 5) {
     const subject = String(last?.subject ? (/^re:/i.test(last.subject) ? last.subject : `Re: ${last.subject}`) : j.subject || '').replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/\s+/g, ' ').trim().slice(0, 160)
     let body = String(j.body || '').trim()
     if (!subject || body.length < 20) continue
-    // Leo checks it end to end and fixes what Iris finds; only a ready one reaches Omar
+    // Leads Zeppelin checks it end to end and fixes what Notorious Q.C. finds; only a ready one reaches Omar
     const rd = await import('./ready').then(m => m.makeReady(userId, { agent: 'leo', kind: 'client_follow_up', ref: `${c.name}: ${t.text}`.slice(0, 160), to: c.email, subject, text: body, facts }))
     await sb.from('pending_messages').insert({ user_id: userId, client_id: c.id, task_id: t.id, to_email: c.email, subject, body: rd.text, thread_id: last?.threadId || null, reason: t.text, status: rd.ready ? 'pending' : 'held', qa: { ...rd.qa, self_fixed: rd.fixed } })
     if (rd.ready) n++
   }
-  if (n) await addEvent(userId, { kind: 'follow_ups', source_id: `fu:${date}:${n}`, title: `${n} follow-up${n === 1 ? '' : 's'} ready to send`, body: 'Leo wrote and checked them, Iris passed them. Say "read me the follow-ups", or send them from the Jarvis screen.' })
+  if (n) await addEvent(userId, { kind: 'follow_ups', source_id: `fu:${date}:${n}`, title: `${n} follow-up${n === 1 ? '' : 's'} ready to send`, body: 'Leads Zeppelin wrote and checked them, Notorious Q.C. passed them. Say "read me the follow-ups", or send them from the Jarvis screen.' })
   return n
 }
 
@@ -361,7 +361,7 @@ export async function decideFollowUps(userId: string, ids: string[] | 'all', dec
   const out: string[] = []
   for (const m of pick(list.clients)) {
     if (decision === 'skip') { await sb.from('pending_messages').update({ status: 'skipped', decided_at: new Date().toISOString() }).eq('id', m.id); out.push(`Skipped ${m.client}`); continue }
-    if (m.held) { out.push(`Held by Iris, not sent: ${m.client} (${m.iris.join('; ')})`); continue }
+    if (m.held) { out.push(`Held by Notorious Q.C., not sent: ${m.client} (${m.iris.join('; ')})`); continue }
     const { data: row } = await sb.from('pending_messages').select('thread_id').eq('id', m.id).single()
     try {
       // Invoice reminders go from the accounting address, with the billing cc, in the invoice's thread
@@ -394,7 +394,7 @@ export async function runPulse(userId: string) {
     await step('invoice_reminders', async () => {
       const { draftInvoiceReminders } = await import('./reminders')
       const k = await draftInvoiceReminders(userId)
-      if (k) await addEvent(userId, { kind: 'follow_ups', source_id: `inv-rem:${localNow().date}`, title: `${k} invoice reminder${k === 1 ? '' : 's'} ready for your OK`, body: 'Amara drafted friendly reminders for invoices past due and Iris checked them. Nothing is sent until you say so.', push: false })
+      if (k) await addEvent(userId, { kind: 'follow_ups', source_id: `inv-rem:${localNow().date}`, title: `${k} invoice reminder${k === 1 ? '' : 's'} ready for your OK`, body: 'Penny Lane drafted friendly reminders for invoices past due and Notorious Q.C. checked them. Nothing is sent until you say so.', push: false })
       return k
     })
   }

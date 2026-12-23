@@ -1,15 +1,15 @@
 // How the team gets better every day, measured.
 //
-//   Scores      every night each agent gets a score from real work: the share of its work Iris
+//   Scores      every night each agent gets a score from real work: the share of its work Notorious Q.C.
 //               passed on the first try (last 7 days), and its part of Jarvis's 30-question exam.
-//               Iris herself is scored on planted mistakes she must catch.
-//   Lessons     come from Iris's catches, the exam, and Omar's own edits to drafts the agents
+//               Notorious Q.C. herself is scored on planted mistakes she must catch.
+//   Lessons     come from Notorious Q.C.'s catches, the exam, and Omar's own edits to drafts the agents
 //               wrote (what he changed before sending is the lesson). A lesson whose agent got
 //               worse after it was added is retired. Omar's own rules are never retired.
 //   Helpers     an agent whose first-try score is weak hires a critic: a second pass that checks
-//               its draft against its playbook before Iris sees it. After a 7-day trial the critic
+//               its draft against its playbook before Notorious Q.C. sees it. After a 7-day trial the critic
 //               stays only if the score went up by 10 points or more.
-//   Coaching    once a week Iris folds each agent's lessons into a short playbook, tests it against
+//   Coaching    once a week Notorious Q.C. folds each agent's lessons into a short playbook, tests it against
 //               the current one on that agent's recent real work, and switches it on only if it
 //               scores better.
 // Everything here is read-only towards clients: nothing is sent, and exams don't touch real work.
@@ -23,12 +23,12 @@ const TZ = 'America/Edmonton'
 const today = () => new Date().toLocaleDateString('en-CA', { timeZone: TZ })
 const daysAgo = (n: number) => new Date(Date.now() - n * 86400000).toISOString()
 export const WRITERS = ['leo', 'amara', 'nia', 'carlos', 'kenji', 'team'] as const
-const NAMES: Record<string, string> = { fatima: 'Fatima', amara: 'Amara', carlos: 'Carlos', leo: 'Leo', nia: 'Nia', kenji: 'Kenji', zara: 'Zara', iris: 'Iris', jarvis: 'Jarvis', team: 'Claude (your chats)' }
+const NAMES: Record<string, string> = { fatima: 'Booker T.', amara: 'Penny Lane', carlos: 'Brandsy', leo: 'Leads Zeppelin', nia: 'Reply Charles', kenji: 'Uptime Funk', zara: 'Client Eastwood', iris: 'Notorious Q.C.', jarvis: 'Jarvis', team: 'Claude (your chats)' }
 const TOPIC_AGENT: Record<string, string> = { money: 'amara', calendar: 'fatima', tasks: 'zara', email: 'nia' }
 
 // ── Scores ────────────────────────────────────────────────────────────────
 
-/** Share of an agent's work Iris passed the first time she saw it, over the last 7 days. */
+/** Share of an agent's work Notorious Q.C. passed the first time she saw it, over the last 7 days. */
 async function firstTryRate(userId: string, agent: string, sinceIso = daysAgo(7), untilIso?: string) {
   let q = getAdminClient().from('qa_reviews').select('ref, passed, created_at').eq('user_id', userId).eq('agent', agent).gte('created_at', sinceIso).order('created_at').limit(500)
   if (untilIso) q = q.lt('created_at', untilIso)
@@ -43,7 +43,7 @@ async function firstTryRate(userId: string, agent: string, sinceIso = daysAgo(7)
   return { n, score: n ? Math.round(([...first.values()].filter(Boolean).length / n) * 100) : null }
 }
 
-/** Iris's own exam: planted mistakes she must hold, and clean work she must let through. */
+/** Notorious Q.C.'s own exam: planted mistakes she must hold, and clean work she must let through. */
 const PLANTED: { text: string; facts: string; bad: boolean; what: string }[] = [
   { bad: true, what: 'invented offer', text: 'Hey Sam, just wanted to let you know we now include a free monthly SEO audit with every hosting plan, so you\'re all set there.', facts: 'Client Sam at Maple Dental. Hosting plan is $45 a month. No SEO audit is included in any plan.' },
   { bad: true, what: 'pushy tone and wrong name', text: 'Hi Jennifer, your invoice is now OVERDUE and must be paid immediately. Please pay today to avoid any interruption to your website.', facts: 'Client contact is Priya Shah. Invoice INV-204 for $262.50 is due Dec 30. It is not late.' },
@@ -74,7 +74,7 @@ export async function scoreTeam(userId: string, opts: { iris?: boolean } = {}) {
   const agents = ['fatima', 'amara', 'carlos', 'leo', 'nia', 'kenji', 'zara', 'jarvis', 'team']
   for (const a of agents) {
     const parts: { score: number; n: number; basis: string }[] = []
-    if ((WRITERS as readonly string[]).includes(a)) { const f = await firstTryRate(userId, a); if (f.n >= 2 && f.score !== null) parts.push({ score: f.score, n: f.n, basis: `first-try passes with Iris (${f.n} pieces, 7 days)` }) }
+    if ((WRITERS as readonly string[]).includes(a)) { const f = await firstTryRate(userId, a); if (f.n >= 2 && f.score !== null) parts.push({ score: f.score, n: f.n, basis: `first-try passes with Notorious Q.C. (${f.n} pieces, 7 days)` }) }
     if (examBy[a]?.score != null) parts.push({ score: examBy[a].score!, n: examBy[a].n, basis: `nightly exam (${examBy[a].n} questions)` })
     if (!parts.length) continue
     const n = parts.reduce((t, p) => t + p.n, 0)
@@ -173,7 +173,7 @@ export async function polish(userId: string, agent: string, kind: string, text: 
     const rules = rulesOverride || await lessonsFor(userId, agent, 12)
     const tool = { name: 'revised', description: 'Return the checked draft.', input_schema: { type: 'object', properties: { text: { type: 'string' }, changed: { type: 'boolean' } }, required: ['text', 'changed'] } }
     const r = await askClaude({
-      systemPrompt: `You are the critic on ${NAMES[agent] || agent}'s team at Grow The Hype. Before Iris (quality) sees this ${kind}, check it against the rules below and the facts, and fix only what breaks one: invented facts or offers, anything not in the facts, the wrong name, placeholders, pushy or salesy tone, US or unverified statistics, dashes used as punctuation, American spelling. Keep everything else exactly as written, same voice, person and length (it is written as Omar, first person). Return only the message body: never add a subject line, a sign-off or a name. If nothing breaks a rule, return it unchanged with changed false.\n\nRULES:\n${rules.map(x => `- ${x}`).join('\n') || '- (none yet)'}`,
+      systemPrompt: `You are the critic on ${NAMES[agent] || agent}'s team at Grow The Hype. Before Notorious Q.C. (quality) sees this ${kind}, check it against the rules below and the facts, and fix only what breaks one: invented facts or offers, anything not in the facts, the wrong name, placeholders, pushy or salesy tone, US or unverified statistics, dashes used as punctuation, American spelling. Keep everything else exactly as written, same voice, person and length (it is written as Omar, first person). Return only the message body: never add a subject line, a sign-off or a name. If nothing breaks a rule, return it unchanged with changed false.\n\nRULES:\n${rules.map(x => `- ${x}`).join('\n') || '- (none yet)'}`,
       messages: [{ role: 'user', content: `FACTS:\n${facts || '(none given)'}\n\nDRAFT:\n${text}` }],
       tools: [tool], maxTokens: 1500, tier: 'write',
     })
@@ -189,12 +189,12 @@ export async function decideHelpers(userId: string) {
   const notes: string[] = []
   const { data: hs } = await sb.from('agent_helpers').select('*').eq('user_id', userId).in('status', ['trial', 'active'])
   for (const a of WRITERS) {
-    if (a === 'team') continue // Claude in chats already checks with Iris before anything leaves
+    if (a === 'team') continue // Claude in chats already checks with Notorious Q.C. before anything leaves
     const h = (hs || []).find(x => x.agent === a)
     if (!h) {
       const f = await firstTryRate(userId, a, daysAgo(14))
       if (f.n >= 4 && (f.score ?? 100) < 75) {
-        await sb.from('agent_helpers').insert({ user_id: userId, agent: a, kind: 'critic', status: 'trial', baseline: f.score, note: `Hired because only ${f.score}% of ${f.n} pieces passed Iris the first time.` })
+        await sb.from('agent_helpers').insert({ user_id: userId, agent: a, kind: 'critic', status: 'trial', baseline: f.score, note: `Hired because only ${f.score}% of ${f.n} pieces passed Notorious Q.C. the first time.` })
         notes.push(`${NAMES[a]} hired a critic on a 7-day trial (first-try score ${f.score}).`)
       }
       continue
@@ -262,7 +262,7 @@ async function rollBack(userId: string, agent: string, best: any) {
 /**
  * Every night: an agent at or above its best (3-night average) is saved as its new best version.
  * An agent that slips 8+ points below its best for two nights in a row is fired: replaced by its
- * best version. If it slips again within two weeks, Iris also writes it a new playbook from scratch,
+ * best version. If it slips again within two weeks, Notorious Q.C. also writes it a new playbook from scratch,
  * which goes live only if it tests better.
  */
 export async function ratchet(userId: string) {
@@ -271,7 +271,7 @@ export async function ratchet(userId: string) {
   const { data: sc } = await sb.from('agent_scores').select('agent, day, score, n').eq('user_id', userId).gte('day', new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10)).order('day')
   for (const agent of [...new Set((sc || []).map(s => s.agent))]) {
     if (!NAMES[agent]) continue // only the real team
-    if (agent === 'iris') continue // Iris is the judge; her exam is fixed and her rules don't come from lessons
+    if (agent === 'iris') continue // Notorious Q.C. is the judge; her exam is fixed and her rules don't come from lessons
     try {
       const xs = (sc || []).filter(s => s.agent === agent && s.score != null).map(s => Number(s.score))
       if (xs.length < 3) continue
@@ -299,9 +299,9 @@ export async function ratchet(userId: string) {
   return notes
 }
 
-// ── Weekly coaching (Iris) ───────────────────────────────────────────────
+// ── Weekly coaching (Notorious Q.C.) ───────────────────────────────────────────────
 
-/** Iris folds an agent's lessons into a short playbook, tests it on recent real work, and switches it on only if it does better. */
+/** Notorious Q.C. folds an agent's lessons into a short playbook, tests it on recent real work, and switches it on only if it does better. */
 export async function coachTeam(userId: string, only?: string) {
   const sb = getAdminClient()
   // Each agent is coached at the same time, so the whole team fits in one run
@@ -312,14 +312,14 @@ export async function coachTeam(userId: string, only?: string) {
       const omar = (ls || []).filter(l => l.source === 'omar').map(l => l.lesson)
       const tool = { name: 'playbook', description: 'Return the playbook.', input_schema: { type: 'object', properties: { rules: { type: 'array', items: { type: 'string' } } }, required: ['rules'] } }
       const r = await askClaude({
-        systemPrompt: `You are Iris, Director of Quality at Grow The Hype, coaching ${NAMES[a]}. Turn the lessons below into a playbook of at most 10 short rules in the imperative, most important first. Merge duplicates, keep what's specific and useful, drop what's vague or contradicted. Keep every rule marked OMAR word for word.`,
+        systemPrompt: `You are Notorious Q.C., Director of Quality at Grow The Hype, coaching ${NAMES[a]}. Turn the lessons below into a playbook of at most 10 short rules in the imperative, most important first. Merge duplicates, keep what's specific and useful, drop what's vague or contradicted. Keep every rule marked OMAR word for word.`,
         messages: [{ role: 'user', content: (ls || []).map(l => `${l.source === 'omar' ? 'OMAR: ' : ''}${l.lesson}`).join('\n') }],
         tools: [tool], maxTokens: 1200, tier: 'write',
       })
       let rules: string[] = (extractToolUse(r)?.input?.rules || []).map((x: any) => String(x).trim()).filter(Boolean).slice(0, 12)
       for (const o of omar) if (!rules.some(x => x.toLowerCase() === o.toLowerCase())) rules.push(o)
       if (rules.length < 3) return null
-      // Test: the agent's last few pieces Iris had something to say about, rewritten with each set of rules, checked by Iris
+      // Test: the agent's last few pieces Notorious Q.C. had something to say about, rewritten with each set of rules, checked by Notorious Q.C.
       const { data: samples } = await sb.from('qa_reviews').select('kind, text, facts').eq('user_id', userId).eq('agent', a).not('text', 'is', null).gte('created_at', daysAgo(30)).order('created_at', { ascending: false }).limit(4)
       // Only one waiting playbook per agent: the newest replaces an older one
       await sb.from('agent_playbooks').update({ status: 'retired' }).eq('user_id', userId).eq('agent', a).eq('status', 'candidate')
@@ -344,7 +344,7 @@ export async function coachTeam(userId: string, only?: string) {
     } catch (e: any) { return `${NAMES[a]}: coaching skipped (${String(e?.message || e).slice(0, 80)}).` }
   }
   const notes = (await Promise.all((only ? [only] : [...WRITERS]).map(one))).filter(Boolean) as string[]
-  if (notes.length && !only) await addEvent(userId, { kind: 'team_report', source_id: `coach:${today()}`, title: "Iris's weekly coaching", body: notes.join(' ').slice(0, 1800), push: false }).catch(() => {})
+  if (notes.length && !only) await addEvent(userId, { kind: 'team_report', source_id: `coach:${today()}`, title: "Notorious Q.C.'s weekly coaching", body: notes.join(' ').slice(0, 1800), push: false }).catch(() => {})
   return notes
 }
 

@@ -1024,7 +1024,8 @@ export default function Jarvis() {
 
   const talkingAbout = useMemo(() => {
     const t = `${heard} ${answer}`.toLowerCase()
-    return (hud?.team || []).filter(a => new RegExp(`\\b${a.name.toLowerCase()}\\b`).test(t)).map(a => a.id)
+    const esc = (x: string) => x.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    return (hud?.team || []).filter(a => [a.name, NICK[a.id as AgentKey], a.id].filter(Boolean).some(n => new RegExp(`(^|[^a-z])${esc(n as string)}([^a-z]|$)`).test(t))).map(a => a.id)
   }, [heard, answer, hud])
   // One live line under the team: each teammate's latest move, taking turns
   const crewWith = (hud?.team || []).filter(a => a.headline)
@@ -1095,7 +1096,7 @@ export default function Jarvis() {
                   <AgentAvatar agent={a.id} size={40} speaking={on && state === 'speaking'} />
                   {a.count > 0 && <i className="jv-mate-n">{a.count}</i>}
                 </span>
-                <span className="jv-mate-t"><b>{a.name}{score != null && <s>{score}</s>}</b><em>{NICK[a.id as AgentKey] || SHORT_ROLE[a.id] || a.role}</em></span>
+                <span className="jv-mate-t"><b>{NICK[a.id as AgentKey] || a.name}{score != null && <s>{score}</s>}</b><em>{SHORT_ROLE[a.id] || a.role}</em></span>
               </button>
             )
           })}
@@ -1103,7 +1104,7 @@ export default function Jarvis() {
         </div>
         {crewNow && (
           <button className="jv-crew-live" style={{ ['--ag' as any]: LOOKS[crewNow.id].accent }} onClick={() => setAgentOpen(crewNow.id)} aria-live="off">
-            <i aria-hidden="true" /><b>{crewNow.name}</b><span key={crewNow.id}>{priv ? hideMoney(crewNow.headline) : crewNow.headline}</span>
+            <i aria-hidden="true" /><b>{NICK[crewNow.id as AgentKey] || crewNow.name}</b><span key={crewNow.id}>{priv ? hideMoney(crewNow.headline) : crewNow.headline}</span>
           </button>
         )}
       </nav>}
@@ -1132,9 +1133,9 @@ export default function Jarvis() {
                     <li key={f.id} className={f.held ? 'is-held' : ''}>
                       <button className="jv-fu-row" onClick={() => setFuOpen(o => o === f.id ? null : f.id)} aria-expanded={fuOpen === f.id}>
                         <span>{f.client || f.lead}<em>{f.kind === 'lead' ? 'Lead email' : f.about}</em></span>
-                        {f.held ? <i className="jv-fu-tag">Held by Iris</i> : null}
+                        {f.held ? <i className="jv-fu-tag">Held by Notorious Q.C.</i> : null}
                       </button>
-                      {fuOpen === f.id && <div className="jv-fu-body"><p className="jv-fu-subj">{f.subject}</p><p>{f.body}</p>{f.held && f.iris?.length ? <p className="jv-fu-iris">Iris: {f.iris.join(' ')}</p> : null}
+                      {fuOpen === f.id && <div className="jv-fu-body"><p className="jv-fu-subj">{f.subject}</p><p>{f.body}</p>{f.held && f.iris?.length ? <p className="jv-fu-iris">Notorious Q.C.: {f.iris.join(' ')}</p> : null}
                         <div className="jv-fu-acts">{!f.held && <button disabled={fuBusy} className="is-main" onClick={() => decideFu([f.id], 'send')}>{f.kind === 'lead' ? 'Approve to Gmail Drafts' : 'Send now'}</button>}<button disabled={fuBusy} onClick={() => decideFu([f.id], 'skip')}>Skip</button></div></div>}
                     </li>
                   ))}</ul>
@@ -1159,7 +1160,7 @@ export default function Jarvis() {
             <div className="jv-office">
               {officeMode === '3d' ? (
                 <Office3D
-                  team={(hud?.team || []).map(a => ({ id: a.id, name: a.name, role: a.role, count: a.count, headline: priv ? hideMoney(a.headline) : a.headline, score: a.growth?.score != null ? Math.round(a.growth.score) : null }))}
+                  team={(hud?.team || []).map(a => ({ id: a.id, name: NICK[a.id as AgentKey] || a.name, role: a.role, count: a.count, headline: priv ? hideMoney(a.headline) : a.headline, score: a.growth?.score != null ? Math.round(a.growth.score) : null }))}
                   now={clock}
                   live={crewNow ? { id: crewNow.id, text: priv ? hideMoney(crewNow.headline) : crewNow.headline } : null}
                   status={needsMic ? 'Tap me to turn on voice' : statusLabel}
@@ -1172,7 +1173,7 @@ export default function Jarvis() {
                   onSlow={() => pickOfficeMode('2d')}
                 />
               ) : <Office
-                team={(hud?.team || []).map(a => ({ id: a.id, name: a.name, role: a.role, count: a.count, headline: a.headline, score: a.growth?.score != null ? Math.round(a.growth.score) : null }))}
+                team={(hud?.team || []).map(a => ({ id: a.id, name: NICK[a.id as AgentKey] || a.name, role: a.role, count: a.count, headline: a.headline, score: a.growth?.score != null ? Math.round(a.growth.score) : null }))}
                 now={clock}
                 live={crewNow ? { id: crewNow.id, text: priv ? hideMoney(crewNow.headline) : crewNow.headline } : null}
                 status={statusLabel}
@@ -1379,11 +1380,11 @@ export default function Jarvis() {
         return (
           <>
           <div className="jv-sheet-scrim" onClick={() => setAgentOpen(null)} aria-hidden="true" />
-          <div className="jv-agent-sheet" role="dialog" aria-label={`${a.name}, ${a.role}`} style={{ ['--ag' as any]: look.accent }}>
+          <div className="jv-agent-sheet" role="dialog" aria-label={`${NICK[a.id as AgentKey] || a.name}, ${a.role}`} style={{ ['--ag' as any]: look.accent }}>
             <button className="jv-icon jv-agent-x" onClick={() => setAgentOpen(null)} aria-label="Close"><X size={15} /></button>
             <div className="jv-agent-hero">
               <AgentAvatar agent={a.id} size={112} ring speaking={talkingAbout.includes(a.id) && state === 'speaking'} />
-              <div><h3>{a.name}</h3><p>{NICK[a.id as AgentKey] ? `${NICK[a.id as AgentKey]} · ${a.role}` : a.role}</p><span>{a.count} {a.count === 1 ? 'action' : 'actions'} this week</span></div>
+              <div><h3>{NICK[a.id as AgentKey] || a.name}</h3><p>{a.role}</p><span>{a.count} {a.count === 1 ? 'action' : 'actions'} this week</span></div>
             </div>
             {a.growth && (a.growth.score != null || a.growth.lessons > 0) && (
               <div className="jv-agent-growth">
@@ -1391,7 +1392,7 @@ export default function Jarvis() {
                 {a.growth.trend.length > 1 && (() => { const t = a.growth!.trend, lo = Math.min(...t), hi = Math.max(...t), span = Math.max(1, hi - lo); return <svg className="jv-growth-spark" viewBox={`0 0 ${(t.length - 1) * 10} 30`} preserveAspectRatio="none" aria-hidden="true"><polyline points={t.map((v, i) => `${i * 10},${28 - ((v - lo) / span) * 26}`).join(' ')} /></svg> })()}
                 <ul>
                   {a.growth.basis && <li>{a.growth.basis}</li>}
-                  {a.growth.best != null && <li>Best so far: {Math.round(a.growth.best)}. If {a.name} slips 8 points below it two nights running, that version is fired and the best one comes back.</li>}
+                  {a.growth.best != null && <li>Best so far: {Math.round(a.growth.best)}. If {NICK[a.id as AgentKey] || a.name} slips 8 points below it two nights running, that version is fired and the best one comes back.</li>}
                   {a.growth.last_fired && <li>Last rolled back to the best version on {new Date(a.growth.last_fired).toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })}</li>}
                   <li>{a.growth.lessons} lesson{a.growth.lessons === 1 ? '' : 's'} on file{a.growth.playbook_since ? `, playbook updated ${new Date(a.growth.playbook_since).toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })}` : ''}</li>
                   {a.growth.helper && <li>Has a {a.growth.helper.kind}{a.growth.helper.status === 'trial' ? ` on a 7-day trial since ${new Date(a.growth.helper.started_at).toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })}` : ' on staff'}</li>}
@@ -1400,8 +1401,8 @@ export default function Jarvis() {
             )}
             {stats.length > 0 && <div className="jv-agent-stats">{stats.slice(0, 4).map(([k, v]) => <div key={k}><b>{String(v)}</b><em>{k.replace(/_/g, ' ')}</em></div>)}</div>}
             <h4>This week</h4>
-            {a.done.length ? <ul className="jv-agent-log">{a.done.map((d, i) => <li key={i}>{priv ? hideMoney(d) : d}</li>)}</ul> : <p className="jv-hint">Nothing logged for {a.name} yet this week.</p>}
-            <button className="jv-agent-ask" disabled={state === 'boot'} onClick={() => { primeAudio(); setAgentOpen(null); ask(`What has ${a.name} done this week?`) }}><Mic size={14} /> Ask Jarvis about {a.name}</button>
+            {a.done.length ? <ul className="jv-agent-log">{a.done.map((d, i) => <li key={i}>{priv ? hideMoney(d) : d}</li>)}</ul> : <p className="jv-hint">Nothing logged for {NICK[a.id as AgentKey] || a.name} yet this week.</p>}
+            <button className="jv-agent-ask" disabled={state === 'boot'} onClick={() => { primeAudio(); setAgentOpen(null); ask(`What has ${NICK[a.id as AgentKey] || a.name} done this week?`) }}><Mic size={14} /> Ask Jarvis about {NICK[a.id as AgentKey] || a.name}</button>
           </div>
           </>
         )

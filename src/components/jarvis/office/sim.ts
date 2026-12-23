@@ -41,14 +41,16 @@ export const rnd = (s: string) => { let h = 2166136261; for (let i = 0; i < s.le
 export function plan(id: AgentKey, t: Date): { act: Act; target?: AgentKey } {
   const m = t.getHours() * 60 + t.getMinutes(), wd = t.getDay(), weekend = wd === 0 || wd === 6
   const day = `${t.getFullYear()}-${t.getMonth()}-${t.getDate()}:${id}:`, r = (k: string) => rnd(day + k)
-  // Kenji watches the sites around the clock (he checks them every hour), Iris runs the nightly exam
-  if (id === 'kenji' && (m < 7 * 60 && m >= 60)) return { act: 'away' }
+  // The crew works around the clock: nobody goes home. Nights are desk work with a coffee run or two,
+  // and Leo and Kenji get a late game of ping pong; Iris runs the nightly exam at her desk.
   if (id === 'iris' && m >= 3 * 60 + 30 && m < 4 * 60 + 30) return { act: 'desk' }
-  if (weekend) return { act: id === 'kenji' ? 'desk' : 'away' }
-  const arrive = 8 * 60 + Math.round(r('in') * 50)
-  const leave = (id === 'leo' ? 19 * 60 + 10 : 17 * 60 + 10) + Math.round(r('out') * 65)
-  if (id !== 'kenji' && (m < arrive || m >= leave)) return { act: 'away' }
-  if (m >= 9 * 60 + 15 && m < 9 * 60 + 30 && (id === 'kenji' || m >= arrive)) return { act: 'standup' }
+  if (m < 7 * 60 || m >= 19 * 60) {
+    const n1 = 21 * 60 + Math.round(r('n1') * 100), n2 = 60 + Math.round(r('n2') * 200)
+    if ((m >= n1 && m < n1 + 9) || (m >= n2 && m < n2 + 9)) return { act: 'coffee' }
+    if (['leo', 'kenji'].includes(id) && m >= 23 * 60 && m < 23 * 60 + 18) return { act: 'games' }
+    return { act: 'desk' }
+  }
+  if (!weekend && m >= 9 * 60 + 15 && m < 9 * 60 + 30) return { act: 'standup' }
   const lunch = (ORDER.indexOf(id) % 2 ? 12 * 60 + 35 : 11 * 60 + 55) + Math.round(r('lunch') * 8)
   if (m >= lunch && m < lunch + 40) return { act: 'lunch' }
   const c1 = 10 * 60 + Math.round(r('c1') * 70), c2 = 14 * 60 + 15 + Math.round(r('c2') * 95)
