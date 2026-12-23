@@ -7,6 +7,8 @@ import { supabase } from '@/lib/supabase'
 import { useAppStore } from '@/lib/store'
 import { primeSpeech, listen, canListen, type ListenHandle } from '@/lib/voice'
 import { IS_TOUCH_DEVICE } from '@/lib/device'
+import Office from '@/components/jarvis/Office'
+import Office3D from '@/components/jarvis/office/Office3D'
 import { recordListen, canRecord, primeRecorder } from '@/lib/record-listen'
 import { listMics, chosenMicId, savedMicId, saveMicId, openMic, type Mic as MicDevice } from '@/lib/mic'
 import { speakJarvis, speakStream, warmQuickLines, stopJarvis, primeAudio, voiceLevel, startWake, resetVoiceProblems, setVoiceEconomy, JARVIS_VOICES, savedJarvisVoice, saveJarvisVoice, VOICE_SPEEDS, savedVoiceSpeed, saveVoiceSpeed, type VoiceSpeed, type WakeHandle, type VoiceProblem } from '@/lib/jarvis-audio'
@@ -244,6 +246,15 @@ export default function Jarvis() {
   const [wakeOn, setWakeOn] = useState(false)
   const [clock, setClock] = useState(new Date())
   const [agentOpen, setAgentOpen] = useState<AgentKey | null>(null)
+  // Office: the team at work in their office. Command: the dashboard panels.
+  const [view, setView] = useState<'office' | 'command'>(() => { try { return localStorage.getItem('gth_jarvis_view') === 'command' ? 'command' : 'office' } catch { return 'office' } })
+  const pickView = (v: 'office' | 'command') => { setView(v); try { localStorage.setItem('gth_jarvis_view', v) } catch { /* private mode */ } }
+  // The office in 3D when the device can draw it; 2D if it can't or runs slow
+  const [officeMode, setOfficeMode] = useState<'2d' | '3d'>(() => {
+    try { const m = localStorage.getItem('gth_office_mode'); if (m === '2d' || m === '3d') return m } catch { /* private mode */ }
+    try { const c = document.createElement('canvas'); return c.getContext('webgl2') || c.getContext('webgl') ? '3d' : '2d' } catch { return '2d' }
+  })
+  const pickOfficeMode = (m: '2d' | '3d') => { setOfficeMode(m); try { localStorage.setItem('gth_office_mode', m) } catch { /* private mode */ } }
   const [menu, setMenu] = useState(false)
   const [needsMic, setNeedsMic] = useState(false)
   const needsMicRef = useRef(false)
@@ -1038,6 +1049,10 @@ export default function Jarvis() {
         </div>
         <div className="jv-clock"><span>{time}</span><em>{date}</em></div>
         <div className="jv-topr">
+          <div className="jv-viewtog" role="tablist" aria-label="Screen">
+            <button role="tab" aria-selected={view === 'office'} className={view === 'office' ? 'is-on' : ''} onClick={() => pickView('office')}>Office</button>
+            <button role="tab" aria-selected={view === 'command'} className={view === 'command' ? 'is-on' : ''} onClick={() => pickView('command')}>Command</button>
+          </div>
           {hud?.weather && <WeatherChip w={hud.weather} open={wxOpen} onToggle={() => { setGameOpen(false); setWxOpen(v => !v) }} />}
           {sports && <GameStrip o={sports} onOpen={() => { setWxOpen(false); setGameOpen(v => !v) }} />}
           <GameDayChips nfl={nfl} ufc={ufc} onOpen={tab => { setWxOpen(false); setGameOpen(false); setBoardTab(b => b === tab ? null : tab) }} />
@@ -1065,7 +1080,7 @@ export default function Jarvis() {
         </div>
       </section>
 
-      <nav className="jv-crew" aria-label="Your AI team">
+      {view === 'command' && <nav className="jv-crew" aria-label="Your AI team">
         <div className="jv-crew-row">
           {(hud?.team || []).map(a => {
             const score = a.growth?.score != null ? Math.max(0, Math.min(100, Math.round(a.growth.score))) : null
@@ -1091,9 +1106,9 @@ export default function Jarvis() {
             <i aria-hidden="true" /><b>{crewNow.name}</b><span key={crewNow.id}>{priv ? hideMoney(crewNow.headline) : crewNow.headline}</span>
           </button>
         )}
-      </nav>
+      </nav>}
 
-      <main className="jv-main">
+      <main className={`jv-main${view === 'office' ? ' is-office' : ''}`}>
         <aside className="jv-col">
           <Panel label="Today" to={() => go('calendar')} meta={hud ? `${hud.events.filter(e => !isRoutine(e.title)).length} on calendar` : ''}>
             {(() => { if (!hud) return null; const pets = hud.events.filter(e => isRoutine(e.title)); const nx = pets.find(e => e.start && new Date(e.start).getTime() > clock.getTime() - 10 * 60000); return nx ? <p className="jv-pets"><b>{timeOf(nx.start, nx.when)}</b><span>{nx.title}<em>{countdown(nx.start!, clock)}</em></span></p> : null })()}
@@ -1140,6 +1155,35 @@ export default function Jarvis() {
         </aside>
 
         <section className="jv-centre">
+          {view === 'office' ? (
+            <div className="jv-office">
+              {officeMode === '3d' ? (
+                <Office3D
+                  team={(hud?.team || []).map(a => ({ id: a.id, name: a.name, role: a.role, count: a.count, headline: a.headline, score: a.growth?.score != null ? Math.round(a.growth.score) : null }))}
+                  now={clock}
+                  live={crewNow ? { id: crewNow.id, text: priv ? hideMoney(crewNow.headline) : crewNow.headline } : null}
+                  status={needsMic ? 'Tap me to turn on voice' : statusLabel}
+                  talking={talkingAbout}
+                  snowing={/snow/i.test(String(hud?.weather?.now?.sky || ''))}
+                  paused={!!agentOpen || view !== 'office'}
+                  onOpen={id => setAgentOpen(id)}
+                  onCore={() => { primeAudio(); if (needsMic) activateVoice(); else pushToTalk() }}
+                  onMode={pickOfficeMode}
+                  onSlow={() => pickOfficeMode('2d')}
+                />
+              ) : <Office
+                team={(hud?.team || []).map(a => ({ id: a.id, name: a.name, role: a.role, count: a.count, headline: a.headline, score: a.growth?.score != null ? Math.round(a.growth.score) : null }))}
+                now={clock}
+                live={crewNow ? { id: crewNow.id, text: priv ? hideMoney(crewNow.headline) : crewNow.headline } : null}
+                status={statusLabel}
+                needsVoice={needsMic}
+                talking={talkingAbout}
+                onOpen={id => setAgentOpen(id)}
+                onCore={() => { primeAudio(); if (needsMic) activateVoice(); else pushToTalk() }}
+                onMode={pickOfficeMode}
+              />}
+            </div>
+          ) : <>
           <div className="jv-reactor-wrap">
             <Reactor state={state} level={level} />
             {!needsMic && <img className="jv-core-logo" src="/icons/gth-white-512.png" alt="" aria-hidden="true" />}
@@ -1152,6 +1196,7 @@ export default function Jarvis() {
           </div>
           <p className="jv-status" aria-live="polite"><Radio size={12} /> {statusLabel}</p>
           <div className="jv-reminder" aria-hidden="true"><em>Daily Reminder</em><b>Good things</b><em>are coming.</em></div>
+          </>}
           <div className="jv-dialog">
             {pic && <div className="jv-pic"><img src={pic.url} alt="Photo for Jarvis" /><span>Ask about this photo</span><button className="jv-icon" aria-label="Remove photo" onClick={() => setPic(null)}><X size={13} /></button></div>}
             {heard && <p className="jv-heard">“{heard.replace(/^["“”']+|["“”']+$/g, '')}”</p>}
