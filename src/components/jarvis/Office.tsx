@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import { LOOKS, type AgentKey } from './AgentAvatar'
-import { W, D, WALL, ORDER, OFF, DEPTH, CORR, HOLO, deskOf, CAFE_SEATS, BOARD_SEATS, spotFor, rnd, plan, exitPath, route, skyAt, SHORT, ACT_LABEL, actLabel, type Pt, type Spot, type Act } from './office/sim'
+import { LOOKS, NICK, type AgentKey } from './AgentAvatar'
+import { IS_TOUCH_DEVICE } from '@/lib/device'
+import { W, D, WALL, ORDER, OFF, DEPTH, CORR, HOLO, deskOf, CAFE_SEATS, BOARD_SEATS, spotFor, rnd, plan, exitPath, route, skyAt, SHORT, ACT_LABEL, actLabel, type Pt, type Spot, type Act, type Job } from './office/sim'
 
 /**
  * The GTH office: an isometric cutaway of the team's floor, drawn in SVG with no images.
@@ -10,14 +11,17 @@ import { W, D, WALL, ORDER, OFF, DEPTH, CORR, HOLO, deskOf, CAFE_SEATS, BOARD_SE
  * Notorious Q.C. walks round reviewing work, and they head home. What's on their desks is real:
  * the live line is their latest real action from the Command Center.
  *
- * Built to stay smooth on a phone: no filters, no blur, nothing large that animates.
+ * Built to stay smooth: no filters, no blur, and nothing in the big drawing animates. Anything that
+ * moves (people walking, Jarvis's rings, work pulses) sits in a second, nearly empty SVG on top.
+ * CSS animations inside the drawing made Chrome split it into 50+ layers and rebuild them all day,
+ * which showed up as flicker (Dec 23, 2026). Keep it at zero.
  */
 
-export type OfficeMate = { id: AgentKey; name: string; role: string; count: number; headline?: string; score?: number | null }
+export type OfficeMate = { id: AgentKey; name: string; role: string; count: number; headline?: string; score?: number | null; job?: Job | null }
 type Props = {
   team: OfficeMate[]
   now: Date
-  live: { id: AgentKey; text: string } | null
+  live: { id: AgentKey; text: string; now: boolean } | null
   status: string
   needsVoice: boolean
   talking: AgentKey[]
@@ -385,7 +389,7 @@ const FrontGlass = memo(function FrontGlass() {
             <polygon points={pts([o.x0, DEPTH, 1.15], [dx, DEPTH, 1.15], [dx, DEPTH, 1.3], [o.x0, DEPTH, 1.3])} fill="#e8f4ff" opacity={0.08} />
             <polygon points={pts([dx + 1.0, DEPTH, 1.15], [o.x1, DEPTH, 1.15], [o.x1, DEPTH, 1.3], [dx + 1.0, DEPTH, 1.3])} fill="#e8f4ff" opacity={0.08} />
             <g transform={onY(dx + 1.12, DEPTH + 0.01, 2.5)}>
-              <text fontSize={9} fontWeight={700} fill="#f0ebe2" letterSpacing={0.3}>{id[0].toUpperCase() + id.slice(1)}</text>
+              <text fontSize={9} fontWeight={700} fill="#f0ebe2" letterSpacing={0.3}>{NICK[id]}</text>
             </g>
           </g>
         )
@@ -395,34 +399,36 @@ const FrontGlass = memo(function FrontGlass() {
 })
 
 // ---------- callouts: architectural labels with live status ----------
-function Callout({ ax, ay, bx, by, w = 118, h = 42, accent, title, right, sub, dot, bar }: { ax: number; ay: number; bx: number; by: number; w?: number; h?: number; accent: string; title: string; right?: string; sub: string; dot: string; bar?: number | null }) {
+function Callout({ ax, ay, bx, by, w = 118, h = 42, accent, title, right, sub, dot, bar, on }: { ax: number; ay: number; bx: number; by: number; w?: number; h?: number; accent: string; title: string; right?: string; sub: string; dot: string; bar?: number | null; on?: boolean }) {
   // the leader runs to the nearest edge of the label
   const end = ay > by + h ? `${ax},${by + h}` : ax < bx ? `${bx},${by + h / 2}` : `${bx + w},${by + h / 2}`
   return (
     <g className="of-callout">
       <polyline points={`${ax},${ay} ${end}`} stroke={accent} strokeWidth={0.8} opacity={0.6} />
       <circle cx={ax} cy={ay} r={2.2} fill={accent} />
-      <rect x={bx} y={by} width={w} height={h} rx={6} fill="#080b10" fillOpacity={0.88} stroke="rgba(255,255,255,0.10)" strokeWidth={1} />
+      <rect x={bx} y={by} width={w} height={h} rx={6} fill="#080b10" fillOpacity={on ? 0.96 : 0.88} stroke={on ? accent : 'rgba(255,255,255,0.10)'} strokeWidth={on ? 1.4 : 1} />
       <rect x={bx} y={by + 7} width={2} height={h - 14} rx={1} fill={accent} />
       <circle cx={bx + 12} cy={by + 13} r={2.6} fill={dot} />
-      <text x={bx + 19} y={by + 16.5} fontSize={10} fontWeight={700} fill="#f3efe8" letterSpacing={0.5}>{title}</text>
+      <text x={bx + 19} y={by + 16.5} fontSize={Math.min(10, (w - 32 - (right ? right.length * 7 : 0)) / (title.length * 0.74))} fontWeight={700} fill="#f3efe8" letterSpacing={0.5}>{title}</text>
       {right && <text x={bx + w - 9} y={by + 16.5} fontSize={10} fontWeight={700} fill={accent} textAnchor="end" style={{ fontVariantNumeric: 'tabular-nums' }}>{right}</text>}
-      <text x={bx + 10} y={by + 29.5} fontSize={8.6} fill="#a6acb6" letterSpacing={0.3}>{sub}</text>
+      <text x={bx + 10} y={by + 29.5} fontSize={Math.min(8.6, (w - 20) / (sub.length * 0.56))} fill={on ? '#ece8e1' : '#a6acb6'} letterSpacing={0.2}>{sub}</text>
       {bar != null && <><rect x={bx + 10} y={by + h - 7} width={w - 20} height={2} rx={1} fill="rgba(255,255,255,0.08)" /><rect x={bx + 10} y={by + h - 7} width={Math.max(2, (w - 20) * Math.min(1, bar / 100))} height={2} rx={1} fill={accent} /></>}
     </g>
   )
 }
 
 // ---------- the live layer ----------
+const VIEW = '-470 -232 1262 842'
 type Sim = { spot: Spot; pos: Pt; path: Pt[] | null; seg: number; flip: boolean }
 
-export default function Office({ team, now, live, status, needsVoice, talking, onOpen: openProp, onCore, onMode }: Props) {
+function Office({ team: crew, now, live, status, needsVoice, talking, onOpen: openProp, onCore, onMode }: Props) {
   const openRef = useRef(openProp); openRef.current = openProp
   const [onOpen] = useState(() => (id: AgentKey) => openRef.current(id))
+  const [demo, setDemo] = useState<number | null>(null)
+  const team = useMemo(() => (demo != null ? crew.map(m => ({ ...m, job: null })) : crew), [crew, demo])
   const present = useMemo(() => new Set(team.map(t => t.id)), [team])
   const byId = useMemo(() => Object.fromEntries(team.map(t => [t.id, t])) as Record<AgentKey, OfficeMate>, [team])
   // "Play a day": the whole day in about 90 seconds, for showing the office off
-  const [demo, setDemo] = useState<number | null>(null)
   const [demoNow, setDemoNow] = useState<Date | null>(null)
   useEffect(() => {
     if (demo == null) { setDemoNow(null); return }
@@ -460,7 +466,9 @@ export default function Office({ team, now, live, status, needsVoice, talking, o
         if (Math.abs(sdx) > 0.001) s.flip = sdx < 0
       }
       const el = walkers.current[id]
-      if (el) { const [x, y] = P(s.pos[0], s.pos[1]); el.setAttribute('transform', `translate(${x.toFixed(1)} ${y.toFixed(1)})`); el.style.opacity = s.pos[1] > 15.2 ? String(Math.max(0, 1 - (s.pos[1] - 15.2) / 1.2)) : '1' }
+      if (el) { const [x, y] = P(s.pos[0], s.pos[1]); el.setAttribute('transform', `translate(${x.toFixed(1)} ${y.toFixed(1)})`); if (s.pos[1] > 15.2) el.setAttribute('opacity', String(Math.max(0, 1 - (s.pos[1] - 15.2) / 1.2))); else el.removeAttribute('opacity') }
+      // legs swing from here, not from CSS (see the note at the top)
+      if (el) { const sw = Math.sin(performance.now() / 67) * 16; el.querySelector('.of-leg-l')?.setAttribute('transform', `rotate(${sw.toFixed(1)} -2.75 -25)`); el.querySelector('.of-leg-r')?.setAttribute('transform', `rotate(${(-sw).toFixed(1)} 2.75 -25)`) }
       const f = flips.current[id]
       if (f) f.setAttribute('transform', s.flip ? 'scale(-1 1)' : '')
     }
@@ -476,11 +484,12 @@ export default function Office({ team, now, live, status, needsVoice, talking, o
   useEffect(() => () => { if (raf.current != null) cancelAnimationFrame(raf.current) }, [])
 
   // where everyone should be right now
+  const jobKey = team.map(m => m.id + (m.job?.state || '')).join()
   const plans = useMemo(() => {
     const out: Partial<Record<AgentKey, { spot: Spot; act: Act; target?: AgentKey }>> = {}
-    for (const id of ORDER) { if (!present.has(id)) continue; const p = plan(id, t); out[id] = { ...p, spot: spotFor(id, p.act, p.target) } }
+    for (const id of ORDER) { if (!present.has(id)) continue; const p = plan(id, t, byId[id]?.job); out[id] = { ...p, spot: spotFor(id, p.act, p.target) } }
     return out
-  }, [minute, present]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [minute, present, jobKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     let started = false
@@ -503,13 +512,14 @@ export default function Office({ team, now, live, status, needsVoice, talking, o
   const people = ORDER.map(id => ({ id, s: sim.current[id], plan: plans[id] })).filter(p => p.s) as { id: AgentKey; s: Sim; plan: { act: Act } }[]
   const seated = people.filter(p => !p.s.path && p.s.spot.zone !== 'out').sort((a, b) => (a.s.pos[0] + a.s.pos[1]) - (b.s.pos[0] + b.s.pos[1]))
   const walking = people.filter(p => p.s.path)
-  const inCount = people.filter(p => p.s.spot.zone !== 'out').length
+  const isDesk = (a?: Act) => a === 'desk' || a === 'work' || a === 'wrap'
+  const onJob = team.filter(m => m.job?.state === 'working').length
   const onBreak = people.filter(p => ['coffee', 'lunch'].includes(p.plan.act)).length
-  const atDesk = people.filter(p => p.plan.act === 'desk' && !p.s.path).length
+  const atDesk = people.filter(p => isDesk(p.plan.act) && !p.s.path).length
   void ver
 
   const cover = (p: { id: AgentKey; s: Sim }) => p.s.spot.cover === 'desk' ? <Desk id={p.s.spot.office!} /> : p.s.spot.cover === 'cafe' ? <CafeTable /> : p.s.spot.cover === 'board' ? <BoardTable /> : null
-  const bubbleFor = live && byId[live.id] ? live : null
+  const bubbleFor = live && byId[live.id] && !(live.now && demo != null) ? live : null
   const bubbleAt = (() => {
     if (!bubbleFor) return null
     const s = sim.current[bubbleFor.id]
@@ -530,7 +540,7 @@ export default function Office({ team, now, live, status, needsVoice, talking, o
           <span>Penthouse · Edmonton · {day} {clock}</span>
         </div>
         <div className="of-stats">
-          <div><b>{inCount}</b><span>In the office</span></div>
+          <div className={onJob ? 'is-live' : ''}><b>{onJob}</b><span>Working now</span></div>
           <div><b>{atDesk}</b><span>At their desks</span></div>
           <div><b>{onBreak}</b><span>On a break</span></div>
           <div><b>{team.reduce((n, m) => n + (m.count || 0), 0)}</b><span>Done this week</span></div>
@@ -538,7 +548,8 @@ export default function Office({ team, now, live, status, needsVoice, talking, o
         </div>
       </div>
       <div className="of-scroll" ref={el => { if (el && !el.dataset.c && el.scrollWidth > el.clientWidth) { el.dataset.c = '1'; el.scrollLeft = (el.scrollWidth - el.clientWidth) * 0.6 } }}>
-        <svg className={`of-svg${sky.dark > 0.3 ? ' is-night' : ''}`} viewBox="-470 -232 1262 842" preserveAspectRatio="xMidYMid meet" role="img" aria-label="The GTH office with the team at work">
+        <div className="of-stack">
+        <svg className={`of-svg${sky.dark > 0.3 ? ' is-night' : ''}`} viewBox={VIEW} preserveAspectRatio="xMidYMid meet" role="img" aria-label="The GTH office with the team at work">
           <defs>
             <linearGradient id="of-sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor={sky.low} /><stop offset="1" stopColor={sky.top} /></linearGradient>
             <radialGradient id="of-pool"><stop offset="0" stopColor="#ffd59a" stopOpacity="0.5" /><stop offset="1" stopColor="#ffd59a" stopOpacity="0" /></radialGradient>
@@ -557,7 +568,7 @@ export default function Office({ team, now, live, status, needsVoice, talking, o
           {/* evening: the room dims, lamps and pendants carry the light */}
           <polygon points={pts([0, D, WALL + 0.1], [-0.25, -0.25, WALL + 0.1], [W, -0.25, WALL + 0.1], [W, 0, -0.4], [W, D, -0.4], [0, D, -0.4])} fill="#03060e" opacity={sky.dark} pointerEvents="none" />
           <g pointerEvents="none" className="of-lights">
-            {ORDER.filter(id => plans[id]?.act === 'desk' || plans[id]?.act === 'review').map(id => { const d = deskOf(id); const [x, y] = P(d.xc, 1.9); return <ellipse key={id} cx={x} cy={y} rx={70} ry={38} fill="url(#of-pool)" opacity={0.35 + sky.dark} /> })}
+            {ORDER.filter(id => isDesk(plans[id]?.act) || plans[id]?.act === 'review').map(id => { const d = deskOf(id); const [x, y] = P(d.xc, 1.9); return <ellipse key={id} cx={x} cy={y} rx={70} ry={38} fill="url(#of-pool)" opacity={0.35 + sky.dark} /> })}
             {[8.9, 10.6, 12.3].map(yy => { const [x, y] = P(3.9, yy); return <ellipse key={yy} cx={x} cy={y} rx={46} ry={24} fill="url(#of-pool)" opacity={0.25 + sky.dark} /> })}
             <ellipse cx={hx} cy={hy} rx={120} ry={66} fill="url(#of-holo-pool)" opacity={0.55 + sky.dark * 0.6} />
           </g>
@@ -574,13 +585,6 @@ export default function Office({ team, now, live, status, needsVoice, talking, o
             <polygon points={pts([HOLO[0] - 0.44, HOLO[1] + 0.44, 0.5], [HOLO[0] + 0.44, HOLO[1] - 0.44, 0.5], [HOLO[0] + 0.5, HOLO[1] - 0.5, 3.4], [HOLO[0] - 0.5, HOLO[1] + 0.5, 3.4])} fill="url(#of-column)" />
             <g className="of-rings">
               <Disc x={HOLO[0]} y={HOLO[1]} z={0.95} r={0.55} fill="none" stroke="#9fd0ff" sw={1} op={0.8} />
-              <ellipse className="of-ring-a" cx={P(HOLO[0], HOLO[1], 1.35)[0]} cy={P(HOLO[0], HOLO[1], 1.35)[1]} rx={1.0 * ISO_RX} ry={1.0 * ISO_RY} fill="none" stroke="#5aaaff" strokeWidth={1.8} strokeDasharray="22 9 3 9" />
-              <ellipse className="of-ring-b" cx={P(HOLO[0], HOLO[1], 1.9)[0]} cy={P(HOLO[0], HOLO[1], 1.9)[1]} rx={0.72 * ISO_RX} ry={0.72 * ISO_RY} fill="none" stroke="#cfe8ff" strokeWidth={1.1} strokeDasharray="3 5" />
-              <ellipse className="of-ring-c" cx={P(HOLO[0], HOLO[1], 2.45)[0]} cy={P(HOLO[0], HOLO[1], 2.45)[1]} rx={0.45 * ISO_RX} ry={0.45 * ISO_RY} fill="none" stroke="#7cc0ff" strokeWidth={1.4} strokeDasharray="10 6" />
-              {[0, 1, 2].map(i => { const z = [1.35, 1.9, 1.35][i], r = [1.0, 0.72, 1.0][i], [cx, cy] = P(HOLO[0], HOLO[1], z), rx = r * ISO_RX, ry = r * ISO_RY; return (
-                <circle key={i} r={i === 1 ? 1.8 : 2.4} fill={i === 1 ? '#ffffff' : '#9fd0ff'}>
-                  <animateMotion dur={`${[7, 5, 11][i]}s`} repeatCount="indefinite" begin={`${-i * 2.3}s`} path={`M ${cx - rx} ${cy} A ${rx} ${ry} 0 1 0 ${cx + rx} ${cy} A ${rx} ${ry} 0 1 0 ${cx - rx} ${cy}`} />
-                </circle>) })}
             </g>
             <g className="of-core" transform={`translate(${P(HOLO[0], HOLO[1], 1.65)[0]} ${P(HOLO[0], HOLO[1], 1.65)[1]})`}>
               <circle r={34} fill="url(#of-halo)" opacity={0.55} />
@@ -592,7 +596,7 @@ export default function Office({ team, now, live, status, needsVoice, talking, o
           {/* the team */}
           {seated.map(p => {
             const [x, y] = P(p.s.pos[0], p.s.pos[1])
-            const working = p.plan.act === 'desk' && p.s.spot.cover === 'desk'
+            const working = isDesk(p.plan.act) && p.s.spot.cover === 'desk'
             return (
               <g key={p.id} className={`of-mate${talking.includes(p.id) ? ' is-talked' : ''}`} onClick={() => onOpen(p.id)} style={{ ['--ag' as any]: LOOKS[p.id].accent }}>
                 <g transform={`translate(${x.toFixed(1)} ${y.toFixed(1)})`}>
@@ -605,6 +609,42 @@ export default function Office({ team, now, live, status, needsVoice, talking, o
               </g>
             )
           })}
+          <g pointerEvents="none" className="of-ceiling">
+            <polyline points={pts([1.2, CORR, WALL - 0.05], [24.8, CORR, WALL - 0.05])} stroke="#e8f4ff" strokeWidth={5} opacity={0.07} />
+            <polyline points={pts([1.2, CORR, WALL - 0.05], [24.8, CORR, WALL - 0.05])} stroke="#f4faff" strokeWidth={1.1} opacity={0.4} />
+            <Disc x={HOLO[0]} y={HOLO[1]} z={WALL} r={2.25} fill="none" stroke="#e8f4ff" sw={6} op={0.06} />
+            <Disc x={HOLO[0]} y={HOLO[1]} z={WALL} r={2.25} fill="none" stroke="#f4faff" sw={1.3} op={0.8} />
+            {[[HOLO[0] - 2.2, HOLO[1]], [HOLO[0] + 2.2, HOLO[1]]].map(([x, y], i) => <polyline key={i} points={pts([x, y, WALL + 0.3], [x, y, WALL])} stroke="#9aa3ad" strokeWidth={0.5} opacity={0.5} />)}
+          </g>
+
+
+          <FrontGlass />
+
+          {/* who's where, labelled like an architect's drawing */}
+          <g className="of-callouts">
+            {ORDER.filter(id => byId[id]).map(id => {
+              const o = OFF[id], [ax, ay] = P((o.x0 + o.x1) / 2, 0.12, WALL + 0.14), w = 132, h = 42
+              const s0 = sim.current[id], act = plans[id]?.act || 'away'
+              const [lbl, dot] = s0?.path ? ['On the move', '#ffffff'] : actLabel(act, t)
+              const m = byId[id]
+              return <g key={id} onClick={() => onOpen(id)} style={{ cursor: 'pointer' }}><Callout ax={ax} ay={ay} bx={Math.min(668, ax - 14)} by={ay - 30 - h} w={w} h={h} accent={LOOKS[id].accent} title={m.name.toUpperCase()} right={m.count ? String(m.count) : undefined} sub={m.job ? (m.job.state === 'working' ? (m.job.client === 'GTH' ? 'On a job for GTH' : `On ${m.job.client}`) : `Finished, ${m.job.client}`) : `${SHORT[id]} · ${lbl}`} on={m.job?.state === 'working'} dot={dot} bar={m.score ?? null} /></g>
+            })}
+            {(() => { const [ax, ay] = P(0.12, 10.6, WALL + 0.14); const n = people.filter(p => ['lunch', 'coffee'].includes(p.plan.act) && !p.s.path).length; return <Callout ax={ax} ay={ay} bx={ax - 14} by={ay - 72} accent="#e7c78f" title="CAFÉ" sub={n ? `${n} on a break` : 'Espresso bar · open'} dot={n ? '#f5c451' : '#5b6270'} /> })()}
+            {(() => { const [ax, ay] = P(W, 11.2, 3.0); const n = people.filter(p => p.plan.act === 'meet' && !p.s.path).length; return <Callout ax={ax} ay={ay} bx={ax + 18} by={ay - 21} accent="#e7c78f" title="BOARDROOM" sub={n ? `In session · ${n}` : 'Client review 3:30'} dot={n ? '#7cc0ff' : '#5b6270'} /> })()}
+            {(() => { const [ax, ay] = P(HOLO[0] - 0.55, HOLO[1] + 0.55, 1.9); return <Callout ax={ax} ay={ay} bx={ax - 170} by={ay - 21} w={128} accent="#7cc0ff" title="JARVIS" sub={status.length > 26 ? status.slice(0, 25) + '…' : status} dot="#7cc0ff" /> })()}
+          </g>
+
+        </svg>
+        <svg className="of-over" viewBox={VIEW} preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+          {!IS_TOUCH_DEVICE && <g className={`of-holo ${holoState}`} pointerEvents="none">
+              <ellipse className="of-ring-a" cx={P(HOLO[0], HOLO[1], 1.35)[0]} cy={P(HOLO[0], HOLO[1], 1.35)[1]} rx={1.0 * ISO_RX} ry={1.0 * ISO_RY} fill="none" stroke="#5aaaff" strokeWidth={1.8} strokeDasharray="22 9 3 9" />
+              <ellipse className="of-ring-b" cx={P(HOLO[0], HOLO[1], 1.9)[0]} cy={P(HOLO[0], HOLO[1], 1.9)[1]} rx={0.72 * ISO_RX} ry={0.72 * ISO_RY} fill="none" stroke="#cfe8ff" strokeWidth={1.1} strokeDasharray="3 5" />
+              <ellipse className="of-ring-c" cx={P(HOLO[0], HOLO[1], 2.45)[0]} cy={P(HOLO[0], HOLO[1], 2.45)[1]} rx={0.45 * ISO_RX} ry={0.45 * ISO_RY} fill="none" stroke="#7cc0ff" strokeWidth={1.4} strokeDasharray="10 6" />
+              {[0, 1, 2].map(i => { const z = [1.35, 1.9, 1.35][i], r = [1.0, 0.72, 1.0][i], [cx, cy] = P(HOLO[0], HOLO[1], z), rx = r * ISO_RX, ry = r * ISO_RY; return (
+                <circle key={i} r={i === 1 ? 1.8 : 2.4} fill={i === 1 ? '#ffffff' : '#9fd0ff'}>
+                  <animateMotion dur={`${[7, 5, 11][i]}s`} repeatCount="indefinite" begin={`${-i * 2.3}s`} path={`M ${cx - rx} ${cy} A ${rx} ${ry} 0 1 0 ${cx + rx} ${cy} A ${rx} ${ry} 0 1 0 ${cx - rx} ${cy}`} />
+                </circle>) })}
+          </g>}
           {walking.map(p => {
             const [x, y] = P(p.s.pos[0], p.s.pos[1])
             return (
@@ -615,16 +655,8 @@ export default function Office({ team, now, live, status, needsVoice, talking, o
               </g>
             )
           })}
-          <g pointerEvents="none" className="of-ceiling">
-            <polyline points={pts([1.2, CORR, WALL - 0.05], [24.8, CORR, WALL - 0.05])} stroke="#e8f4ff" strokeWidth={5} opacity={0.07} />
-            <polyline points={pts([1.2, CORR, WALL - 0.05], [24.8, CORR, WALL - 0.05])} stroke="#f4faff" strokeWidth={1.1} opacity={0.4} />
-            <Disc x={HOLO[0]} y={HOLO[1]} z={WALL} r={2.25} fill="none" stroke="#e8f4ff" sw={6} op={0.06} />
-            <Disc x={HOLO[0]} y={HOLO[1]} z={WALL} r={2.25} fill="none" stroke="#f4faff" sw={1.3} op={0.8} />
-            {[[HOLO[0] - 2.2, HOLO[1]], [HOLO[0] + 2.2, HOLO[1]]].map(([x, y], i) => <polyline key={i} points={pts([x, y, WALL + 0.3], [x, y, WALL])} stroke="#9aa3ad" strokeWidth={0.5} opacity={0.5} />)}
-          </g>
-          {/* work flowing to Jarvis: a pulse leaves each busy desk every few seconds */}
-          <g pointerEvents="none" className="of-flow">
-            {ORDER.filter(id => plans[id]?.act === 'desk' && sim.current[id] && !sim.current[id]!.path).map((id, i) => {
+          {!IS_TOUCH_DEVICE && <g pointerEvents="none" className="of-flow">
+            {ORDER.filter(id => plans[id]?.act === 'work' && sim.current[id] && !sim.current[id]!.path).map((id, i) => {
               const o = OFF[id], [ax, ay] = P(o.x0 + 0.85, DEPTH + 0.3, 0.9), [bx, by] = P(o.x0 + 0.85, CORR + 0.2, 1.2), [cx, cy] = P(HOLO[0], HOLO[1], 1.65)
               const path = `M ${ax.toFixed(1)} ${ay.toFixed(1)} Q ${bx.toFixed(1)} ${by.toFixed(1)} ${cx.toFixed(1)} ${cy.toFixed(1)}`, dur = 7 + (i % 3) * 2.2
               return (
@@ -636,23 +668,7 @@ export default function Office({ team, now, live, status, needsVoice, talking, o
                 </g>
               )
             })}
-          </g>
-          <FrontGlass />
-
-          {/* who's where, labelled like an architect's drawing */}
-          <g className="of-callouts">
-            {ORDER.filter(id => byId[id]).map(id => {
-              const o = OFF[id], [ax, ay] = P((o.x0 + o.x1) / 2, 0.12, WALL + 0.14), w = 118, h = 42
-              const s0 = sim.current[id], act = plans[id]?.act || 'away'
-              const [lbl, dot] = s0?.path ? ['On the move', '#ffffff'] : actLabel(act, t)
-              const m = byId[id]
-              return <g key={id} onClick={() => onOpen(id)} style={{ cursor: 'pointer' }}><Callout ax={ax} ay={ay} bx={Math.min(668, ax - 14)} by={ay - 30 - h} w={w} h={h} accent={LOOKS[id].accent} title={m.name.toUpperCase()} right={m.count ? String(m.count) : undefined} sub={`${SHORT[id]} · ${lbl}`} dot={dot} bar={m.score ?? null} /></g>
-            })}
-            {(() => { const [ax, ay] = P(0.12, 10.6, WALL + 0.14); const n = people.filter(p => ['lunch', 'coffee'].includes(p.plan.act) && !p.s.path).length; return <Callout ax={ax} ay={ay} bx={ax - 14} by={ay - 72} accent="#e7c78f" title="CAFÉ" sub={n ? `${n} on a break` : 'Espresso bar · open'} dot={n ? '#f5c451' : '#5b6270'} /> })()}
-            {(() => { const [ax, ay] = P(W, 11.2, 3.0); const n = people.filter(p => p.plan.act === 'meet' && !p.s.path).length; return <Callout ax={ax} ay={ay} bx={ax + 18} by={ay - 21} accent="#e7c78f" title="BOARDROOM" sub={n ? `In session · ${n}` : 'Client review 3:30'} dot={n ? '#7cc0ff' : '#5b6270'} /> })()}
-            {(() => { const [ax, ay] = P(HOLO[0] - 0.55, HOLO[1] + 0.55, 1.9); return <Callout ax={ax} ay={ay} bx={ax - 170} by={ay - 21} w={128} accent="#7cc0ff" title="JARVIS" sub={status.length > 26 ? status.slice(0, 25) + '…' : status} dot="#7cc0ff" /> })()}
-          </g>
-
+          </g>}
           {/* their latest real work */}
           {bubbleFor && bubbleAt && (() => {
             const txt = bubbleFor.text.length > 58 ? bubbleFor.text.slice(0, 56) + '…' : bubbleFor.text
@@ -671,8 +687,12 @@ export default function Office({ team, now, live, status, needsVoice, talking, o
             )
           })()}
         </svg>
+        </div>
       </div>
       {onMode && <div className="of-mode"><button type="button" onClick={() => onMode('3d')}>3D</button><button className="is-on" type="button">2D</button></div>}
     </div>
   )
 }
+
+// Jarvis redraws every second for the clock; the office only when something in it changed
+export default memo(Office)

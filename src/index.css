@@ -5420,27 +5420,13 @@ button.brf-goal:hover { border-color: var(--color-border-hard); }
 .of-ring-c { animation: of-dash 4s linear infinite; }
 .of-callout text { font-family: var(--font-sans), system-ui, sans-serif; }
 .of-callouts > g:hover rect:first-of-type { stroke: rgba(255,255,255,.3); }
-.of-led { animation: of-blink 1.8s steps(2) infinite; }
-.of-led.is-slow { animation-duration: 3.1s; }
-@keyframes of-blink { 50% { opacity: .25 } }
-.of-p.is-walk .of-leg { transform-box: fill-box; transform-origin: 50% 0; animation: of-step .42s ease-in-out infinite alternate; }
-.of-p.is-walk .of-leg-r { animation-direction: alternate-reverse; }
-@keyframes of-step { from { transform: rotate(16deg) } to { transform: rotate(-16deg) } }
-.of-p.is-walk .of-body { animation: of-bob .21s ease-in-out infinite alternate; }
-@keyframes of-bob { to { transform: translateY(-1.2px) } }
-.of-p.is-typing .of-arm { animation: of-type .5s ease-in-out infinite alternate; }
-.of-p.is-typing .of-arm-r { animation-delay: .25s; }
-@keyframes of-type { to { transform: translateY(-1.4px) } }
 .of-mate.is-talked .of-p > ellipse { fill: var(--ag); opacity: .55; }
 .of-ring-a { animation: of-dash 9s linear infinite; }
 .of-ring-b { animation: of-dash 5s linear infinite reverse; }
 @keyframes of-dash { to { stroke-dashoffset: -240 } }
-.of-core { transition: opacity .3s; }
 .of-holo.is-listening .of-ring-a, .of-holo.is-speaking .of-ring-a { stroke: #9fd0ff; animation-duration: 3s; }
 .of-holo.is-thinking .of-ring-a { animation-duration: 1.6s; }
-.of-holo.is-speaking .of-core image { animation: of-pulse .6s ease-in-out infinite alternate; transform-box: fill-box; transform-origin: center; }
-@keyframes of-pulse { to { transform: scale(1.12) } }
-.of-bubble { animation: of-pop .45s cubic-bezier(.22,1,.36,1) both; }
+.of-bubble { pointer-events: auto; }
 @keyframes of-pop { from { opacity: 0; transform: translateY(6px) } }
 
 /* Office view on the Jarvis screen: the office takes the stage */
@@ -5457,7 +5443,7 @@ button.brf-goal:hover { border-color: var(--color-border-hard); }
   .jv-main.is-office .jv-office { height: auto; }
   .of-scroll { overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
   .of-scroll::-webkit-scrollbar { display: none; }
-  .of-svg { width: 860px; max-width: none; height: auto; }
+  .of-svg { height: auto; }
   .of-hud { position: static; padding: 0 2px 10px; flex-direction: column; align-items: stretch; gap: 10px; }
   .of-stats { justify-content: space-between; padding-left: 10px; }
   .of-stats > div { margin-right: 0; padding-right: 8px; }
@@ -5468,7 +5454,7 @@ button.brf-goal:hover { border-color: var(--color-border-hard); }
   .of-stats b { font-size: 15px; }
   .of-stats span { font-size: 8px; letter-spacing: .1em; }
 }
-.jv.is-touch .of-p.is-typing .of-arm, .jv.has-sheet .of * { animation-play-state: paused; }
+.jv.has-sheet .of * { animation-play-state: paused; }
 .is-night .of-spill { opacity: .25; }
 .of-svg.is-night .of-front { opacity: .45; }
 @media (max-width: 480px) { .jv-brand-t { display: none; } .jv-viewtog button { padding: 0 10px; } }
@@ -5484,7 +5470,7 @@ button.brf-goal:hover { border-color: var(--color-border-hard); }
 .o3-loading i { width: 44px; height: 44px; border-radius: 50%; border: 1px solid rgba(124,192,255,.2); border-top-color: #7cc0ff; animation: o3-spin 1s linear infinite; }
 @keyframes o3-spin { to { transform: rotate(360deg) } }
 .o3-anchor { pointer-events: none; }
-.o3-tag { transform: translateY(calc(var(--lift, 0px) * -1)); transition: transform .35s ease; }
+.o3-tag { transform: translateY(calc(var(--lift, 0px) * -1)); }
 .o3-tag { position: relative; display: grid; grid-template-columns: auto 1fr auto; align-items: center; column-gap: 6px; min-width: 78px; padding: 6px 10px 7px 10px; border: 1px solid rgba(255,255,255,.10); border-left: 2px solid var(--ag, #c9a66b); border-radius: 7px; background: rgba(7,9,13,.86); color: #f3efe8; font-size: 10px; line-height: 1.25; white-space: nowrap; cursor: pointer; transform-origin: 50% 100%; transition: border-color .2s, background .2s; }
 .o3-tag::after { content: ''; position: absolute; left: 50%; top: 100%; width: 1px; height: calc(26px + var(--lift, 0px)); background: linear-gradient(var(--ag, #c9a66b), transparent); opacity: .7; }
 .o3-tag:hover { background: rgba(14,18,26,.95); border-color: rgba(255,255,255,.25); }
@@ -5516,7 +5502,8 @@ button.brf-goal:hover { border-color: var(--color-border-hard); }
   .of-mode { left: 12px; bottom: 12px; }
   .o3-stage .of-mode { bottom: auto; top: 12px; left: auto; right: 12px; }
 }
-.of.is-3d .o3-stage { min-height: clamp(420px, calc(100dvh - 300px), 980px); }
+/* svh, not dvh: dvh changes as a phone's address bar slides, which resized (and blanked) the 3D canvas */
+.of.is-3d .o3-stage { min-height: clamp(420px, calc(100svh - 300px), 980px); }
 
 /* 3D office, luxe pass: HUD along the bottom, the team panel on the right */
 .of.is-3d .of-hud { inset: auto 22px 18px 22px; align-items: flex-end; }
@@ -5581,3 +5568,41 @@ button.brf-goal:hover { border-color: var(--color-border-hard); }
 .o3-tag.is-pet::after { height: 10px; }
 .o3-tag.is-pet.is-opie { --ag: #c9ccd2; }
 .o3-tag.is-pet.is-opie i { background: #c9ccd2; }
+
+/* ── The office shows real work, and nothing behind it moves (Dec 23, 2026) ── */
+.of-stack { position: relative; width: 100%; height: 100%; }
+.of-over { position: absolute; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none; }
+/* the app-wide fade on everything turned each change of light into a stack of animated layers */
+.of-svg *, .of-over * { transition: none !important; }
+.of-over text { font-family: var(--font-sans), system-ui, sans-serif; }
+.of-over .of-mate { pointer-events: auto; }
+/* the breathing glow and the slow sweep are full-screen layers: off while the office covers them */
+.jv.is-office .jv-wall::after { display: none; }
+.jv.is-office .jv-wall::before { animation: none; }
+.jv.is-touch .of-title em i, .jv.is-touch .jv-ticker b::before, .jv.is-touch .o3-bubble.is-in { animation: none; }
+.of-stats .of-play { flex: none; white-space: nowrap; }
+.of-stats .is-live b { color: #5ee0a0; }
+.o3-tag.is-working { border-color: color-mix(in srgb, var(--ag) 55%, transparent); border-left-color: var(--ag); background: rgba(10,13,19,.96); }
+.o3-tag.is-working i { background: #5ee0a0; box-shadow: 0 0 0 3px rgba(94,224,160,.18); }
+.o3-tag span.is-job { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-width: 176px; margin-top: 4px; font-size: 10px; line-height: 1.35; color: #d9d5cd; letter-spacing: 0; white-space: normal; text-align: left; }
+.o3-tag span.is-job strong { font-weight: 700; color: #fff; }
+.o3-tag small { grid-column: 1 / -1; margin-top: 3px; font-size: 9px; font-weight: 600; letter-spacing: .02em; color: #9aa1ab; text-align: left; }
+.o3-tag.is-working small { color: #5ee0a0; }
+.o3-live em { flex: none; font-style: normal; font-size: 9px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #8b919b; }
+.o3-row-now.is-job { -webkit-line-clamp: 3; }
+.o3-row-now.is-job small.is-past { color: #9aa1ab !important; }
+.o3-row-now.is-job small { display: block; font-size: 10.5px; font-weight: 600; color: #5ee0a0; }
+.jv-agent-now { margin: 16px 0 4px; }
+.jv-agent-now ul { display: grid; gap: 8px; margin: 8px 0 0; padding: 0; list-style: none; }
+.jv-agent-now li { display: grid; gap: 2px; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(255,255,255,.08); background: rgba(255,255,255,.03); }
+.jv-agent-now li.is-on { border-color: color-mix(in srgb, var(--ag) 50%, transparent); }
+.jv-agent-now b { font-size: 13px; font-weight: 700; color: #f4efe6; }
+.jv-agent-now span { font-size: 12.5px; line-height: 1.45; color: #dcd7ce; }
+.jv-agent-now em { font-style: normal; font-size: 11px; color: #9aa1ab; }
+.jv-agent-now li.is-on em { color: #5ee0a0; }
+@media (max-width: 860px) {
+  .of-stack { width: 860px; height: auto; }
+  .o3-tag.is-working span.is-job, .o3-tag.is-done span.is-job { display: -webkit-box; -webkit-line-clamp: 1; max-width: 116px; margin-top: 2px; font-size: 9px; }
+  .o3-tag.is-working span.is-job strong { display: inline; margin-right: 4px; }
+  .o3-tag small { display: none; }
+}

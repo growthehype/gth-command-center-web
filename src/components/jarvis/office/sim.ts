@@ -19,14 +19,19 @@ export const deskOf = (id: AgentKey) => { const o = OFF[id]; const xc = (o.x0 + 
 
 export type Zone = 'office' | 'cafe' | 'atrium' | 'board' | 'games' | 'out'
 export type Spot = { key: string; x: number; y: number; zone: Zone; office?: AgentKey; pose: 'sit' | 'stand'; facing: 'front' | 'back'; cover?: 'desk' | 'cafe' | 'board' }
-export type Act = 'away' | 'desk' | 'standup' | 'coffee' | 'lunch' | 'review' | 'meet' | 'games'
+export type Act = 'away' | 'work' | 'wrap' | 'desk' | 'standup' | 'coffee' | 'lunch' | 'review' | 'meet' | 'games'
+
+/** A real job from the Command Center: a Claude chat's running work clock, a lead search, a review. */
+export type Job = { state: 'working' | 'done'; client: string; text: string; mins: number; more: number }
+export const jobAge = (j: Job) => (j.mins < 1 ? 'just now' : j.mins < 60 ? `${j.mins} min` : `${Math.floor(j.mins / 60)} h${j.mins % 60 ? ` ${j.mins % 60} min` : ''}`)
+export const jobLine = (j: Job) => (j.client === 'GTH' ? j.text : `${j.client}: ${j.text}`)
 
 export const CAFE_SEATS: Pt[] = [[2.72, 8.6], [2.72, 9.85], [2.72, 11.1], [2.72, 12.35], [5.08, 8.6], [5.08, 9.85], [5.08, 11.1], [5.08, 12.35]]
 export const BOARD_SEATS: Pt[] = [[21.6, 10.15], [22.85, 10.15], [24.1, 10.15], [21.6, 12.45], [22.85, 12.45], [24.1, 12.45]]
 
 export function spotFor(id: AgentKey, act: Act, target?: AgentKey): Spot {
   const k = ORDER.indexOf(id)
-  if (act === 'desk') { const d = deskOf(id); return { key: `desk:${id}`, x: d.xc, y: 2.25, zone: 'office', office: id, pose: 'sit', facing: 'back', cover: 'desk' } }
+  if (act === 'desk' || act === 'work' || act === 'wrap') { const d = deskOf(id); return { key: `desk:${id}`, x: d.xc, y: 2.25, zone: 'office', office: id, pose: 'sit', facing: 'back', cover: 'desk' } }
   if (act === 'lunch') { const [x, y] = CAFE_SEATS[k]; const far = x < 4; return { key: `cafe:${k}`, x, y, zone: 'cafe', pose: 'sit', facing: far ? 'front' : 'back', cover: far ? 'cafe' : undefined } }
   if (act === 'coffee') return { key: `coffee:${k}`, x: 1.3 + (k % 2) * 0.55, y: 7.55 + k * 0.42, zone: 'cafe', pose: 'stand', facing: 'back' }
   if (act === 'standup') { const a = (k / 8) * Math.PI * 2 + 0.3, x = HOLO[0] + Math.cos(a) * 1.65, y = HOLO[1] + Math.sin(a) * 1.65; return { key: `standup:${k}`, x, y, zone: 'atrium', pose: 'stand', facing: x + y > HOLO[0] + HOLO[1] ? 'back' : 'front' } }
@@ -44,7 +49,9 @@ export type Meal = keyof typeof MEALS
 export function mealAt(t: Date): Meal { const m = t.getHours() * 60 + t.getMinutes(); return m < 10 * 60 ? 'breakfast' : m < 16 * 60 ? 'lunch' : 'dinner' }
 /** Status label for an activity; a meal is named for the time of day. */
 export function actLabel(act: Act, t: Date): [string, string] { if (act === 'lunch') { const n = mealAt(t); return [n[0].toUpperCase() + n.slice(1), '#f5c451'] } return ACT_LABEL[act] }
-export function plan(id: AgentKey, t: Date): { act: Act; target?: AgentKey } {
+export function plan(id: AgentKey, t: Date, job?: Job | null): { act: Act; target?: AgentKey } {
+  // real work comes first: anyone on a job is at their desk doing it, whatever the clock says
+  if (job) return { act: job.state === 'working' ? 'work' : 'wrap' }
   const m = t.getHours() * 60 + t.getMinutes(), wd = t.getDay(), weekend = wd === 0 || wd === 6
   const day = `${t.getFullYear()}-${t.getMonth()}-${t.getDate()}:${id}:`, r = (k: string) => rnd(day + k)
   // The crew works around the clock: nobody goes home. Nights are desk work with a coffee run or two,
@@ -106,6 +113,6 @@ export function skyAt(h: number) {
 
 export const SHORT: Record<AgentKey, string> = { fatima: 'Assistant', amara: 'Finance', carlos: 'Creative', leo: 'Growth', nia: 'Comms', kenji: 'Tech', zara: 'Accounts', iris: 'Quality' }
 export const ACT_LABEL: Record<Act, [string, string]> = {
-  desk: ['At desk', '#5ee0a0'], standup: ['Stand-up', '#7cc0ff'], coffee: ['Coffee', '#f5c451'], lunch: ['Lunch', '#f5c451'],
+  work: ['Working now', '#5ee0a0'], wrap: ['Just finished', '#9fd0ff'], desk: ['At desk', '#8b919b'], standup: ['Stand-up', '#7cc0ff'], coffee: ['Coffee', '#f5c451'], lunch: ['Lunch', '#f5c451'],
   review: ['Reviewing work', '#b892ff'], games: ['Ping pong', '#ff7a59'], meet: ['In a meeting', '#7cc0ff'], away: ['Out of office', '#5b6270'],
 }
