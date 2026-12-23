@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "GTH Gmail Font",
+  "version": "1.0.0",
+  "description": "Writes every Gmail email in Calibri 11, the Grow The Hype standard. Runs only on Gmail, asks for no permissions and sends nothing anywhere.",
+  "icons": { "128": "icon.png" },
+  "content_scripts": [
+    { "matches": ["https://mail.google.com/*"], "js": ["font.js"], "all_frames": true, "run_at": "document_idle" }
+  ]
+}

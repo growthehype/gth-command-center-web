@@ -631,7 +631,7 @@ export async function sendEmail(params: {
   const ST = 'font-family:Calibri,Carlito,Helvetica,sans-serif;font-size:11pt;color:rgb(0,0,0)'
   const htmlBody = `<div dir="ltr"><div>${params.body.replace(/\r/g, '').replace(/\n+$/, '').split('\n').map(l => `<div class="gmail_default" style="${ST}">${l.trim() ? l : '<br>'}</div>`).join('')}</div></div>`
 
-  const gthSignature = buildEmailSignature()
+  const gthSignature = await gmailSignature(token)
 
   const headers = [
     `To: ${params.to}`,
@@ -705,7 +705,7 @@ export async function sendEmailWithAttachment(params: {
   const ST = 'font-family:Calibri,Carlito,Helvetica,sans-serif;font-size:11pt;color:rgb(0,0,0)'
   const htmlBody = `<div dir="ltr"><div>${params.body.replace(/\r/g, '').replace(/\n+$/, '').split('\n').map(l => `<div class="gmail_default" style="${ST}">${l.trim() ? l : '<br>'}</div>`).join('')}</div></div>`
 
-  const gthSignature = buildEmailSignature()
+  const gthSignature = await gmailSignature(token)
 
   const mimeMessage = [
     `Content-Type: multipart/mixed; boundary="${boundary}"`,
@@ -856,6 +856,19 @@ export async function searchDriveFiles(query: string): Promise<DriveFile[]> {
 // dynamically from the signed-in tenant's settings (synced to localStorage via
 // email-sig-cache.ts). If a tenant hasn't filled out their signature fields,
 // we send NO signature rather than the wrong one.
+/** The signed-in account's own signature as set in Gmail, the same one the agents' emails use (gmail-server.ts). Falls back to the built-in one. */
+async function gmailSignature(token: string): Promise<string> {
+  try {
+    const r = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/settings/sendAs', { headers: { Authorization: `Bearer ${token}` } })
+    const all: { isDefault?: boolean; isPrimary?: boolean; signature?: string }[] = r.ok ? (await r.json()).sendAs || [] : []
+    const sig = all.find(x => x.isDefault)?.signature || all.find(x => x.isPrimary)?.signature
+    // Plain ASCII with short lines, so it survives the 7bit part of an email with an attachment
+    const safe = sig?.replace(/[\u0080-\u{10FFFF}]/gu, c => `&#${c.codePointAt(0)};`).replace(/></g, '>\n<')
+    if (safe) return `<br><br><div class="gmail_signature">${safe}</div>`
+  } catch { /* use the built-in signature */ }
+  return buildEmailSignature()
+}
+
 function buildEmailSignature(): string {
   let cache: any = null
   try {
