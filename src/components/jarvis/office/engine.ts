@@ -144,6 +144,23 @@ function dappleTex() {
   for (let i = 0; i < 40; i++) { g.fillStyle = `rgba(${170 + rnd('dv' + i) * 40},${174 + rnd('dv' + i) * 40},${180 + rnd('dv' + i) * 40},${0.55 + rnd('da' + i) * 0.4})`; g.beginPath(); const x = rnd('dx' + i) * 256, y = rnd('dy' + i) * 256, r = 4 + rnd('dr' + i) * 16; g.ellipse(x, y, r, r * (0.5 + rnd('de' + i) * 0.7), rnd('dang' + i) * 3, 0, 7); g.fill() }
   return tex(c, [1, 1])
 }
+// fluted oak: warm vertical ribs with soft shading between them
+function flutedOak() {
+  const [c, g] = canvas(256, 256)
+  for (let x = 0; x < 256; x += 8) { const gr = g.createLinearGradient(x, 0, x + 8, 0); gr.addColorStop(0, '#8a5d36'); gr.addColorStop(0.5, '#d6a46c'); gr.addColorStop(1, '#8a5d36'); g.fillStyle = gr; g.fillRect(x, 0, 8, 256) }
+  g.globalAlpha = 0.18; for (let i = 0; i < 60; i++) { g.strokeStyle = rnd('fo' + i) > 0.5 ? '#5a3a20' : '#f0c890'; g.lineWidth = 1; g.beginPath(); const x = rnd('fx' + i) * 256; g.moveTo(x, 0); g.lineTo(x + (rnd('fd' + i) - 0.5) * 6, 256); g.stroke() } g.globalAlpha = 1
+  return tex(c, [6, 1])
+}
+// a calm dark dashboard for the pod screens, tinted with the agent's colour
+function screenTex(accent: string) {
+  const [c, g] = canvas(512, 160)
+  g.fillStyle = '#0a0d14'; g.fillRect(0, 0, 512, 160)
+  g.fillStyle = accent; g.globalAlpha = 0.9; g.fillRect(18, 18, 90, 6); g.globalAlpha = 0.35
+  for (let r = 0; r < 6; r++) g.fillRect(18, 40 + r * 18, 120 + rnd('sl' + accent + r) * 140, 5)
+  g.globalAlpha = 0.85; for (let b = 0; b < 9; b++) { const h = 20 + rnd('sb' + accent + b) * 70; g.fillRect(320 + b * 18, 140 - h, 11, h) }
+  g.globalAlpha = 0.5; g.strokeStyle = accent; g.lineWidth = 2; g.beginPath(); for (let k = 0; k < 10; k++) g.lineTo(300 + k * 20, 60 - rnd('sp' + accent + k) * 40); g.stroke()
+  const t = tex(c); return t
+}
 function chevronless() {
   const [c, g] = canvas(512, 512)
   g.fillStyle = '#6b4530'; g.fillRect(0, 0, 512, 512)
@@ -365,7 +382,7 @@ export class OfficeEngine {
     const pts: THREE.Vector3[] = []; for (const x of [0, W]) for (const y of [0, D]) for (const z of [0, WALL]) pts.push(V(x, y, z))
     const centre = V(W / 2, D / 2, WALL * 0.3), theta = THREE.MathUtils.degToRad(tall ? 22 : 90)
     let best = { score: -1, dist: 30, pos: new THREE.Vector3(), target: centre.clone() }
-    const [p0, p1] = tall ? [36, 54] : [34, 56]
+    const [p0, p1] = tall ? [32, 46] : [30, 42] // high enough to see into the office pods
     for (let deg = p0; deg <= p1; deg += 1) {
       const phi = THREE.MathUtils.degToRad(deg)
       const back = new THREE.Vector3(Math.sin(phi) * Math.cos(theta), Math.cos(phi), Math.sin(phi) * Math.sin(theta)), fwd = back.clone().negate()
@@ -382,7 +399,7 @@ export class OfficeEngine {
         side.addScaledVector(right, ((b.x0 + b.x1) / 2) * z * ta).addScaledVector(up, ((b.y0 + b.y1) / 2) * z * tf)
       }
       cam = centre.clone().addScaledVector(back, centre.clone().sub(cam).dot(fwd)).add(side)
-      const b = box(cam), score = ((b.x1 - b.x0) / 2) * ((b.y1 - b.y0) / 2) - Math.abs(deg - (tall ? 44 : 48)) * 0.004
+      const b = box(cam), score = ((b.x1 - b.x0) / 2) * ((b.y1 - b.y0) / 2) - Math.abs(deg - (tall ? 40 : 37)) * 0.004
       if (score > best.score) { const z = centre.clone().sub(cam).dot(fwd); best = { score, dist: z, pos: cam.clone(), target: cam.clone().addScaledVector(fwd, z) } }
     }
     return best
@@ -532,8 +549,9 @@ export class OfficeEngine {
     return this.logo
   }
   // a brass GTH inlay lying on a surface at height z, facing up
-  private inlay(g: THREE.Object3D, x: number, y: number, z: number, size: number, rotate = 0) {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size), this.mat('inlay', () => new THREE.MeshStandardMaterial({ map: this.logoTex(), color: '#e2bf7f', metalness: 1, roughness: 0.25, transparent: true, alphaTest: 0.35, depthWrite: false })))
+  private inlay(g: THREE.Object3D, x: number, y: number, z: number, size: number, rotate = 0, color = '#e2bf7f') {
+    const white = color !== '#e2bf7f'
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size), this.mat('inlay' + color, () => new THREE.MeshStandardMaterial({ map: this.logoTex(), color, metalness: white ? 0 : 1, roughness: white ? 0.4 : 0.25, transparent: true, alphaTest: 0.35, depthWrite: false })))
     m.rotation.x = -Math.PI / 2; m.rotation.z = rotate; m.position.copy(V(x, y, z + 0.002)); g.add(m); return m
   }
   // fluted walnut: vertical slats on a dark backing, along a wall plane
@@ -571,10 +589,10 @@ export class OfficeEngine {
   // a focus pod: a soft upholstered shell open to the front, lined in fluted oak, glowing at the rim
   private pod(g: THREE.Object3D, x: number, y: number, rot: number) {
     const c = new THREE.Group(), shell = this.std('#6b5646', 0.9), oak = new THREE.MeshStandardMaterial({ map: chevronless(), color: '#c79a6a', roughness: 0.6, side: THREE.BackSide })
-    const R = 0.74, H = 1.3, open = Math.PI * 0.7, start = Math.PI / 2 + open / 2
+    const R = 0.74, H = 1.3, open = Math.PI * 0.7, start = open / 2
     const outer = new THREE.Mesh(new THREE.CylinderGeometry(R, R, H, 48, 1, true, start, Math.PI * 2 - open), shell); outer.position.y = H / 2; outer.material.side = THREE.DoubleSide; c.add(outer)
     const lining = new THREE.Mesh(new THREE.CylinderGeometry(R - 0.05, R - 0.05, H - 0.05, 48, 1, true, start, Math.PI * 2 - open), oak); lining.position.y = H / 2; c.add(lining)
-    const lip = new THREE.Mesh(new THREE.TorusGeometry(R - 0.025, 0.035, 10, 64, Math.PI * 2 - open), shell); lip.rotation.x = Math.PI / 2; lip.rotation.z = -(start - Math.PI / 2) + Math.PI; lip.position.y = H; c.add(lip)
+    const lip = new THREE.Mesh(new THREE.TorusGeometry(R - 0.025, 0.035, 10, 64, Math.PI * 2 - open), shell); lip.rotation.x = Math.PI / 2; lip.rotation.z = Math.PI / 2 - start - (Math.PI * 2 - open); lip.position.y = H; c.add(lip)
     const topGlow = new THREE.Mesh(new THREE.TorusGeometry(R - 0.06, 0.008, 6, 64, Math.PI * 2 - open), this.glow('#ffd29a', 1.5)); topGlow.rotation.copy(lip.rotation); topGlow.position.y = H - 0.01; c.add(topGlow)
     const base = new THREE.Mesh(new THREE.CylinderGeometry(R + 0.03, R + 0.05, 0.12, 48), shell); base.position.y = 0.06; c.add(base)
     const rimGlow = this.glow('#ffd29a', 1.6)
@@ -586,6 +604,51 @@ export class OfficeEngine {
     c.position.copy(V(x, y, 0)); c.rotation.y = rot; g.add(c)
     if (!this.o.touch) c.traverse(o => { if ((o as THREE.Mesh).isMesh && !((o as THREE.Mesh).material instanceof THREE.MeshBasicMaterial)) { o.castShadow = true; o.receiveShadow = true } })
     this.contact(g, x, y, 2.0, 2.0, 0.5)
+  }
+  // an office pod like the reference: a soft felt shell that wraps the seat, an arch sweeping over the back,
+  // fluted oak inside, a wide curved screen, and a ring of warm light under it
+  private workPod(g: THREE.Object3D, cx: number, cy: number, accent: string) {
+    const c = new THREE.Group(), felt = this.std('#5e4a3b', 0.95), oak = new THREE.MeshStandardMaterial({ map: flutedOak(), color: '#b98d62', roughness: 0.65, side: THREE.DoubleSide })
+    const R = 0.86, open = Math.PI * 0.78, a0 = open / 2, arc = Math.PI * 2 - open
+    // the tub: outer felt wall, oak lining, a rolled lip on top, a plinth with light underneath
+    const wall = new THREE.Mesh(new THREE.CylinderGeometry(R, R * 0.96, 0.9, 64, 1, true, a0, arc), felt); (wall.material as THREE.MeshStandardMaterial).side = THREE.DoubleSide; wall.position.y = 0.5; c.add(wall)
+    const lining = new THREE.Mesh(new THREE.CylinderGeometry(R - 0.07, R * 0.96 - 0.07, 0.86, 64, 1, true, a0, arc), oak); lining.position.y = 0.5; c.add(lining)
+    const lip = new THREE.Mesh(new THREE.TorusGeometry(R - 0.035, 0.05, 12, 80, arc), felt); lip.rotation.x = Math.PI / 2; lip.rotation.z = Math.PI / 2 - a0 - arc; lip.position.y = 0.95; c.add(lip)
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.97, R * 0.9, 0.08, 64), felt); base.position.y = 0.06; c.add(base)
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(R - 0.07, 48), oak); floor.rotation.x = -Math.PI / 2; floor.position.y = 0.105; c.add(floor)
+    const under = new THREE.Mesh(new THREE.TorusGeometry(R * 0.93, 0.012, 6, 96), this.glow('#ffc98a', 1.7)); under.rotation.x = Math.PI / 2; under.position.y = 0.02; c.add(under)
+    // the arch over the back half, felt outside and oak inside, with a light line along its inner edge
+    const arch = new THREE.Group(); arch.position.set(0, 0.95, -0.28); c.add(arch)
+    const band = new THREE.Mesh(new THREE.TorusGeometry(R - 0.06, 0.07, 14, 80, Math.PI), felt); band.scale.set(1, 0.95, 3.2); arch.add(band)
+    const inner = new THREE.Mesh(new THREE.TorusGeometry(R - 0.13, 0.01, 6, 80, Math.PI), this.glow('#ffd29a', 1.5)); inner.position.z = 0.2; arch.add(inner)
+    // inside: a curved oak desk, a wide curved screen in their colour, a laptop, a coffee
+    const desk = new THREE.Mesh(new THREE.CylinderGeometry(R - 0.1, R - 0.1, 0.035, 48, 1, false, Math.PI * 0.68, Math.PI * 0.64), new THREE.MeshStandardMaterial({ map: flutedOak(), color: '#e2b37c', roughness: 0.55 })); desk.position.y = 0.74; c.add(desk)
+    const front = new THREE.Mesh(new THREE.CylinderGeometry(R - 0.34, R - 0.34, 0.035, 48, 1, false, Math.PI * 0.68, Math.PI * 0.64), new THREE.MeshBasicMaterial({ visible: false })); void front
+    const scr = new THREE.Mesh(new THREE.CylinderGeometry(R - 0.16, R - 0.16, 0.36, 48, 1, true, Math.PI * 0.78, Math.PI * 0.44), new THREE.MeshBasicMaterial({ map: screenTex(accent), side: THREE.BackSide, toneMapped: false, color: new THREE.Color('#ffffff').multiplyScalar(0.95) })); scr.position.y = 1.0; c.add(scr)
+    const bezel = new THREE.Mesh(new THREE.CylinderGeometry(R - 0.145, R - 0.145, 0.38, 48, 1, true, Math.PI * 0.78, Math.PI * 0.44), this.std('#0c0c0e', 0.5)); bezel.position.y = 1.0; c.add(bezel)
+    const lap = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.012, 0.2), this.std('#b9bcc2', 0.35, 0.8)); lap.position.set(-0.12, 0.765, -0.5); c.add(lap)
+    const lapS = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 0.17), this.glow('#cfe3ff', 0.8)); lapS.position.set(-0.12, 0.86, -0.6); lapS.rotation.x = -0.25; c.add(lapS)
+    const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.025, 0.08, 14), this.std('#f2eee8', 0.5)); cup.position.set(0.3, 0.8, -0.46); c.add(cup)
+    // the seat is part of the shell: a deep cushion facing the screen
+    const seat = new THREE.Mesh(new RoundedBoxGeometry(0.56, 0.13, 0.5, 3, 0.06), felt); seat.position.set(0, 0.45, 0.3); c.add(seat)
+    const seatBase = new THREE.Mesh(new RoundedBoxGeometry(0.5, 0.34, 0.44, 3, 0.08), this.std('#4c3c30', 0.95)); seatBase.position.set(0, 0.22, 0.3); c.add(seatBase)
+    c.position.copy(V(cx, cy, 0)); g.add(c)
+    if (!this.o.touch) c.traverse(o => { if ((o as THREE.Mesh).isMesh && !((o as THREE.Mesh).material instanceof THREE.MeshBasicMaterial)) { o.castShadow = true; o.receiveShadow = true } })
+    this.contact(g, cx, cy, 2.3, 2.3, 0.55)
+    const glowPool = new THREE.MeshBasicMaterial({ map: radial('rgba(255,195,120,0.9)'), transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }); this.plane(g, cx - 1.25, cy - 1.25, cx + 1.25, cy + 1.25, 0.017, glowPool).renderOrder = 3
+  }
+  // armchair like the references: a shell that wraps the back and arms, a deep cushion, slim black legs
+  private armChair(g: THREE.Object3D, x: number, y: number, rot: number, cover: THREE.Material) {
+    const c = new THREE.Group(), legM = this.std('#0d0d0f', 0.45, 0.4)
+    const seat = new THREE.Mesh(new RoundedBoxGeometry(0.52, 0.11, 0.5, 3, 0.05), cover); seat.position.set(0, 0.46, 0.02); c.add(seat)
+    const arcL = Math.PI * 1.3, st = Math.PI - arcL / 2
+    const shell = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.27, 0.3, 40, 1, true, st, arcL), cover); (shell.material as THREE.MeshStandardMaterial).side = THREE.DoubleSide; shell.position.set(0, 0.64, 0); c.add(shell)
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.035, 10, 48, arcL), cover); rim.rotation.x = Math.PI / 2; rim.rotation.z = Math.PI / 2 - st - arcL; rim.position.set(0, 0.79, 0); c.add(rim)
+    const pan = new THREE.Mesh(new RoundedBoxGeometry(0.5, 0.05, 0.46, 2, 0.02), legM); pan.position.set(0, 0.39, 0.02); c.add(pan)
+    ;[[-0.2, 0.18], [0.2, 0.18], [-0.2, -0.16], [0.2, -0.16]].forEach(([lx, lz]) => { const l = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.009, 0.42, 8), legM); l.position.set(lx * 1.08, 0.19, lz * 1.08); l.rotation.z = -lx * 0.3; l.rotation.x = lz * 0.3; c.add(l) })
+    c.position.copy(V(x, y, 0)); c.rotation.y = rot; g.add(c)
+    if (!this.o.touch) c.traverse(o => { if ((o as THREE.Mesh).isMesh) o.castShadow = true })
+    this.contact(g, x, y, 0.75, 0.75, 0.38)
   }
   private loungeChair(g: THREE.Object3D, x: number, y: number, rot: number, fabric: THREE.Material) {
     const c = new THREE.Group()
@@ -682,39 +745,21 @@ export class OfficeEngine {
       ;[0.6, 1.5].forEach(y => { const st = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.02, 0.07), matte); st.position.set(0.8, y, 0.035); hinge.add(st) })
       this.doors.push({ pivot, x: dx + 0.5, open: 0 })
       // a bronze portal ring set into the glass around the door, with a warm light line inside it
-      const portal = new THREE.Mesh(new THREE.TorusGeometry(1.32, 0.035, 12, 96), this.std('#4a3828', 0.4, 0.75)); portal.position.copy(V(dx + 0.5, DEPTH + 0.035, 1.38)); room.add(portal)
-      const pl = new THREE.Mesh(new THREE.TorusGeometry(1.285, 0.007, 6, 96), this.glow('#ffd29a', 1.2)); pl.position.copy(V(dx + 0.5, DEPTH + 0.045, 1.38)); room.add(pl)
+      const portal = new THREE.Mesh(new THREE.TorusGeometry(1.08, 0.03, 12, 96), this.std('#4a3828', 0.4, 0.75)); portal.position.copy(V(dx + 0.5, DEPTH + 0.035, 1.14)); room.add(portal)
+      const pl = new THREE.Mesh(new THREE.TorusGeometry(1.05, 0.006, 6, 96), this.glow('#ffd29a', 1.1)); pl.position.copy(V(dx + 0.5, DEPTH + 0.045, 1.14)); room.add(pl)
       const np = new THREE.Mesh(new THREE.PlaneGeometry(0.92, 0.23), this.label(NICK[id], SHORT[id])); np.position.copy(V(dx + 1.55, DEPTH + 0.03, 2.45)); room.add(np)
       // Nero marble floor and a rug in the agent's colour
       this.plane(room, o.x0 + 0.03, 0.03, o.x1 - 0.03, DEPTH - 0.03, 0.002, new THREE.MeshStandardMaterial({ map: nero([1, 1.3]), roughness: 0.1, envMapIntensity: 0.85 })).receiveShadow = true
       this.box(room, o.x0 + 0.03, DEPTH - 0.14, 0, o.x1 - 0.03, DEPTH - 0.06, 0.004, this.mat('inlayW', () => new THREE.MeshStandardMaterial({ map: whiteMarble([4, 1]), roughness: 0.14 })))
       this.plane(room, xc - 1.15, 0.55, xc + 1.15, 3.45, 0.004, new THREE.MeshStandardMaterial({ map: rugTex(acc), roughness: 1 })).receiveShadow = true
-      this.contact(room, d.xc, 1.88, d.x1 - d.x0 + 0.5, 1.1, 0.5); this.underglow(room, d.x0 + 0.1, 1.62, d.x1 - 0.1, 2.14, 0.4)
-      // executive desk: a thick walnut slab on a matte black base, leather inset
-      this.box(room, d.x0, 1.55, 0.7, d.x1, 2.2, 0.78, wood, 0.02)
-      this.box(room, d.x0 + 0.25, 1.62, 0.78, d.x1 - 0.25, 2.05, 0.784, leather)
-      ;[d.x0 + 0.08, d.x1 - 0.14].forEach(lx => this.box(room, lx, 1.6, 0, lx + 0.06, 2.15, 0.7, matte))
-      this.box(room, d.x0 + 0.08, 2.12, 0.3, d.x1 - 0.08, 2.15, 0.7, matte)
-      const mid = d.xc + (id === 'iris' ? 0.55 : 0.42)
-      this.box(room, mid - 0.34, 1.62, 0.86, mid + 0.34, 1.65, 1.27, this.std('#0f1013', 0.25, 0.6), 0.008)
-      this.box(room, mid - 0.32, 1.618, 0.88, mid + 0.32, 1.62, 1.25, this.glow(acc, 1.2))
-      this.box(room, mid - 0.03, 1.64, 0.77, mid + 0.03, 1.69, 0.86, this.std('#c0c4cc', 0.2, 1))
-      this.box(room, d.xc - 0.25, 1.82, 0.774, d.xc + 0.2, 1.95, 0.786, this.std('#e7e3dc', 0.4))
-      this.execChair(room, d.xc, 0.9, 0)
-      // one guest chair in boucle, facing the desk
-      this.loungeChair(room, d.xc - 0.55, 2.85, Math.PI, boucle)
+      // the workstation: a sculpted pod, open to the corridor, lined in fluted oak, glowing underneath
+      this.workPod(room, d.xc, 1.95, acc)
       // credenza under the window, with a vase and books
       const cx1 = o.x0 + (id === 'iris' ? 1.7 : 1.5)
       this.box(room, o.x0 + 0.2, 0.06, 0, cx1, 0.46, 0.6, wood, 0.02)
       this.box(room, o.x0 + 0.2, 0.06, 0.6, cx1, 0.46, 0.625, travertine)
       this.cyl(room, o.x0 + 0.45, 0.26, 0.625, 0.95, 0.07, this.std('#2d2a26', 0.35), 0.05)
       ;[0, 1, 2].forEach(k => this.box(room, o.x0 + 0.75, 0.12 + k * 0.08, 0.625, o.x0 + 1.15, 0.19 + k * 0.08, 0.66 + k * 0.02, this.std(['#d9cfbf', acc, '#24262b'][k], 0.7)))
-      // desk lamp and the warm pool it throws
-      const lampX = d.x1 - 0.2
-      this.cyl(room, lampX, 1.75, 0.77, 1.12, 0.01, brass)
-      this.cyl(room, lampX, 1.75, 1.1, 1.22, 0.12, this.std('#f0e6d0', 0.8), 0.07)
-      const lampMat = new THREE.MeshBasicMaterial({ color: '#ffd59a', toneMapped: false }); this.dyn.lamps.push(lampMat)
-      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.05, 12, 8), lampMat); bulb.position.copy(V(lampX, 1.75, 1.09)); room.add(bulb)
       const pool = new THREE.MeshBasicMaterial({ map: radial('rgba(255,210,150,0.9)'), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false })
       const pm = this.plane(room, xc - 1.4, 0.4, xc + 1.4, 3.4, 0.012, pool); pm.renderOrder = 2; this.dyn.pools.push({ mat: pool, id })
       // a painting on the wall the camera can see
@@ -729,23 +774,25 @@ export class OfficeEngine {
     const cafe = new THREE.Group(); g.add(cafe)
     // the dining room floor: smoked walnut chevron, framed in black marble with a brass reveal
     this.plane(cafe, 0, 6.2, 8.4, D, 0.002, new THREE.MeshStandardMaterial({ map: nero([3, 3]), roughness: 0.1, envMapIntensity: 0.85 })).receiveShadow = true
-    this.plane(cafe, 0.95, 6.75, 7.85, D - 0.45, 0.003, new THREE.MeshStandardMaterial({ map: chevron([6.9 / 2.6, 7.8 / 2.6]), color: '#9a8576', roughness: 0.32, envMapIntensity: 0.45 })).receiveShadow = true
+    void chevron // the dining room is on the same black marble as the rest of the floor, framed in brass
     ;[[0.9, 6.7, 7.9, 6.74], [0.9, D - 0.44, 7.9, D - 0.4], [0.9, 6.7, 0.94, D - 0.4], [7.86, 6.7, 7.9, D - 0.4]].forEach(([a, b, c2, d2]) => this.box(cafe, a, b, 0, c2, d2, 0.005, brass))
     void checker
     this.underglow(cafe, 0.02, 6.7, 0.8, 11.4, 0.35)
-    this.box(cafe, 0.02, 6.7, 0, 0.8, 11.4, 1.0, this.std('#1d1916', 0.5), 0.02)
-    const onyx = new THREE.Mesh(new THREE.PlaneGeometry(4.5, 0.86), new THREE.MeshBasicMaterial({ map: onyxTex(), color: new THREE.Color('#ffffff').multiplyScalar(0.5), toneMapped: false })); onyx.rotation.y = Math.PI / 2; onyx.position.copy(V(0.805, 9.05, 0.5)); cafe.add(onyx)
-    this.box(cafe, 0.0, 6.65, 1.0, 0.9, 11.45, 1.06, marble, 0.01)
+    const lacquer = this.std('#f1eee9', 0.45), blackTop = new THREE.MeshStandardMaterial({ map: nero([0.4, 2.2]), roughness: 0.3 })
+    this.box(cafe, 0.02, 6.7, 0.06, 0.8, 11.4, 1.0, lacquer, 0.01); this.box(cafe, 0.05, 6.7, 0, 0.76, 11.4, 0.06, this.std('#0d0d0f', 0.5))
+    for (let yy = 6.7; yy < 11.39; yy += 0.6) { this.box(cafe, 0.8, yy + 0.008, 0.1, 0.806, yy + 0.012, 0.96, this.std('#cfcac2', 0.5)); this.box(cafe, 0.801, yy + 0.25, 0.86, 0.812, yy + 0.35, 0.875, this.std('#1a1a1c', 0.4, 0.6)) }
+    void onyxTex
+    this.box(cafe, 0.0, 6.65, 1.0, 0.9, 11.45, 1.06, blackTop, 0.01)
     this.box(cafe, 0.12, 8.1, 1.06, 0.62, 8.95, 1.5, this.std('#c9c6c0', 0.16, 1), 0.04)
     this.box(cafe, 0.62, 8.2, 1.22, 0.66, 8.85, 1.26, brass)
     ;[7.3, 9.9, 10.3, 10.8].forEach(y => this.cyl(cafe, 0.45, y, 1.06, 1.17, 0.05, this.std('#f3eee5', 0.3)))
     ;[7.4, 8.8, 10.2].forEach(y => { this.cyl(cafe, 1.1, y, 2.5, WALL, 0.006, brass); this.cyl(cafe, 1.1, y, 2.34, 2.52, 0.17, brass, 0.05); const b = new THREE.Mesh(new THREE.SphereGeometry(0.07, 14, 10), this.glow('#ffd59a', 1.2)); b.position.copy(V(1.1, y, 2.34)); cafe.add(b) })
     // the dining table, walnut with the GTH mark inlaid in brass
     this.box(cafe, 3.15, 8.0, 0.7, 4.65, 13.15, 0.78, walnut, 0.03)
-    this.box(cafe, 3.15, 8.0, 0.775, 4.65, 13.15, 0.786, marble)
-    this.inlay(cafe, 3.9, 10.58, 0.786, 1.15, -Math.PI / 2); this.contact(cafe, 3.9, 10.58, 2.1, 5.9, 0.45)
+    this.box(cafe, 3.15, 8.0, 0.775, 4.65, 13.15, 0.786, new THREE.MeshStandardMaterial({ map: nero([0.6, 2]), roughness: 0.3 }))
+    this.inlay(cafe, 3.9, 10.58, 0.786, 1.15, 0, '#f4f1ec'); this.contact(cafe, 3.9, 10.58, 2.1, 5.9, 0.45)
     ;[[3.45, 8.5], [4.35, 8.5], [3.45, 12.65], [4.35, 12.65]].forEach(([x, y]) => this.box(cafe, x - 0.05, y - 0.05, 0, x + 0.05, y + 0.05, 0.7, brass))
-    ;[[2.72, -Math.PI / 2], [5.08, Math.PI / 2]].forEach(([x, r]) => [8.6, 9.85, 11.1, 12.35].forEach(y => this.chair(cafe, x, y, r + Math.PI, this.std('#ece6dc', 0.9))))
+    ;[[2.72, -Math.PI / 2], [5.08, Math.PI / 2]].forEach(([x, r]) => [8.6, 9.85, 11.1, 12.35].forEach(y => this.armChair(cafe, x, y, r + Math.PI, this.std('#ece6dc', 0.9))))
     this.box(cafe, 3.6, 8.6, 2.28, 4.2, 12.6, 2.33, brass); this.box(cafe, 3.86, 8.6, 2.26, 3.94, 12.6, 2.28, this.glow('#ffe2b0', 1.1))
     ;[8.8, 12.4].forEach(y => this.cyl(cafe, 3.9, y, 2.33, WALL, 0.005, brass))
     const cafePool = new THREE.MeshBasicMaterial({ map: radial('rgba(255,210,150,0.9)'), transparent: true, opacity: 0.05, blending: THREE.AdditiveBlending, depthWrite: false }); this.plane(cafe, 2.0, 7.4, 5.8, 13.8, 0.79, cafePool).renderOrder = 2; this.dyn.pools.push({ mat: cafePool, k: 0.3 })
@@ -813,8 +860,9 @@ export class OfficeEngine {
     const bronze = this.std('#3a2c21', 0.42, 0.75)
     ;[tx - 1.15, tx + 1.15].forEach(px => { const pl = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.26, 0.7, 40), bronze); pl.scale.set(1, 1, 0.55); pl.position.copy(V(px, ty, 0.35)); br.add(pl); const ft = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.42, 0.03, 40), this.std('#0d0d0f', 0.4)); ft.scale.set(1, 1, 0.6); ft.position.copy(V(px, ty, 0.015)); br.add(ft) })
     this.contact(br, tx, ty, tL + 0.9, tW + 1.0, 0.5); this.underglow(br, tx - 1.5, ty - 0.22, tx + 1.5, ty + 0.22, 0.45)
-    ;[21.6, 22.85, 24.1].forEach(x => { this.execChair(br, x, 10.15, 0, 'cognac'); this.execChair(br, x, 12.45, Math.PI, 'cognac') })
-    this.execChair(br, 20.25, ty, Math.PI / 2, 'cognac'); this.execChair(br, 25.55, ty, -Math.PI / 2, 'cognac')
+    const cognac = this.std('#7a4426', 0.55)
+    ;[21.6, 22.85, 24.1].forEach(x => { this.armChair(br, x, 10.15, 0, cognac); this.armChair(br, x, 12.45, Math.PI, cognac) })
+    this.armChair(br, 20.25, ty, Math.PI / 2, cognac); this.armChair(br, 25.55, ty, -Math.PI / 2, cognac)
     // a sculptural chandelier: two halo rings of warm light hung on fine rods
     const ch = new THREE.Group(); ch.position.copy(V(tx, ty, 2.42)); br.add(ch)
     ;[[1.75, 0.55, 0], [1.25, 0.38, 0.14]].forEach(([rx, rz, dz]) => {
@@ -983,7 +1031,9 @@ export class OfficeEngine {
     const k = new THREE.Group(); g.add(k)
     const black = this.std('#111113', 0.3, 0.2), brass = this.std('#caa56a', 0.22, 1), marble = new THREE.MeshStandardMaterial({ map: whiteMarble([1, 2]), roughness: 0.14 })
     this.underglow(k, 0.02, 11.6, 0.8, 13.7, 0.35)
-    this.box(k, 0.02, 11.6, 0, 0.8, 13.7, 0.94, black, 0.02); this.box(k, 0.0, 11.55, 0.94, 0.9, 13.75, 1.0, marble, 0.01)
+    const whiteCab = this.std('#f1eee9', 0.45), blackTop = new THREE.MeshStandardMaterial({ map: nero([0.4, 1.2]), roughness: 0.3 }); void black
+    this.box(k, 0.02, 11.6, 0.06, 0.8, 13.7, 0.94, whiteCab, 0.01); this.box(k, 0.05, 11.6, 0, 0.76, 13.7, 0.06, this.std('#0d0d0f', 0.5)); this.box(k, 0.0, 11.55, 0.94, 0.9, 13.75, 1.0, blackTop, 0.01)
+    for (let yy = 11.6; yy < 13.69; yy += 0.7) { this.box(k, 0.8, yy + 0.008, 0.1, 0.806, yy + 0.012, 0.9, this.std('#cfcac2', 0.5)); this.box(k, 0.801, yy + 0.3, 0.8, 0.812, yy + 0.4, 0.815, this.std('#1a1a1c', 0.4, 0.6)) }
     // the range: black glass with glowing rings, a brass hood above
     this.box(k, 0.12, 12.1, 1.0, 0.78, 13.1, 1.015, this.std('#070708', 0.08, 0.3))
     ;[[0.3, 12.35], [0.3, 12.85], [0.62, 12.35], [0.62, 12.85]].forEach(([x, y], i) => { const r = new THREE.Mesh(new THREE.RingGeometry(0.07, 0.1, 28), this.glow(i === 1 ? '#ff6a2a' : '#5a2a1a', i === 1 ? 2.2 : 1)); r.rotation.x = -Math.PI / 2; r.position.copy(V(x, y, 1.018)); k.add(r) })
@@ -1119,15 +1169,22 @@ export class OfficeEngine {
     const key = `${inOffice}|${done}|${top?.id}|${top?.count}`
     if (key === this.screenKey || !this.dyn.screen) return
     this.screenKey = key
-    const t = textTex([
-      { t: 'GTH TEAM · THIS WEEK', font: '700 40px Inter, system-ui, sans-serif', color: '#c9a66b', x: 64, y: 96, spacing: 6 },
-      { t: String(done), font: '800 200px Inter, system-ui, sans-serif', color: '#f4efe6', x: 60, y: 300 },
-      { t: 'actions done by the team', font: '500 36px Inter, system-ui, sans-serif', color: '#9aa3ad', x: 66, y: 350 },
-      { t: `${inOffice} in the office now`, font: '600 40px Inter, system-ui, sans-serif', color: '#7cc0ff', x: 560, y: 220 },
-      { t: top ? `Most active: ${top.name} (${top.count})` : '', font: '600 36px Inter, system-ui, sans-serif', color: '#e9e4da', x: 560, y: 290 },
-      { t: 'Stand-up 9:15 at Jarvis', font: '500 32px Inter, system-ui, sans-serif', color: '#9aa3ad', x: 560, y: 350 },
-      { t: 'GROW THE HYPE', font: '800 26px Inter, system-ui, sans-serif', color: '#5d636c', x: 64, y: 520, spacing: 10 },
-    ], 1024, 576, '#090b10')
+    // laid out like a real dashboard: every line measured and fitted to its column
+    const [cv, g] = canvas(1280, 720)
+    const bg = g.createLinearGradient(0, 0, 0, 720); bg.addColorStop(0, '#0b0e15'); bg.addColorStop(1, '#06080c'); g.fillStyle = bg; g.fillRect(0, 0, 1280, 720)
+    const fit = (text: string, weight: number, size: number, maxW: number, min = 18) => { let sz = size; g.font = `${weight} ${sz}px Inter, system-ui, sans-serif`; while (g.measureText(text).width > maxW && sz > min) { sz -= 2; g.font = `${weight} ${sz}px Inter, system-ui, sans-serif` } return sz }
+    const put = (text: string, x: number, y: number, weight: number, size: number, color: string, maxW: number, spacing = 0) => { fit(text, weight, size, maxW); g.fillStyle = color; (g as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = `${spacing}px`; g.fillText(text, x, y); (g as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = '0px' }
+    const L = 80, mid = 700, R = 1200
+    put('GTH TEAM  ·  THIS WEEK', L, 110, 700, 30, '#c9a66b', mid - L - 40, 6)
+    put(String(done), L - 6, 380, 800, 230, '#f4efe6', mid - L - 40)
+    put('actions done by the team', L, 450, 500, 34, '#9aa3ad', mid - L - 40)
+    g.fillStyle = 'rgba(255,255,255,0.08)'; g.fillRect(mid - 10, 90, 2, 470)
+    const rows: [string, string][] = [['In the office now', `${inOffice} of ${team.length || 8}`], ['Most active', top ? `${NICK[top.id as AgentKey] || top.name}  ·  ${top.count || 0}` : 'No one yet'], ['Stand-up', '9:15 at Jarvis']]
+    rows.forEach(([k, v], r) => { const y = 150 + r * 150; put(k.toUpperCase(), mid + 40, y, 600, 22, '#7d8590', R - mid - 40, 3); put(v, mid + 40, y + 58, 700, 46, r === 0 ? '#7cc0ff' : '#f4efe6', R - mid - 40) })
+    g.fillStyle = 'rgba(201,166,107,0.6)'; g.fillRect(L, 600, R - L, 1)
+    put('GROW THE HYPE', L, 652, 800, 24, '#5d636c', 500, 10)
+    put('Live from the Command Center', R - 380, 652, 500, 22, '#5d636c', 380)
+    const t = tex(cv)
     const old = this.dyn.screen.map; this.dyn.screen.map = t; this.dyn.screen.needsUpdate = true; old?.dispose()
   }
 
@@ -1142,7 +1199,7 @@ export class OfficeEngine {
     if (id === 'kenji') { this.box(room, x - 0.32, y - 0.3, 0, x + 0.32, y + 0.3, 2.0, this.std('#121419', 0.35, 0.7), 0.02); for (let i = 0; i < 6; i++) { const m = new THREE.MeshBasicMaterial({ color: new THREE.Color(i % 2 ? acc : '#5ee0a0').multiplyScalar(2.5), toneMapped: false }); this.anim.leds.push(m); const l = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.02, 0.01), m); l.position.copy(V(x - 0.2, y + 0.305, 1.75 - i * 0.27)); room.add(l); this.box(room, x - 0.12, y + 0.3, 1.74 - i * 0.27, x + 0.26, y + 0.305, 1.76 - i * 0.27, this.std('#2a2e36', 0.5)) } }
     if (id === 'zara') { this.box(room, x - 0.4, y - 0.18, 0, x + 0.4, y + 0.18, 1.75, walnut, 0.02); const cols = [acc, '#e9e2d4', '#7c9cff', '#f5c451', '#ff7a59']; for (let r = 0; r < 3; r++) for (let b = 0; b < 5; b++) this.box(room, x - 0.34 + b * 0.135, y - 0.1, 0.2 + r * 0.53, x - 0.24 + b * 0.135, y + 0.17, 0.58 + r * 0.53, this.std(cols[(b + r) % 5], 0.7)) }
     if (id === 'iris') {
-      const bc = this.std('#e9e2d5', 0.95); this.loungeChair(room, 22.4, 1.0, Math.PI * 0.15, bc)
+      const bc = this.std('#e9e2d5', 0.95); this.loungeChair(room, 21.55, 3.2, Math.PI * 0.85, bc)
       this.cyl(room, 25.4, 0.7, 0, 1.75, 0.015, brass); this.cyl(room, 25.4, 0.7, 1.6, 1.88, 0.2, this.std('#efe5cf', 0.8), 0.14)
       const m = new THREE.MeshBasicMaterial({ color: '#ffd59a', toneMapped: false }); this.dyn.lamps.push(m); const b = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 8), m); b.position.copy(V(25.4, 0.7, 1.62)); room.add(b)
       this.art(room, W - 0.07, 2.3, 1.7, -1, LOOKS.iris.accent, 'iris')
@@ -1238,7 +1295,7 @@ export class OfficeEngine {
   }
 
   private faceOf(sp: Spot) {
-    if (sp.key.startsWith('desk')) return 0
+    if (sp.key.startsWith('desk')) return Math.PI
     if (sp.key.startsWith('cafe')) return sp.x < 4 ? Math.PI / 2 : -Math.PI / 2
     if (sp.key.startsWith('coffee')) return -Math.PI / 2
     if (sp.key.startsWith('standup')) return Math.atan2(HOLO[0] - sp.x, HOLO[1] - sp.y)
