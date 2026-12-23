@@ -35,6 +35,7 @@ Omar's CRM for Grow The Hype. Live at https://app.growthehype.ca. Everything in 
 - `askClaude` heals rejected request fields (thinking, output_config, temperature) in up to three rounds. One round wasn't enough: a call needing two fixes failed, and Iris held work she couldn't review. Keep the loop.
 - Plain voice questions run with low effort: it was faster and scored better on the exam than full thinking.
 - Never let the model work out weekdays. Write them into the data ("Tue Dec 22") or give a list of days.
+- Never let the model guess the year either. The exam judge was told "Wed, Dec 23" with no year, assumed 2025 and marked Jarvis wrong for calling 2026 due dates late (Dec 23, 2026). Any "now" given to a model carries the full date (2026-12-23).
 - Gmail `internalDate` from `searchMessageMeta` is an ISO string, not milliseconds.
 - `listEvents` gives all-day events a `date`, no `start`. Filter by `e.date`, not by parsing `start`.
 - The inbox job must ignore DRAFT messages, or Omar's own drafts look like client emails.

@@ -35,7 +35,13 @@ export async function buildQuestions(userId: string, max = 30): Promise<Q[]> {
   const unpaid = (invoices || []).filter(i => i.status !== 'draft')
   const drafts = (invoices || []).filter(i => i.status === 'draft')
   const evOn = (d: string) => events.filter((e: any) => e.date === d)
-  const evList = (rows: any[]) => rows.length ? rows.map((e: any) => `${e.title} (${e.when})`).join('; ') : 'nothing booked'
+  // Jarvis is told not to list the daily Snax and Opie reminders (voice.ts), so the evidence keeps them apart
+  const isDog = (e: any) => /^(snax|opie)\b/i.test(String(e.title || ''))
+  const evList = (rows: any[]) => {
+    const real = rows.filter(e => !isDog(e)), dogs = rows.filter(isDog)
+    const main = real.length ? real.map((e: any) => `${e.title} (${e.when})`).join('; ') : 'nothing booked'
+    return dogs.length ? `${main}. Also the daily Snax and Opie dog reminders, which Jarvis is told not to list (mentioning none, or only the next one, is right): ${dogs.map((e: any) => `${e.title} (${e.when})`).join('; ')}` : main
+  }
   // Same meaning as the CRM: overdue = past due and not waiting on someone else; prospects counted apart
   const status = new Map((clients || []).map(c => [c.id, c.status]))
   const overdue = (tasks || []).filter(t => t.due_date && t.due_date < today && !String(t.tags || '').includes('waiting'))
@@ -75,7 +81,7 @@ export async function buildQuestions(userId: string, max = 30): Promise<Q[]> {
 async function judge(q: Q, answer: string) {
   const tool = { name: 'verdict', description: 'Report the verdict.', input_schema: { type: 'object', properties: { verdict: { type: 'string', enum: ['right', 'partly', 'wrong', 'cant_tell'] }, note: { type: 'string', description: 'One short sentence: what was wrong or missing. Empty when right.' } }, required: ['verdict'] } }
   const r = await askClaude({
-    systemPrompt: `You check a voice assistant's answers against the records. Judge only the main point the question asks about. "right": the main point matches the evidence, even if the answer adds details the evidence doesn't show (the assistant can see more records than you). "partly": it gets the main point mostly right but misses or blurs something the evidence shows clearly. "wrong": it states something the evidence contradicts (a wrong date, amount, count or person, or says nothing is there when something is, or the reverse). "cant_tell": the evidence says nothing about the main point. Extra detail beyond the evidence is fine unless it contradicts it (the assistant can see more than you). Small wording and rounding are fine; "tomorrow" or a weekday that matches the date is fine. Right now it is ${new Date().toLocaleString('en-CA', { timeZone: TZ, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} in Edmonton, so events earlier today have passed. For "what's open" questions, a good answer picks out what matters (due soon, late, waiting) rather than listing everything: don't mark it down for leaving out minor tasks or for not giving the total. Always give a note when the verdict isn't right.`,
+    systemPrompt: `You check a voice assistant's answers against the records. Judge only the main point the question asks about. "right": the main point matches the evidence, even if the answer adds details the evidence doesn't show (the assistant can see more records than you). "partly": it gets the main point mostly right but misses or blurs something the evidence shows clearly. "wrong": it states something the evidence contradicts (a wrong date, amount, count or person, or says nothing is there when something is, or the reverse). "cant_tell": the evidence says nothing about the main point. Extra detail beyond the evidence is fine unless it contradicts it (the assistant can see more than you). Small wording and rounding are fine; "tomorrow" or a weekday that matches the date is fine. Right now it is ${new Date().toLocaleString('en-CA', { timeZone: TZ, weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })} in Edmonton (today is ${dayOf(new Date())}), so events earlier today have passed. Work out late or upcoming from this date, never from your own idea of the year: a due date before today is past, one after it is coming up. For "what's open" questions, a good answer picks out what matters (due soon, late, waiting) rather than listing everything: don't mark it down for leaving out minor tasks or for not giving the total. Always give a note when the verdict isn't right.`,
     messages: [{ role: 'user', content: `QUESTION: ${q.question}\nEVIDENCE FROM THE RECORDS: ${q.evidence}\nASSISTANT'S ANSWER: ${answer}` }],
     tools: [tool], maxTokens: 400, tier: 'write',
   })
