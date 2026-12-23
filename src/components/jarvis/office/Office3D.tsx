@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import AgentAvatar, { LOOKS, type AgentKey } from '../AgentAvatar'
+import AgentAvatar, { LOOKS, NICK, CREW_NAME, type AgentKey } from '../AgentAvatar'
 import { ORDER, plan, ACT_LABEL, SHORT, type Act } from './sim'
 import { IS_TOUCH_DEVICE } from '@/lib/device'
 import type { OfficeEngine } from './engine'
@@ -76,7 +76,7 @@ export default function Office3D({ team, now, live, status, talking, snowing, pa
         <div className="o3-scrim" />
         {!ready && <div className="o3-loading"><i /><span>Opening the office</span></div>}
         <div className="of-mode"><button className="is-on" type="button">3D</button><button type="button" onClick={() => onMode('2d')}>2D</button></div>
-        <button type="button" className={`o3-teambtn${panel ? ' is-on' : ''}`} onClick={() => setPanel(p => (p ? null : 'all'))}>{panel ? 'Close' : 'The team'}</button>
+        <button type="button" className={`o3-teambtn${panel ? ' is-on' : ''}`} onClick={() => setPanel(p => (p ? null : 'all'))}>{panel ? 'Close' : CREW_NAME}</button>
         {panel && (
           <aside className="o3-panel" aria-label="The team right now">
             <div className="o3-tabs">{TABS.map(([k, l, n]) => <button key={k} type="button" className={panel === k ? 'is-on' : ''} onClick={() => setPanel(k)}>{l}<em>{n}</em></button>)}</div>
@@ -89,7 +89,7 @@ export default function Office3D({ team, now, live, status, talking, snowing, pa
                       <AgentAvatar agent={m.id} size={38} />
                       <span className="o3-row">
                         <span className="o3-row-top"><b>{m.name}</b><i style={{ background: dot }} /><em>{lbl}</em></span>
-                        <span className="o3-row-role">{SHORT[m.id]} · {m.count || 0} done this week{m.score != null ? ` · score ${m.score}` : ''}</span>
+                        <span className="o3-row-role">{NICK[m.id]} · {SHORT[m.id]} · {m.count || 0} done this week{m.score != null ? ` · score ${m.score}` : ''}</span>
                         {m.headline && <span className="o3-row-now">{m.headline}</span>}
                       </span>
                     </button>

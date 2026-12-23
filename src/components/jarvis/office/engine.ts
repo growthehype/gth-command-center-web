@@ -7,7 +7,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { CSS2DRenderer, CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRenderer.js'
-import { LOOKS, type AgentKey } from '../AgentAvatar'
+import { LOOKS, NICK, JARVIS_NICK, type AgentKey } from '../AgentAvatar'
 import { W, D, WALL, ORDER, OFF, DEPTH, CORR, HOLO, deskOf, spotFor, plan, route, exitPath, skyAt, rnd, SHORT, ACT_LABEL, type Pt, type Spot, type Act } from './sim'
 
 /**
@@ -545,7 +545,7 @@ export class OfficeEngine {
       const pull = new THREE.Mesh(new THREE.BoxGeometry(0.025, 1.1, 0.025), matte); pull.position.set(0.8, 1.05, 0.07); hinge.add(pull)
       ;[0.6, 1.5].forEach(y => { const st = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.02, 0.07), matte); st.position.set(0.8, y, 0.035); hinge.add(st) })
       this.doors.push({ pivot, x: dx + 0.5, open: 0 })
-      const np = new THREE.Mesh(new THREE.PlaneGeometry(0.92, 0.23), this.label(id[0].toUpperCase() + id.slice(1), SHORT[id])); np.position.copy(V(dx + 1.55, DEPTH + 0.03, 2.45)); room.add(np)
+      const np = new THREE.Mesh(new THREE.PlaneGeometry(0.92, 0.23), this.label(id[0].toUpperCase() + id.slice(1), NICK[id])); np.position.copy(V(dx + 1.55, DEPTH + 0.03, 2.45)); room.add(np)
       // Nero marble floor and a rug in the agent's colour
       this.plane(room, o.x0 + 0.03, 0.03, o.x1 - 0.03, DEPTH - 0.03, 0.002, new THREE.MeshStandardMaterial({ map: nero([1, 1.3]), roughness: 0.1, envMapIntensity: 0.85 })).receiveShadow = true
       this.box(room, o.x0 + 0.03, DEPTH - 0.14, 0, o.x1 - 0.03, DEPTH - 0.06, 0.004, this.mat('inlayW', () => new THREE.MeshStandardMaterial({ map: whiteMarble([4, 1]), roughness: 0.14 })))
@@ -998,14 +998,14 @@ export class OfficeEngine {
       const key = `${m.name}|${lbl}|${m.count}|${m.score}`
       if (t.key !== key) {
         t.key = key; t.el.style.setProperty('--ag', LOOKS[id].accent)
-        t.el.innerHTML = `<i style="background:${dot}"></i><b>${m.name}</b><em>${m.count || ''}</em><span>${SHORT[id]} · ${lbl}</span>${m.score != null ? `<u><s style="width:${Math.max(4, Math.min(100, m.score))}%"></s></u>` : ''}`
+        t.el.innerHTML = `<i style="background:${dot}"></i><b>${m.name}</b><em>${m.count || ''}</em><span>${NICK[id]} · ${lbl}</span>${m.score != null ? `<u><s style="width:${Math.max(4, Math.min(100, m.score))}%"></s></u>` : ''}`
       }
     }
     const cafe = this.tag('cafe', V(0.05, 10.6, WALL + 0.95), 'o3-tag is-place')
     const onBreak = [...this.plans.values()].filter(p => p.act === 'lunch' || p.act === 'coffee').length
     const ck = `c${onBreak}${this.anim.chef?.root.visible}`; if (cafe.key !== ck) { cafe.key = ck; cafe.el.innerHTML = `<i style="background:${onBreak ? '#f5c451' : '#5b6270'}"></i><b>Chef's kitchen</b><span>${onBreak ? `${onBreak} at the table` : this.anim.chef?.root.visible ? 'Private chef in · lunch 11:55' : 'Espresso bar · open'}</span>` }
     const core = this.tag('core', V(HOLO[0], HOLO[1], WALL + 0.55), 'o3-tag is-core', () => this.o.onCore())
-    const st = this.state.status || 'Standing by'; if (core.key !== st) { core.key = st; core.el.innerHTML = `<i></i><b>Jarvis</b><span>${st.replace(/</g, '&lt;')}</span>` }
+    const st = this.state.status || 'Standing by'; if (core.key !== st) { core.key = st; core.el.innerHTML = `<i></i><b>Jarvis</b><span>${JARVIS_NICK} · ${st.replace(/</g, '&lt;')}</span>` }
     const board = this.tag('board', V(W - 0.2, 8.2, 3.3), 'o3-tag is-place')
     const inMeet = [...this.plans.values()].filter(p => p.act === 'meet').length
     const bk = `b${inMeet}`; if (board.key !== bk) { board.key = bk; board.el.innerHTML = `<i style="background:${inMeet ? '#7cc0ff' : '#5b6270'}"></i><b>Boardroom</b><span>${inMeet ? `In session · ${inMeet}` : 'Client review 3:30'}</span>` }

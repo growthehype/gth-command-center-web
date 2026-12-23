@@ -6,6 +6,10 @@ import { useId } from 'react'
  * outfit, accessories and accent colour, so the set reads as one family.
  */
 export type AgentKey = 'fatima' | 'amara' | 'carlos' | 'leo' | 'nia' | 'kenji' | 'zara' | 'iris'
+// Ocean's Nine: each agent's nickname, shown under their real name. Jarvis is The Hypefather.
+export const NICK: Record<AgentKey, string> = { fatima: 'Booker T.', amara: 'Penny Lane', carlos: 'Brandsy', leo: 'Leads Zeppelin', nia: 'Reply Charles', kenji: 'Uptime Funk', zara: 'Client Eastwood', iris: 'Notorious Q.C.' }
+export const JARVIS_NICK = 'The Hypefather'
+export const CREW_NAME = "Ocean's Nine"
 
 type Look = {
   skin: string; skinShade: string; iris: string; hair: string; hairHi: string

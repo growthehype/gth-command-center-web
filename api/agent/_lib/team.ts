@@ -8,6 +8,9 @@ import { listEvents } from './calendar-server'
 import { irisReport } from './quality'
 
 export type AgentId = 'fatima' | 'amara' | 'carlos' | 'leo' | 'nia' | 'kenji' | 'zara' | 'iris'
+// The crew is Ocean's Nine; Jarvis is The Hypefather. Nicknames sit under the real names, they never replace them.
+export const CREW_NAME = "Ocean's Nine"
+export const NICK: Record<AgentId, string> = { fatima: 'Booker T.', amara: 'Penny Lane', carlos: 'Brandsy', leo: 'Leads Zeppelin', nia: 'Reply Charles', kenji: 'Uptime Funk', zara: 'Client Eastwood', iris: 'Notorious Q.C.' }
 export const TEAM: { id: AgentId; name: string; role: string; owns: string }[] = [
   { id: 'fatima', name: 'Fatima', role: 'Executive Assistant', owns: 'Google Calendar, meetings, bookings, and logging client meeting time' },
   { id: 'amara', name: 'Amara', role: 'Director of Finance', owns: 'Invoices, hosting billing, payments and revenue' },
@@ -146,9 +149,10 @@ export async function teamReports(userId: string, period: Period = 'week'): Prom
 export async function agentReport(userId: string, agent: string, period: Period = 'week') {
   const key = String(agent || '').toLowerCase().trim()
   // Names heard by voice: "Fatma", "Carlo", "Kenjie" still find the right agent
-  const who = key ? TEAM.find(a => a.id === key || a.name.toLowerCase() === key || (key.length >= 3 && a.id.startsWith(key.slice(0, 3)))) || TEAM.find(a => a.role.toLowerCase().includes(key)) : undefined
+  const bare = (t: string) => t.toLowerCase().replace(/[^a-z0-9]/g, '')
+  const who = key ? TEAM.find(a => a.id === key || (bare(key).length >= 4 && (bare(NICK[a.id]).includes(bare(key)) || bare(key).includes(bare(NICK[a.id])))) || a.name.toLowerCase() === key || (key.length >= 3 && a.id.startsWith(key.slice(0, 3)))) || TEAM.find(a => a.role.toLowerCase().includes(key)) : undefined
   const all = await teamReports(userId, period)
-  if (!who) return { team: TEAM.map(a => ({ name: a.name, role: a.role, owns: a.owns })), reports: all.map(x => ({ name: x.name, role: x.role, count: x.count, stats: x.stats, done: x.done.slice(0, 6) })) }
+  if (!who) return { team: TEAM.map(a => ({ name: a.name, nickname: NICK[a.id], role: a.role, owns: a.owns })), reports: all.map(x => ({ name: x.name, role: x.role, count: x.count, stats: x.stats, done: x.done.slice(0, 6) })) }
   const rep = all.find(x => x.agent === who.id)!
   return { name: who.name, role: who.role, owns: who.owns, period: rep.period, actions: rep.count, stats: rep.stats, done: rep.done }
 }
