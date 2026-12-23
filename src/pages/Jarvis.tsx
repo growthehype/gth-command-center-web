@@ -1028,7 +1028,7 @@ export default function Jarvis() {
   const time = clock.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', second: '2-digit', timeZone: 'America/Edmonton' }).replace('a.m.', 'AM').replace('p.m.', 'PM')
 
   const screen = (
-    <div className={`jv is-${state}${(answer || heard) && state !== 'boot' ? ' has-dialog' : ''}${agentOpen ? ' has-sheet' : ''}`} role="dialog" aria-modal="true" aria-label="Jarvis">
+    <div className={`jv is-${state}${(answer || heard) && state !== 'boot' ? ' has-dialog' : ''}${agentOpen ? ' has-sheet' : ''}${IS_TOUCH_DEVICE ? ' is-touch' : ''}`} role="dialog" aria-modal="true" aria-label="Jarvis">
       <div className="jv-wall" aria-hidden="true" />
       <div className="jv-grid" aria-hidden="true" />
       <header className="jv-top">
