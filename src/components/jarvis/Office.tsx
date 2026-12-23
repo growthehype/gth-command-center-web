@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { LOOKS, type AgentKey } from './AgentAvatar'
-import { W, D, WALL, ORDER, OFF, DEPTH, CORR, HOLO, deskOf, CAFE_SEATS, BOARD_SEATS, spotFor, rnd, plan, exitPath, route, skyAt, SHORT, ACT_LABEL, type Pt, type Spot, type Act } from './office/sim'
+import { W, D, WALL, ORDER, OFF, DEPTH, CORR, HOLO, deskOf, CAFE_SEATS, BOARD_SEATS, spotFor, rnd, plan, exitPath, route, skyAt, SHORT, ACT_LABEL, actLabel, type Pt, type Spot, type Act } from './office/sim'
 
 /**
  * The GTH office: an isometric cutaway of the team's floor, drawn in SVG with no images.
@@ -644,7 +644,7 @@ export default function Office({ team, now, live, status, needsVoice, talking, o
             {ORDER.filter(id => byId[id]).map(id => {
               const o = OFF[id], [ax, ay] = P((o.x0 + o.x1) / 2, 0.12, WALL + 0.14), w = 118, h = 42
               const s0 = sim.current[id], act = plans[id]?.act || 'away'
-              const [lbl, dot] = s0?.path ? ['On the move', '#ffffff'] : ACT_LABEL[act]
+              const [lbl, dot] = s0?.path ? ['On the move', '#ffffff'] : actLabel(act, t)
               const m = byId[id]
               return <g key={id} onClick={() => onOpen(id)} style={{ cursor: 'pointer' }}><Callout ax={ax} ay={ay} bx={Math.min(668, ax - 14)} by={ay - 30 - h} w={w} h={h} accent={LOOKS[id].accent} title={m.name.toUpperCase()} right={m.count ? String(m.count) : undefined} sub={`${SHORT[id]} · ${lbl}`} dot={dot} bar={m.score ?? null} /></g>
             })}

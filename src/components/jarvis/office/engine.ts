@@ -8,7 +8,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { CSS2DRenderer, CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRenderer.js'
 import { LOOKS, NICK, JARVIS_NICK, type AgentKey } from '../AgentAvatar'
-import { W, D, WALL, ORDER, OFF, DEPTH, CORR, HOLO, deskOf, spotFor, plan, route, exitPath, skyAt, rnd, SHORT, ACT_LABEL, type Pt, type Spot, type Act } from './sim'
+import { W, D, WALL, ORDER, OFF, DEPTH, CORR, HOLO, deskOf, spotFor, plan, route, exitPath, skyAt, rnd, SHORT, ACT_LABEL, actLabel, MEALS, type Pt, type Spot, type Act } from './sim'
 
 /**
  * GTH Headquarters in real 3D. A penthouse floor floating over a city at the team's real
@@ -131,18 +131,20 @@ function boardRug() {
 }
 // blue merle coat: silver grey with black patches
 function merleTex() {
+  // mostly white, with soft grey merle patches and a few black marks over the back
   const [c, g] = canvas(256, 256)
-  g.fillStyle = '#868b92'; g.fillRect(0, 0, 256, 256)
-  for (let i = 0; i < 260; i++) { g.fillStyle = rnd('ml' + i) > 0.5 ? 'rgba(200,204,208,0.35)' : 'rgba(110,114,120,0.35)'; g.beginPath(); g.arc(rnd('mx' + i) * 256, rnd('my' + i) * 256, 2 + rnd('mr' + i) * 5, 0, 7); g.fill() }
-  for (let i = 0; i < 30; i++) { g.fillStyle = '#16161a'; g.beginPath(); const x = rnd('mbx' + i) * 256, y = rnd('mby' + i) * 256, r = 6 + rnd('mbr' + i) * 22; g.ellipse(x, y, r, r * (0.6 + rnd('mbe' + i) * 0.6), rnd('mba' + i) * 3, 0, 7); g.fill() }
+  g.fillStyle = '#efece7'; g.fillRect(0, 0, 256, 256)
+  for (let i = 0; i < 16; i++) { g.fillStyle = `rgba(${120 + rnd('mg' + i) * 40},${124 + rnd('mg' + i) * 40},${130 + rnd('mg' + i) * 40},0.85)`; g.beginPath(); const x = rnd('mgx' + i) * 256, y = rnd('mgy' + i) * 256, r = 10 + rnd('mgr' + i) * 26; g.ellipse(x, y, r, r * (0.6 + rnd('mge' + i) * 0.6), rnd('mga' + i) * 3, 0, 7); g.fill() }
+  for (let i = 0; i < 12; i++) { g.fillStyle = '#1a1a1d'; g.beginPath(); const x = rnd('mbx' + i) * 256, y = rnd('mby' + i) * 256, r = 4 + rnd('mbr' + i) * 10; g.ellipse(x, y, r, r * (0.6 + rnd('mbe' + i) * 0.6), rnd('mba' + i) * 3, 0, 7); g.fill() }
   return tex(c, [1, 1])
 }
 // silver dapple: near-black coat with silver grey dapples
 function dappleTex() {
+  // dark coat covered in small silver dapples
   const [c, g] = canvas(256, 256)
-  g.fillStyle = '#26262a'; g.fillRect(0, 0, 256, 256)
-  for (let i = 0; i < 40; i++) { g.fillStyle = `rgba(${170 + rnd('dv' + i) * 40},${174 + rnd('dv' + i) * 40},${180 + rnd('dv' + i) * 40},${0.55 + rnd('da' + i) * 0.4})`; g.beginPath(); const x = rnd('dx' + i) * 256, y = rnd('dy' + i) * 256, r = 4 + rnd('dr' + i) * 16; g.ellipse(x, y, r, r * (0.5 + rnd('de' + i) * 0.7), rnd('dang' + i) * 3, 0, 7); g.fill() }
-  return tex(c, [1, 1])
+  g.fillStyle = '#232327'; g.fillRect(0, 0, 256, 256)
+  for (let i = 0; i < 150; i++) { const v = 175 + rnd('dv' + i) * 55; g.fillStyle = `rgba(${v},${v + 3},${v + 8},${0.7 + rnd('da' + i) * 0.3})`; g.beginPath(); const x = rnd('dx' + i) * 256, y = rnd('dy' + i) * 256, r = 2.5 + rnd('dr' + i) * 7; g.ellipse(x, y, r, r * (0.6 + rnd('de' + i) * 0.6), rnd('dang' + i) * 3, 0, 7); g.fill() }
+  return tex(c, [1.6, 1.6])
 }
 // fluted oak: warm vertical ribs with soft shading between them
 function flutedOak() {
@@ -800,7 +802,12 @@ export class OfficeEngine {
     this.sofa(atr, 12.14, 10.55, 2.9, Math.PI / 2, boucle, ['#c9a66b', '#141416'])
     this.sofa(atr, 14.65, 8.13, 2.9, 0, boucle, ['#141416', '#c9a66b'])
 
-    this.pod(atr, 15.05, 13.0, 0.25); this.pod(atr, 16.9, 12.45, -0.35)
+    // a quiet place for guests to wait, facing into the office
+    const guest = this.std('#7a4426', 0.55)
+    this.armChair(atr, 13.85, 13.75, Math.PI * 0.92, guest); this.armChair(atr, 14.85, 13.75, Math.PI * 1.08, guest)
+    this.cyl(atr, 14.35, 13.95, 0, 0.5, 0.2, this.std('#d9cbb2', 0.5), 0.2, 32); this.contact(atr, 14.35, 13.95, 0.5, 0.5, 0.4)
+    const vase = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 0.18, 16), this.std('#141416', 0.4)); vase.position.copy(V(14.35, 13.95, 0.59)); atr.add(vase)
+    ;[[-0.05, 0.1], [0.04, 0.14], [0, 0.2]].forEach(([dx, h]) => { const st = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, h + 0.12, 4), this.std('#5c7a4e', 0.8)); st.position.copy(V(14.35 + dx, 13.95, 0.68 + h / 2)); atr.add(st); const bl = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6), this.std('#f2ece2', 0.7)); bl.position.copy(V(14.35 + dx, 13.95, 0.74 + h)); atr.add(bl) })
     void travertine
     this.plant(atr, 12.75, 6.95, true, 'olive')
     this.box(atr, 16.55, 6.55, 0, 16.95, 6.95, 0.95, new THREE.MeshStandardMaterial({ map: whiteMarble([0.4, 1]), roughness: 0.34 }), 0.01)
@@ -866,7 +873,7 @@ export class OfficeEngine {
     const darkOak = new THREE.MeshStandardMaterial({ map: chevronless(), color: '#4a3324', roughness: 0.55 })
     const top = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: 0.05, bevelEnabled: true, bevelThickness: 0.01, bevelSize: 0.01, bevelSegments: 3, curveSegments: 40 }), darkOak); top.rotation.x = -Math.PI / 2; top.position.copy(V(tx, ty, 0.72)); br.add(top)
     this.box(br, tx - 1.3, ty - 0.3, 0, tx + 1.3, ty + 0.3, 0.72, darkOak, 0.02)
-    this.inlay(br, tx, ty, 0.781, 0.7)
+    this.inlay(br, tx, ty, 0.781, 0.7, 0, '#f4f1ec')
     this.contact(br, tx, ty, tL + 0.9, tW + 1.0, 0.5)
     // on the table: a laptop, papers, glass water bottles and tumblers
     const paper = this.std('#f4f1ea', 0.8), clear = new THREE.MeshPhysicalMaterial({ color: '#e8f2f4', transparent: true, opacity: 0.45, roughness: 0.08 })
@@ -901,6 +908,14 @@ export class OfficeEngine {
     const rc = new THREE.Group(); g.add(rc)
     this.contact(rc, 16.95, 14.07, 3.4, 1.3, 0.5); this.underglow(rc, 15.6, 13.7, 18.3, 14.45, 0.5)
     this.box(rc, 15.6, 13.7, 0, 18.3, 14.45, 1.0, marble, 0.04)
+    {
+      const r = this.figure({ skin: '#e0b096', hair: '#3b2416', hairStyle: 'bob', outfit: '#141416', inner: '#f2efe9', trouser: '#141416', shoe: '#0f0f12', collar: 'blazer', earrings: true })
+      r.root.position.copy(V(16.95, 13.2, 0)); r.root.rotation.y = 0; rc.add(r.root); this.contact(rc, 16.95, 13.2, 0.7, 0.7, 0.45)
+      this.receptionist = r
+      const mon = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.26), this.glow('#cfe3ff', 0.7)); mon.position.copy(V(16.4, 13.82, 1.24)); mon.rotation.y = Math.PI; rc.add(mon)
+      this.box(rc, 16.18, 13.8, 1.06, 16.62, 13.84, 1.38, this.std('#0c0c0e', 0.4))
+      this.tag('reception', V(16.95, 13.2, 2.25), 'o3-tag is-place').el.innerHTML = '<i></i><b>Reception</b><span>Welcome to GTH</span>'
+    }
     this.box(rc, 15.55, 13.65, 1.0, 18.35, 14.5, 1.06, marble, 0.02)
     this.box(rc, 15.6, 14.452, 0.08, 18.3, 14.47, 0.1, this.glow('#ffd9a0', 1.6))
     const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 0.36), new THREE.MeshStandardMaterial({ map: textTex([{ t: 'GROW THE HYPE', font: '800 64px Inter, system-ui, sans-serif', color: '#ffffff', x: 512, y: 92, align: 'center', spacing: 16 }], 1024, 128), color: '#d7b273', metalness: 1, roughness: 0.25, transparent: true, alphaTest: 0.3 }))
@@ -917,15 +932,18 @@ export class OfficeEngine {
 
   // ---------- Snax, VP of Barketing: half corgi, wanders the office all day ----------
   private dogs: { name: string; root: THREE.Group; body: THREE.Group; legs: THREE.Object3D[]; tail: THREE.Object3D; head: THREE.Object3D; ears: THREE.Object3D[]; pos: Pt; path: Pt[] | null; seg: number; face: number; wait: number; spot: number; lying: boolean; phase: number; tag: CSS2DObject; long: boolean }[] = []
-  private dogSpots(): { cx: number; via: Pt[]; lie?: boolean }[] {
+  // each dog has its own bed by the fire: Snax on the left in charcoal, Opie on the right in ivory
+  private static BEDS = { snax: [8.95, 12.5] as Pt, opie: [10.8, 12.5] as Pt }
+  private dogSpots(long = false): { cx: number; via: Pt[]; lie?: boolean }[] {
+    const bed = long ? OfficeEngine.BEDS.opie : OfficeEngine.BEDS.snax
     const C = 5.0, list: { cx: number; via: Pt[]; lie?: boolean }[] = [
       { cx: 3, via: [[3, C]] }, { cx: 9, via: [[9, C]] }, { cx: 15.5, via: [[15.5, C]] }, { cx: 21, via: [[21, C]] },
       { cx: 24.4, via: [[24.4, 5.5]] },                                   // watching the waterfall
       { cx: 6.5, via: [[6.5, 8.0]] },                                     // the café
       { cx: 6.5, via: [[6.5, 13.55], [2.15, 13.55]] },                    // begging the chef
       { cx: 11.25, via: [[11.25, 8.9]] },                                 // watching ping pong
-      { cx: 11.3, via: [[11.3, 12.1], [9.2, 12.1], [9.2, 12.4]], lie: true }, // asleep by the fire
-      { cx: 11.3, via: [[11.3, 13.85], [13.7, 13.85]] },                  // the lounge
+      { cx: 11.3, via: [[11.3, 12.12], [bed[0], 12.12], [bed[0], bed[1]]], lie: true }, // asleep in their own bed by the fire
+      { cx: 11.3, via: [[11.3, 14.45], [13.0, 14.45]] },                  // by the guest chairs
       { cx: 17, via: [[17, 7.9]] },                                       // under the tree
     ]
     for (const id of ORDER) { const o = OFF[id]; list.push({ cx: o.x0 + 0.85, via: [[o.x0 + 0.85, 3.25]] }) } // visiting someone at their desk
@@ -933,17 +951,26 @@ export class OfficeEngine {
   }
   // Omar's dogs: Snax, a blue merle corgi (VP of Barketing), and Opie, a silver dapple dachshund
   private snax() {
-    this.makeDog('Snax', 'VP of Barketing · merle corgi', false, 8, [9.2, 12.4])
-    this.makeDog('Opie', 'Silver dapple dachshund', true, 9, [13.7, 13.85])
+    // their beds: round bolster beds with a soft cushion
+    ;([['snax', '#3a3a3f', '#caa56a'], ['opie', '#e8e1d5', '#b9bcc2']] as const).forEach(([who, fabric, trim]) => {
+      const [bx, by] = OfficeEngine.BEDS[who], bed = new THREE.Group(), f = this.std(fabric, 0.95)
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.42, 0.06, 40), f); base.position.y = 0.03; bed.add(base)
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.33, 0.09, 14, 48), f); rim.rotation.x = Math.PI / 2; rim.position.y = 0.1; rim.scale.z = 1.1; bed.add(rim)
+      const cush = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.07, 36), this.std(new THREE.Color(fabric).multiplyScalar(0.92).getStyle(), 0.95)); cush.position.y = 0.08; bed.add(cush)
+      const piping = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.008, 6, 64), this.std(trim, 0.4, trim === '#caa56a' ? 1 : 0.3)); piping.rotation.x = Math.PI / 2; piping.position.y = 0.06; bed.add(piping)
+      bed.position.copy(V(bx, by, 0)); this.scene.add(bed); this.contact(this.scene, bx, by, 1.0, 1.0, 0.45)
+    })
+    this.makeDog('Snax', 'VP of Barketing · merle corgi', false, 8, [...OfficeEngine.BEDS.snax])
+    this.makeDog('Opie', 'Silver dapple dachshund', true, 8, [...OfficeEngine.BEDS.opie])
   }
   private makeDog(name: string, sub: string, long: boolean, spot: number, pos: Pt) {
     const root = new THREE.Group(), body = new THREE.Group(); root.add(body)
     const coat = new THREE.MeshStandardMaterial({ map: long ? dappleTex() : merleTex(), roughness: 0.85 })
     const copper = this.std(long ? '#a8693a' : '#b8733a', 0.8), white = this.std('#f3ede4', 0.85), dark = this.std('#1a1410', 0.4), pink = this.std('#d98a8a', 0.6)
-    const bodyLen = long ? 0.56 : 0.36, legH = long ? 0.1 : 0.13, legY = long ? 0.13 : 0.17, bodyY = long ? 0.2 : 0.25, r = long ? 0.1 : 0.13
+    const bodyLen = long ? 0.56 : 0.38, legH = long ? 0.1 : 0.13, legY = long ? 0.13 : 0.17, bodyY = long ? 0.2 : 0.25, r = long ? 0.1 : 0.112
     const torso = new THREE.Mesh(new THREE.CapsuleGeometry(r, bodyLen, 6, 16), coat); torso.rotation.x = Math.PI / 2; torso.position.set(0, bodyY, 0); body.add(torso)
     const belly = new THREE.Mesh(new THREE.CapsuleGeometry(r * 0.82, bodyLen * 0.8, 6, 12), long ? copper : white); belly.rotation.x = Math.PI / 2; belly.position.set(0, bodyY - r * 0.4, 0.02); body.add(belly)
-    if (!long) { const chest = new THREE.Mesh(new THREE.SphereGeometry(0.12, 16, 12), white); chest.position.set(0, 0.27, 0.22); body.add(chest) }
+    if (!long) { const chest = new THREE.Mesh(new THREE.SphereGeometry(0.105, 16, 12), white); chest.position.set(0, 0.27, 0.22); body.add(chest) }
     const front = bodyLen / 2 + r * 0.6
     const head = new THREE.Group(); head.position.set(0, bodyY + (long ? 0.13 : 0.17), front + (long ? 0.06 : 0.04)); body.add(head)
     const neck = new THREE.Mesh(new THREE.CapsuleGeometry(long ? 0.06 : 0.08, 0.1, 4, 10), coat); neck.position.set(0, bodyY + 0.07, front - 0.02); neck.rotation.x = 0.6; body.add(neck)
@@ -976,7 +1003,7 @@ export class OfficeEngine {
     for (const d of this.dogs) this.stepOneDog(d, dt, t)
   }
   private stepOneDog(d: OfficeEngine['dogs'][number], dt: number, t: number) {
-    const spots = this.dogSpots(), sp = this.state.speed
+    const spots = this.dogSpots(d.long), sp = this.state.speed
     if (!d.path) {
       d.wait -= dt * Math.max(1, sp)
       if (d.wait <= 0) {
@@ -986,7 +1013,7 @@ export class OfficeEngine {
         const a = spots[d.spot], b = spots[next]
         const out = [...a.via].reverse().slice(1)
         d.path = [[d.pos[0], d.pos[1]], ...out, [a.cx, 5.0], [b.cx, 5.0], ...b.via]
-        if (pal && pal.spot === next) { const l = d.path[d.path.length - 1]; d.path[d.path.length - 1] = [l[0] + 0.55, l[1] + 0.1] }
+        if (pal && pal.spot === next && !spots[next].lie) { const l = d.path[d.path.length - 1]; d.path[d.path.length - 1] = [l[0] + 0.55, l[1] + 0.1] }
         d.seg = 0; d.spot = next; d.lying = false
       }
     } else {
@@ -1004,7 +1031,7 @@ export class OfficeEngine {
     let diff = d.face - d.root.rotation.y; diff = Math.atan2(Math.sin(diff), Math.cos(diff)); d.root.rotation.y += diff * Math.min(1, dt * 7)
     d.phase += dt * (walking ? 14 : 2)
     d.legs.forEach((l, i) => { l.rotation.x = walking ? Math.sin(d.phase + (i === 0 || i === 3 ? 0 : Math.PI)) * 0.7 : d.lying ? (i < 2 ? -1.35 : 1.35) : 0 })
-    d.body.position.y = d.lying ? -0.12 : walking ? Math.abs(Math.sin(d.phase)) * 0.02 : 0
+    d.body.position.y = d.lying ? -0.04 : walking ? Math.abs(Math.sin(d.phase)) * 0.02 : 0
     d.tail.rotation.y = Math.sin(t * (walking ? 10 : d.lying ? 1.5 : 7)) * (d.lying ? 0.15 : 0.6)
     d.head.rotation.x = d.lying ? 0.35 : walking ? 0 : Math.sin(t * 0.8) * 0.12
     d.head.rotation.y = walking || d.lying ? 0 : Math.sin(t * 0.5) * 0.4
@@ -1063,15 +1090,72 @@ export class OfficeEngine {
     const chef = this.figure({ skin: '#c98e6a', hair: '#2a1d14', hairStyle: 'undercut', outfit: '#f4f2ee', inner: '#f4f2ee', trouser: '#1c1f27', shoe: '#0f0f12', collar: 'shirt', beard: true, toque: true, apron: true })
     const root = chef.root; root.position.copy(V(1.3, 12.55, 0)); root.rotation.y = -Math.PI / 2
     chef.elbowL.rotation.x = -1.2; chef.elbowR.rotation.x = -1.3; chef.armL.rotation.x = -0.35
-    k.add(root); this.contact(k, 1.3, 12.55, 0.7, 0.7, 0.45); this.anim.chef = { root, armL: chef.armL, armR: chef.armR }
-    // lunch service: a plate at every seat while the chef is serving
-    const lunch = new THREE.Group(); lunch.visible = false; k.add(lunch); this.anim.lunch = lunch
-    const plateM = this.std('#ffffff', 0.25), foods = ['#a65a32', '#6e9a4e', '#d9a441', '#b8442f']
-    ;[[3.42, 1], [4.38, -1]].forEach(([x]) => [8.6, 9.85, 11.1, 12.35].forEach((y, i) => {
-      this.cyl(lunch, x, y, 0.786, 0.8, 0.14, plateM)
-      const f = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 8), this.std(foods[(i + (x > 4 ? 2 : 0)) % 4], 0.6)); f.scale.set(1, 0.45, 1); f.position.copy(V(x, y, 0.83)); lunch.add(f)
-      this.cyl(lunch, x + (x < 4 ? 0.22 : -0.22), y + 0.15, 0.786, 0.92, 0.03, this.mat('wineglass', () => new THREE.MeshPhysicalMaterial({ color: '#ffffff', transparent: true, opacity: 0.3, roughness: 0.05 })), 0.035)
-    }))
+    k.add(root); this.chefShadow = this.contact(k, 1.3, 12.55, 0.7, 0.7, 0.45); this.anim.chef = { root, armL: chef.armL, armR: chef.armR }; this.chefParts = chef
+    // service: the chef sets a place at every seat for breakfast, lunch and dinner
+    const lunch = new THREE.Group(); lunch.visible = true; k.add(lunch); this.anim.lunch = lunch
+    const plateM = this.std('#ffffff', 0.25), glassM = this.mat('wineglass', () => new THREE.MeshPhysicalMaterial({ color: '#ffffff', transparent: true, opacity: 0.3, roughness: 0.05 }))
+    const menu: Record<'breakfast' | 'lunch' | 'dinner', { food: string[]; drink: string; sides?: string }> = {
+      breakfast: { food: ['#f2c84b', '#c98a4b', '#e9603f', '#7fb069'], drink: '#f29a2e', sides: '#d8b36a' },
+      lunch: { food: ['#a65a32', '#6e9a4e', '#d9a441', '#b8442f'], drink: '#e8f2f4' },
+      dinner: { food: ['#6b2f1e', '#8a3a26', '#5a2b1a', '#7a3a24'], drink: '#6b1424', sides: '#5c8f3e' },
+    }
+    ;(['breakfast', 'lunch', 'dinner'] as const).forEach(meal => {
+      const set = new THREE.Group(); set.visible = false; lunch.add(set); this.mealSets[meal] = []
+      const mm = menu[meal]
+      ;[3.42, 4.38].forEach(x => [8.6, 9.85, 11.1, 12.35].forEach((y, i) => {
+        const place = new THREE.Group(); set.add(place); this.mealSets[meal].push(place)
+        this.cyl(place, x, y, 0.786, 0.8, 0.14, plateM)
+        const f = new THREE.Mesh(new THREE.SphereGeometry(0.065, 12, 8), this.std(mm.food[(i + (x > 4 ? 2 : 0)) % 4], 0.6)); f.scale.set(1.1, 0.42, 0.9); f.position.copy(V(x, y, 0.83)); place.add(f)
+        if (mm.sides) { const sd = new THREE.Mesh(new THREE.SphereGeometry(0.035, 10, 8), this.std(mm.sides, 0.7)); sd.scale.set(1, 0.6, 1); sd.position.copy(V(x + (x < 4 ? 0.05 : -0.05), y + 0.06, 0.83)); place.add(sd) }
+        this.cyl(place, x + (x < 4 ? 0.22 : -0.22), y + 0.15, 0.786, 0.92, 0.03, glassM, 0.035)
+        if (mm.drink !== '#e8f2f4') this.cyl(place, x + (x < 4 ? 0.22 : -0.22), y + 0.15, 0.79, 0.86, 0.027, this.std(mm.drink, 0.3), 0.032)
+      }))
+      // something to share in the middle
+      const share = new THREE.Group(); set.add(share)
+      ;[9.4, 11.8].forEach(y => { this.cyl(share, 3.9, y, 0.786, 0.81, 0.2, this.std('#f4f1ec', 0.3)); const p = new THREE.Mesh(new THREE.SphereGeometry(0.12, 14, 10), this.std(meal === 'breakfast' ? '#e0b25c' : meal === 'lunch' ? '#7ea85a' : '#a6532e', 0.6)); p.scale.set(1, 0.4, 1); p.position.copy(V(3.9, y, 0.83)); share.add(p) })
+      if (meal === 'dinner') [10.0, 11.2].forEach(y => { this.cyl(share, 3.9, y, 0.786, 0.95, 0.025, this.std('#f4efe4', 0.6)); const fl = new THREE.Mesh(new THREE.SphereGeometry(0.02, 8, 6), this.glow('#ffb15a', 2.2)); fl.position.copy(V(3.9, y, 0.97)); share.add(fl) })
+      this.mealGroups[meal] = set
+    })
+  }
+
+  private receptionist?: Parts
+  private mealSets: Record<string, THREE.Group[]> = {}
+  private mealGroups: Record<string, THREE.Group> = {}
+  private chefParts?: Parts
+  private chefShadow?: THREE.Mesh
+  private servePhase = 0
+  // the chef plates up at the counter, carries each meal out to the table before it starts, and clears it after
+  private stepService(m: number, dt: number, t: number) {
+    const c = this.chefParts!, home: Pt = [1.3, 12.55]
+    let serving: string | null = null, frac = 1, showing: string | null = null
+    for (const meal of ['breakfast', 'lunch', 'dinner'] as const) {
+      const [a, b] = MEALS[meal], lead = 14
+      if (m >= a - lead && m < a) { serving = meal; frac = (m - (a - lead)) / lead; showing = meal }
+      else if (m >= a && m < b) showing = meal
+    }
+    for (const meal of ['breakfast', 'lunch', 'dinner']) {
+      const grp = this.mealGroups[meal]; if (!grp) continue
+      grp.visible = showing === meal
+      this.mealSets[meal].forEach((p, i, all) => { p.visible = showing !== meal ? false : serving === meal ? i < Math.floor(frac * (all.length + 1)) : true })
+    }
+    // walking the plates out: counter, round the end of the table, back again
+    let pos: Pt = home, face = -Math.PI / 2, walking = false
+    if (serving) {
+      this.servePhase += dt
+      const loop: Pt[] = [[1.3, 12.55], [1.6, 13.55], [3.9, 13.55], [3.9, 13.4]], cyc = 14, ph = this.servePhase % cyc
+      const along = (u: number): [Pt, number] => { const seg = loop.length - 1, x = Math.min(seg - 1e-6, u * seg), i = Math.floor(x), f = x - i, p0 = loop[i], p1 = loop[i + 1]; return [[p0[0] + (p1[0] - p0[0]) * f, p0[1] + (p1[1] - p0[1]) * f], Math.atan2(p1[0] - p0[0], p1[1] - p0[1])] }
+      if (ph < 5) { const [p, a] = along(ph / 5); pos = p; face = a; walking = true }
+      else if (ph < 7.5) { pos = loop[loop.length - 1]; face = Math.PI }
+      else if (ph < 12.5) { const [p, a] = along(1 - (ph - 7.5) / 5); pos = p; face = a + Math.PI; walking = true }
+      else { pos = home; face = -Math.PI / 2 }
+    } else this.servePhase = 0
+    c.root.position.copy(V(pos[0], pos[1], 0)); c.root.rotation.y = face
+    if (this.chefShadow) this.chefShadow.position.copy(V(pos[0], pos[1], 0.016))
+    const sw = walking ? Math.sin(t * 9) * 0.5 : 0
+    c.legL.rotation.x = sw; c.legR.rotation.x = -sw; c.kneeL.rotation.x = walking ? Math.max(0, sw) * 1.1 : 0; c.kneeR.rotation.x = walking ? Math.max(0, -sw) * 1.1 : 0
+    // carrying a plate in each hand when walking out, plating at the counter otherwise
+    if (walking) { c.armL.rotation.x = -0.55; c.armR.rotation.x = -0.55; c.elbowL.rotation.x = -1.0; c.elbowR.rotation.x = -1.0 }
+    else { c.armR.rotation.x = -0.45 + Math.sin(t * 2.4) * 0.22; c.armL.rotation.x = -0.35 + Math.sin(t * 1.7 + 1) * 0.1; c.elbowL.rotation.x = -1.2; c.elbowR.rotation.x = -1.3 }
   }
 
   // ---------- fireplace lounge ----------
@@ -1366,7 +1450,7 @@ export class OfficeEngine {
       if (!m) { const t = this.tags.get(id); if (t) { this.scene.remove(t.obj); this.tags.delete(id) } continue }
       const t = this.tag(id, V((o.x0 + o.x1) / 2, 2.0, 2.05), 'o3-tag', () => this.o.onOpen(id))
       const b = this.bodies.get(id), act = this.plans.get(id)?.act || 'away'
-      const [lbl, dot] = b?.path ? ['On the move', '#ffffff'] : ACT_LABEL[act]
+      const [lbl, dot] = b?.path ? ['On the move', '#ffffff'] : actLabel(act, this.state.t)
       const key = `${m.name}|${lbl}|${m.count}|${m.score}`
       if (t.key !== key) {
         t.key = key; t.el.style.setProperty('--ag', LOOKS[id].accent)
@@ -1480,8 +1564,13 @@ export class OfficeEngine {
     if (this.anim.chef) {
       const d = this.state.t, m = d.getHours() * 60 + d.getMinutes(), wk = d.getDay() > 0 && d.getDay() < 6
       this.anim.chef.root.visible = true; void wk
-      this.anim.chef.armR.rotation.x = -0.45 + Math.sin(t * 2.4) * 0.22; this.anim.chef.armL.rotation.x = -0.35 + Math.sin(t * 1.7 + 1) * 0.1
-      if (this.anim.lunch) this.anim.lunch.visible = m >= 11 * 60 + 50 && m < 13 * 60 + 25
+      this.stepService(m, dt, t)
+      if (this.receptionist) {
+        const r = this.receptionist, cyc = t % 18, waving = cyc > 14
+        r.head.rotation.y = Math.sin(t * 0.4) * 0.35
+        r.armR.rotation.x = waving ? -2.6 : -0.35; r.armR.rotation.z = waving ? 0.25 + Math.sin(t * 9) * 0.25 : 0.05; r.elbowR.rotation.x = waving ? -0.3 : -1.1
+        r.armL.rotation.x = -0.35; r.elbowL.rotation.x = -1.1
+      }
     }
     // a rally when both players are at the table
     if (this.anim.ball) {
