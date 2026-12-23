@@ -17,9 +17,9 @@ export const DEPTH = 4, CORR = 5.3
 export const HOLO: Pt = [14.5, 10.5]
 export const deskOf = (id: AgentKey) => { const o = OFF[id]; const xc = (o.x0 + o.x1) / 2; return { xc, x0: xc - (id === 'iris' ? 1 : 0.78), x1: xc + (id === 'iris' ? 1 : 0.78) } }
 
-export type Zone = 'office' | 'cafe' | 'atrium' | 'board' | 'out'
+export type Zone = 'office' | 'cafe' | 'atrium' | 'board' | 'games' | 'out'
 export type Spot = { key: string; x: number; y: number; zone: Zone; office?: AgentKey; pose: 'sit' | 'stand'; facing: 'front' | 'back'; cover?: 'desk' | 'cafe' | 'board' }
-export type Act = 'away' | 'desk' | 'standup' | 'coffee' | 'lunch' | 'review' | 'meet'
+export type Act = 'away' | 'desk' | 'standup' | 'coffee' | 'lunch' | 'review' | 'meet' | 'games'
 
 export const CAFE_SEATS: Pt[] = [[2.72, 8.6], [2.72, 9.85], [2.72, 11.1], [2.72, 12.35], [5.08, 8.6], [5.08, 9.85], [5.08, 11.1], [5.08, 12.35]]
 export const BOARD_SEATS: Pt[] = [[21.6, 10.15], [22.85, 10.15], [24.1, 10.15], [21.6, 12.45], [22.85, 12.45], [24.1, 12.45]]
@@ -31,6 +31,7 @@ export function spotFor(id: AgentKey, act: Act, target?: AgentKey): Spot {
   if (act === 'coffee') return { key: `coffee:${k}`, x: 1.3 + (k % 2) * 0.55, y: 7.55 + k * 0.42, zone: 'cafe', pose: 'stand', facing: 'back' }
   if (act === 'standup') { const a = (k / 8) * Math.PI * 2 + 0.3, x = HOLO[0] + Math.cos(a) * 1.65, y = HOLO[1] + Math.sin(a) * 1.65; return { key: `standup:${k}`, x, y, zone: 'atrium', pose: 'stand', facing: x + y > HOLO[0] + HOLO[1] ? 'back' : 'front' } }
   if (act === 'review' && target) { const o = OFF[target]; return { key: `review:${target}`, x: (o.x0 + o.x1) / 2 + 0.55, y: 2.95, zone: 'office', office: target, pose: 'stand', facing: 'back' } }
+  if (act === 'games') { const first = id === 'carlos' || id === 'leo'; return { key: `games:${id}`, x: 9.9, y: first ? 6.95 : 10.8, zone: 'games', pose: 'stand', facing: first ? 'front' : 'back' } }
   if (act === 'meet') { const i = ['amara', 'zara', 'nia'].indexOf(id); const [x, y] = BOARD_SEATS[Math.max(0, i)]; return { key: `board:${id}`, x, y, zone: 'board', pose: 'sit', facing: 'front', cover: 'board' } }
   return { key: 'out', x: 11.5, y: 16.8, zone: 'out', pose: 'stand', facing: 'front' }
 }
@@ -52,6 +53,8 @@ export function plan(id: AgentKey, t: Date): { act: Act; target?: AgentKey } {
   if (m >= lunch && m < lunch + 40) return { act: 'lunch' }
   const c1 = 10 * 60 + Math.round(r('c1') * 70), c2 = 14 * 60 + 15 + Math.round(r('c2') * 95)
   if ((m >= c1 && m < c1 + 9) || (m >= c2 && m < c2 + 9)) return { act: 'coffee' }
+  // ping pong: Carlos and Nia after the first lunch sitting, Leo and Kenji late in the afternoon
+  if ((['carlos', 'nia'].includes(id) && m >= 12 * 60 + 37 && m < 12 * 60 + 57) || (['leo', 'kenji'].includes(id) && m >= 16 * 60 + 10 && m < 16 * 60 + 28)) return { act: 'games' }
   if (['amara', 'zara', 'nia'].includes(id) && m >= 15 * 60 + 30 && m < 15 * 60 + 55 && wd >= 1 && wd <= 5) return { act: 'meet' }
   if (id === 'iris' && t.getHours() >= 10 && t.getHours() <= 16 && m % 60 >= 20 && m % 60 < 32) {
     const mates = ORDER.filter(x => x !== 'iris')
@@ -65,6 +68,7 @@ export function exitPath(s: Spot): Pt[] {
   if (s.zone === 'office') { const ox = OFF[s.office!].x0, dx = ox + 0.85; return s.y < 2.4 ? [[s.x, s.y], [ox + 0.42, s.y], [ox + 0.42, 3.3], [dx, 4.6], [dx, CORR]] : [[s.x, s.y], [dx, 3.3], [dx, 4.6], [dx, CORR]] }
   if (s.zone === 'cafe') return [[s.x, s.y], [s.x, 7.35], [6.3, 7.35], [6.3, 6.5], [6.3, CORR]]
   if (s.zone === 'atrium') { const lane = s.x > HOLO[0] - 0.4 ? 17 : 11.4; return [[s.x, s.y], [lane, s.y], [lane, 6.9], [lane, CORR]] }
+  if (s.zone === 'games') return s.y > 9 ? [[s.x, s.y], [11.25, s.y], [11.25, 6.0], [11.25, CORR]] : [[s.x, s.y], [s.x, 6.0], [s.x, CORR]]
   if (s.zone === 'board') return s.y > 11 ? [[s.x, s.y], [20.35, s.y], [20.35, 8.8], [20.1, 7.3], [20.1, CORR]] : [[s.x, s.y], [s.x, 8.8], [20.1, 8.8], [20.1, 7.3], [20.1, CORR]]
   return [[11.5, 16.8], [11.5, 14.9], [11.5, 6.6], [11.5, CORR]]
 }
@@ -90,5 +94,5 @@ export function skyAt(h: number) {
 export const SHORT: Record<AgentKey, string> = { fatima: 'Assistant', amara: 'Finance', carlos: 'Creative', leo: 'Growth', nia: 'Comms', kenji: 'Tech', zara: 'Accounts', iris: 'Quality' }
 export const ACT_LABEL: Record<Act, [string, string]> = {
   desk: ['At desk', '#5ee0a0'], standup: ['Stand-up', '#7cc0ff'], coffee: ['Coffee', '#f5c451'], lunch: ['Lunch', '#f5c451'],
-  review: ['Reviewing work', '#b892ff'], meet: ['In a meeting', '#7cc0ff'], away: ['Out of office', '#5b6270'],
+  review: ['Reviewing work', '#b892ff'], games: ['Ping pong', '#ff7a59'], meet: ['In a meeting', '#7cc0ff'], away: ['Out of office', '#5b6270'],
 }

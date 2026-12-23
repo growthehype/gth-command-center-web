@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import { LOOKS, type AgentKey } from './AgentAvatar'
+import { LOOKS, NICK, type AgentKey } from './AgentAvatar'
 import { W, D, WALL, ORDER, OFF, DEPTH, CORR, HOLO, deskOf, CAFE_SEATS, BOARD_SEATS, spotFor, rnd, plan, exitPath, route, skyAt, SHORT, ACT_LABEL, type Pt, type Spot, type Act } from './office/sim'
 
 /**
@@ -318,6 +318,13 @@ const Static = memo(function Static({ onOpen }: { onOpen: (id: AgentKey) => void
         {[8.9, 10.6, 12.3].map(y => <g key={y}><polyline points={pts([3.9, y, WALL + 0.2], [3.9, y, 2.25])} stroke={M.brass} strokeWidth={0.6} /><Disc x={3.9} y={y} z={2.25} r={0.2} fill={lit(M.brass, 0.25)} /></g>)}
         <Plant x={0.7} y={14.2} big />
         <Plant x={7.8} y={6.7} />
+      </g>
+
+      {/* games: ping pong */}
+      <g>
+        <Box x0={9.15} y0={7.5} x1={10.67} y1={10.24} z0={0.7} z1={0.76} c="#121214" top="#16161a" edge="#f4f2ee" />
+        {[[9.3, 7.7], [10.52, 7.7], [9.3, 10.04], [10.52, 10.04]].map(([x, y]) => <Cyl key={`${x}${y}`} x={x} y={y} z0={0} z1={0.7} r={0.03} c={M.brass} />)}
+        <Box x0={9.0} y0={8.86} x1={10.82} y1={8.88} z0={0.76} z1={0.91} c="#e9e7e2" />
       </g>
 
       {/* atrium: rug, sofas, Jarvis's plinth */}
@@ -639,7 +646,7 @@ export default function Office({ team, now, live, status, needsVoice, talking, o
               const s0 = sim.current[id], act = plans[id]?.act || 'away'
               const [lbl, dot] = s0?.path ? ['On the move', '#ffffff'] : ACT_LABEL[act]
               const m = byId[id]
-              return <g key={id} onClick={() => onOpen(id)} style={{ cursor: 'pointer' }}><Callout ax={ax} ay={ay} bx={Math.min(668, ax - 14)} by={ay - 30 - h} w={w} h={h} accent={LOOKS[id].accent} title={m.name.toUpperCase()} right={m.count ? String(m.count) : undefined} sub={`${SHORT[id]} · ${lbl}`} dot={dot} bar={m.score ?? null} /></g>
+              return <g key={id} onClick={() => onOpen(id)} style={{ cursor: 'pointer' }}><Callout ax={ax} ay={ay} bx={Math.min(668, ax - 14)} by={ay - 30 - h} w={w} h={h} accent={LOOKS[id].accent} title={m.name.toUpperCase()} right={m.count ? String(m.count) : undefined} sub={`${NICK[id]} · ${lbl}`} dot={dot} bar={m.score ?? null} /></g>
             })}
             {(() => { const [ax, ay] = P(0.12, 10.6, WALL + 0.14); const n = people.filter(p => ['lunch', 'coffee'].includes(p.plan.act) && !p.s.path).length; return <Callout ax={ax} ay={ay} bx={ax - 14} by={ay - 72} accent="#e7c78f" title="CAFÉ" sub={n ? `${n} on a break` : 'Espresso bar · open'} dot={n ? '#f5c451' : '#5b6270'} /> })()}
             {(() => { const [ax, ay] = P(W, 11.2, 3.0); const n = people.filter(p => p.plan.act === 'meet' && !p.s.path).length; return <Callout ax={ax} ay={ay} bx={ax + 18} by={ay - 21} accent="#e7c78f" title="BOARDROOM" sub={n ? `In session · ${n}` : 'Client review 3:30'} dot={n ? '#7cc0ff' : '#5b6270'} /> })()}

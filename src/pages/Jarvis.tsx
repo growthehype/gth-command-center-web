@@ -13,7 +13,7 @@ import { recordListen, canRecord, primeRecorder } from '@/lib/record-listen'
 import { listMics, chosenMicId, savedMicId, saveMicId, openMic, type Mic as MicDevice } from '@/lib/mic'
 import { speakJarvis, speakStream, warmQuickLines, stopJarvis, primeAudio, voiceLevel, startWake, resetVoiceProblems, setVoiceEconomy, JARVIS_VOICES, savedJarvisVoice, saveJarvisVoice, VOICE_SPEEDS, savedVoiceSpeed, saveVoiceSpeed, type VoiceSpeed, type WakeHandle, type VoiceProblem } from '@/lib/jarvis-audio'
 import Reactor, { type ReactorState } from '@/components/jarvis/Reactor'
-import AgentAvatar, { LOOKS, type AgentKey } from '@/components/jarvis/AgentAvatar'
+import AgentAvatar, { LOOKS, NICK, type AgentKey } from '@/components/jarvis/AgentAvatar'
 import CountUp from '@/components/ui/CountUp'
 import { hereNow, primeHere, locationOn, setLocationOn, askLocationPermission } from '@/lib/here'
 import { JarvisMusic, musicCommand, quickMusic, spokenTitle, type MusicState, type MusicCommand, type Track } from '@/lib/jarvis-music'
@@ -1095,7 +1095,7 @@ export default function Jarvis() {
                   <AgentAvatar agent={a.id} size={40} speaking={on && state === 'speaking'} />
                   {a.count > 0 && <i className="jv-mate-n">{a.count}</i>}
                 </span>
-                <span className="jv-mate-t"><b>{a.name}{score != null && <s>{score}</s>}</b><em>{SHORT_ROLE[a.id] || a.role}</em></span>
+                <span className="jv-mate-t"><b>{a.name}{score != null && <s>{score}</s>}</b><em>{NICK[a.id as AgentKey] || SHORT_ROLE[a.id] || a.role}</em></span>
               </button>
             )
           })}
@@ -1159,7 +1159,7 @@ export default function Jarvis() {
             <div className="jv-office">
               {officeMode === '3d' ? (
                 <Office3D
-                  team={(hud?.team || []).map(a => ({ id: a.id, name: a.name, role: a.role, count: a.count, headline: a.headline, score: a.growth?.score != null ? Math.round(a.growth.score) : null }))}
+                  team={(hud?.team || []).map(a => ({ id: a.id, name: a.name, role: a.role, count: a.count, headline: priv ? hideMoney(a.headline) : a.headline, score: a.growth?.score != null ? Math.round(a.growth.score) : null }))}
                   now={clock}
                   live={crewNow ? { id: crewNow.id, text: priv ? hideMoney(crewNow.headline) : crewNow.headline } : null}
                   status={needsMic ? 'Tap me to turn on voice' : statusLabel}
@@ -1383,7 +1383,7 @@ export default function Jarvis() {
             <button className="jv-icon jv-agent-x" onClick={() => setAgentOpen(null)} aria-label="Close"><X size={15} /></button>
             <div className="jv-agent-hero">
               <AgentAvatar agent={a.id} size={112} ring speaking={talkingAbout.includes(a.id) && state === 'speaking'} />
-              <div><h3>{a.name}</h3><p>{a.role}</p><span>{a.count} {a.count === 1 ? 'action' : 'actions'} this week</span></div>
+              <div><h3>{a.name}</h3><p>{NICK[a.id as AgentKey] ? `${NICK[a.id as AgentKey]} · ${a.role}` : a.role}</p><span>{a.count} {a.count === 1 ? 'action' : 'actions'} this week</span></div>
             </div>
             {a.growth && (a.growth.score != null || a.growth.lessons > 0) && (
               <div className="jv-agent-growth">

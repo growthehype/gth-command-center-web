@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import type { AgentKey } from '../AgentAvatar'
-import { ORDER, plan } from './sim'
+import AgentAvatar, { LOOKS, NICK, CREW_NAME, type AgentKey } from '../AgentAvatar'
+import { ORDER, plan, ACT_LABEL, SHORT, type Act } from './sim'
 import { IS_TOUCH_DEVICE } from '@/lib/device'
 import type { OfficeEngine } from './engine'
 
@@ -17,6 +17,8 @@ export default function Office3D({ team, now, live, status, talking, snowing, pa
   const eng = useRef<OfficeEngine | null>(null)
   const cb = useRef({ onOpen, onCore, onSlow }); cb.current = { onOpen, onCore, onSlow }
   const [ready, setReady] = useState(false)
+  // who's in, who's where, and what they're working on: opened from the numbers
+  const [panel, setPanel] = useState<null | 'all' | 'in' | 'desk' | 'break' | 'week'>(null)
   // "Play a day": a whole workday in about 90 seconds
   const [demo, setDemo] = useState<number | null>(null)
   const [demoNow, setDemoNow] = useState<Date | null>(null)
@@ -41,10 +43,14 @@ export default function Office3D({ team, now, live, status, talking, snowing, pa
     }).catch(() => cb.current.onSlow())
     return () => { dead = true; eng.current?.dispose(); eng.current = null }
   }, [])
-  useEffect(() => { eng.current?.set({ team, t, speed: demo != null ? 5.2 : 1, live, status, talking, snowing, paused }) })
+  useEffect(() => { eng.current?.set({ team, t, speed: demo != null ? 5.2 : 1, live: null, status, talking, snowing, paused }) })
 
   const acts = team.map(m => plan(m.id, t).act)
   const inCount = acts.filter(a => a !== 'away').length, atDesk = acts.filter(a => a === 'desk').length, onBreak = acts.filter(a => a === 'lunch' || a === 'coffee').length
+  const rows = team.map((m, i) => ({ m, act: acts[i] as Act }))
+    .filter(r => panel === 'in' ? r.act !== 'away' : panel === 'desk' ? r.act === 'desk' : panel === 'break' ? (r.act === 'lunch' || r.act === 'coffee') : true)
+    .sort((a, b) => panel === 'week' ? (b.m.count || 0) - (a.m.count || 0) : ORDER.indexOf(a.m.id) - ORDER.indexOf(b.m.id))
+  const TABS: [NonNullable<typeof panel>, string, number][] = [['all', 'Everyone', team.length], ['in', 'In the office', inCount], ['desk', 'At their desks', atDesk], ['break', 'On a break', onBreak], ['week', 'Most active', team.reduce((n, m) => n + (m.count || 0), 0)]]
   const clock = t.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' }).replace('a.m.', 'AM').replace('p.m.', 'PM')
   const day = t.toLocaleDateString('en-CA', { weekday: 'short' })
   void ORDER
@@ -56,19 +62,44 @@ export default function Office3D({ team, now, live, status, talking, snowing, pa
           <em><i className={demo != null ? 'is-play' : ''} />{demo != null ? 'Playing a day' : 'Live'}</em>
           <b>GTH Headquarters</b>
           <span>Penthouse · Edmonton · {day} {clock}{snowing ? ' · snowing' : ''}</span>
+          {live && <button type="button" className="o3-live" key={live.id + live.text} onClick={() => onOpen(live.id)} style={{ ['--ag' as any]: LOOKS[live.id].accent }}><AgentAvatar agent={live.id} size={22} /><b>{team.find(m => m.id === live.id)?.name}</b><span>{live.text}</span></button>}
         </div>
         <div className="of-stats">
-          <div><b>{inCount}</b><span>In the office</span></div>
-          <div><b>{atDesk}</b><span>At their desks</span></div>
-          <div><b>{onBreak}</b><span>On a break</span></div>
-          <div><b>{team.reduce((n, m) => n + (m.count || 0), 0)}</b><span>Done this week</span></div>
-          <button type="button" onClick={() => setDemo(d => (d == null ? performance.now() : null))}>{demo == null ? 'Play a day' : 'Back to live'}</button>
+          <button type="button" className={`of-stat${panel === 'in' ? ' is-on' : ''}`} onClick={() => setPanel(p => p === 'in' ? null : 'in')}><b>{inCount}</b><span>In the office</span></button>
+          <button type="button" className={`of-stat${panel === 'desk' ? ' is-on' : ''}`} onClick={() => setPanel(p => p === 'desk' ? null : 'desk')}><b>{atDesk}</b><span>At their desks</span></button>
+          <button type="button" className={`of-stat${panel === 'break' ? ' is-on' : ''}`} onClick={() => setPanel(p => p === 'break' ? null : 'break')}><b>{onBreak}</b><span>On a break</span></button>
+          <button type="button" className={`of-stat${panel === 'week' ? ' is-on' : ''}`} onClick={() => setPanel(p => p === 'week' ? null : 'week')}><b>{team.reduce((n, m) => n + (m.count || 0), 0)}</b><span>Done this week</span></button>
+          <button type="button" className="of-play" onClick={() => setDemo(d => (d == null ? performance.now() : null))}>{demo == null ? 'Play a day' : 'Back to live'}</button>
         </div>
       </div>
       <div className="of-scroll o3-stage" ref={host}>
         <div className="o3-scrim" />
         {!ready && <div className="o3-loading"><i /><span>Opening the office</span></div>}
         <div className="of-mode"><button className="is-on" type="button">3D</button><button type="button" onClick={() => onMode('2d')}>2D</button></div>
+        <button type="button" className={`o3-teambtn${panel ? ' is-on' : ''}`} onClick={() => setPanel(p => (p ? null : 'all'))}>{panel ? 'Close' : CREW_NAME}</button>
+        {panel && (
+          <aside className="o3-panel" aria-label="The team right now">
+            <div className="o3-tabs">{TABS.map(([k, l, n]) => <button key={k} type="button" className={panel === k ? 'is-on' : ''} onClick={() => setPanel(k)}>{l}<em>{n}</em></button>)}</div>
+            <ul>
+              {rows.map(({ m, act }) => {
+                const [lbl, dot] = ACT_LABEL[act]
+                return (
+                  <li key={m.id}>
+                    <button type="button" onClick={() => onOpen(m.id)} style={{ ['--ag' as any]: LOOKS[m.id].accent }}>
+                      <AgentAvatar agent={m.id} size={38} />
+                      <span className="o3-row">
+                        <span className="o3-row-top"><b>{m.name}</b><i style={{ background: dot }} /><em>{lbl}</em></span>
+                        <span className="o3-row-role">{NICK[m.id]} · {SHORT[m.id]} · {m.count || 0} done this week{m.score != null ? ` · score ${m.score}` : ''}</span>
+                        {m.headline && <span className="o3-row-now">{m.headline}</span>}
+                      </span>
+                    </button>
+                  </li>
+                )
+              })}
+              {!rows.length && <li className="o3-empty">Nobody right now.</li>}
+            </ul>
+          </aside>
+        )}
       </div>
     </div>
   )
