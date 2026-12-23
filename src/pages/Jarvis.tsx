@@ -1028,7 +1028,7 @@ export default function Jarvis() {
   const time = clock.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', second: '2-digit', timeZone: 'America/Edmonton' }).replace('a.m.', 'AM').replace('p.m.', 'PM')
 
   const screen = (
-    <div className={`jv is-${state}${(answer || heard) && state !== 'boot' ? ' has-dialog' : ''}`} role="dialog" aria-modal="true" aria-label="Jarvis">
+    <div className={`jv is-${state}${(answer || heard) && state !== 'boot' ? ' has-dialog' : ''}${agentOpen ? ' has-sheet' : ''}`} role="dialog" aria-modal="true" aria-label="Jarvis">
       <div className="jv-wall" aria-hidden="true" />
       <div className="jv-grid" aria-hidden="true" />
       <header className="jv-top">
@@ -1327,10 +1327,13 @@ export default function Jarvis() {
       </footer>
 
       {agentOpen && hud?.team && (() => {
-        const a = hud.team.find(x => x.id === agentOpen)!
+        const a = hud.team.find(x => x.id === agentOpen)
+        if (!a) return null
         const look = LOOKS[a.id]
         const stats = Object.entries(a.stats).filter(([, v]) => v !== 0 && v !== '$0').map(([k, v]) => [k, priv && /\$/.test(String(v)) ? '$ ••••' : v] as [string, string | number])
         return (
+          <>
+          <div className="jv-sheet-scrim" onClick={() => setAgentOpen(null)} aria-hidden="true" />
           <div className="jv-agent-sheet" role="dialog" aria-label={`${a.name}, ${a.role}`} style={{ ['--ag' as any]: look.accent }}>
             <button className="jv-icon jv-agent-x" onClick={() => setAgentOpen(null)} aria-label="Close"><X size={15} /></button>
             <div className="jv-agent-hero">
@@ -1353,8 +1356,9 @@ export default function Jarvis() {
             {stats.length > 0 && <div className="jv-agent-stats">{stats.slice(0, 4).map(([k, v]) => <div key={k}><b>{String(v)}</b><em>{k.replace(/_/g, ' ')}</em></div>)}</div>}
             <h4>This week</h4>
             {a.done.length ? <ul className="jv-agent-log">{a.done.map((d, i) => <li key={i}>{priv ? hideMoney(d) : d}</li>)}</ul> : <p className="jv-hint">Nothing logged for {a.name} yet this week.</p>}
-            <button className="jv-agent-ask" disabled={state === 'boot'} onClick={() => { primeAudio(); ask(`What has ${a.name} done this week?`) }}><Mic size={14} /> Ask Jarvis about {a.name}</button>
+            <button className="jv-agent-ask" disabled={state === 'boot'} onClick={() => { primeAudio(); setAgentOpen(null); ask(`What has ${a.name} done this week?`) }}><Mic size={14} /> Ask Jarvis about {a.name}</button>
           </div>
+          </>
         )
       })()}
 
