@@ -131,18 +131,20 @@ function boardRug() {
 }
 // blue merle coat: silver grey with black patches
 function merleTex() {
+  // mostly white, with soft grey merle patches and a few black marks over the back
   const [c, g] = canvas(256, 256)
-  g.fillStyle = '#868b92'; g.fillRect(0, 0, 256, 256)
-  for (let i = 0; i < 260; i++) { g.fillStyle = rnd('ml' + i) > 0.5 ? 'rgba(200,204,208,0.35)' : 'rgba(110,114,120,0.35)'; g.beginPath(); g.arc(rnd('mx' + i) * 256, rnd('my' + i) * 256, 2 + rnd('mr' + i) * 5, 0, 7); g.fill() }
-  for (let i = 0; i < 30; i++) { g.fillStyle = '#16161a'; g.beginPath(); const x = rnd('mbx' + i) * 256, y = rnd('mby' + i) * 256, r = 6 + rnd('mbr' + i) * 22; g.ellipse(x, y, r, r * (0.6 + rnd('mbe' + i) * 0.6), rnd('mba' + i) * 3, 0, 7); g.fill() }
+  g.fillStyle = '#efece7'; g.fillRect(0, 0, 256, 256)
+  for (let i = 0; i < 16; i++) { g.fillStyle = `rgba(${120 + rnd('mg' + i) * 40},${124 + rnd('mg' + i) * 40},${130 + rnd('mg' + i) * 40},0.85)`; g.beginPath(); const x = rnd('mgx' + i) * 256, y = rnd('mgy' + i) * 256, r = 10 + rnd('mgr' + i) * 26; g.ellipse(x, y, r, r * (0.6 + rnd('mge' + i) * 0.6), rnd('mga' + i) * 3, 0, 7); g.fill() }
+  for (let i = 0; i < 12; i++) { g.fillStyle = '#1a1a1d'; g.beginPath(); const x = rnd('mbx' + i) * 256, y = rnd('mby' + i) * 256, r = 4 + rnd('mbr' + i) * 10; g.ellipse(x, y, r, r * (0.6 + rnd('mbe' + i) * 0.6), rnd('mba' + i) * 3, 0, 7); g.fill() }
   return tex(c, [1, 1])
 }
 // silver dapple: near-black coat with silver grey dapples
 function dappleTex() {
+  // dark coat covered in small silver dapples
   const [c, g] = canvas(256, 256)
-  g.fillStyle = '#26262a'; g.fillRect(0, 0, 256, 256)
-  for (let i = 0; i < 40; i++) { g.fillStyle = `rgba(${170 + rnd('dv' + i) * 40},${174 + rnd('dv' + i) * 40},${180 + rnd('dv' + i) * 40},${0.55 + rnd('da' + i) * 0.4})`; g.beginPath(); const x = rnd('dx' + i) * 256, y = rnd('dy' + i) * 256, r = 4 + rnd('dr' + i) * 16; g.ellipse(x, y, r, r * (0.5 + rnd('de' + i) * 0.7), rnd('dang' + i) * 3, 0, 7); g.fill() }
-  return tex(c, [1, 1])
+  g.fillStyle = '#232327'; g.fillRect(0, 0, 256, 256)
+  for (let i = 0; i < 150; i++) { const v = 175 + rnd('dv' + i) * 55; g.fillStyle = `rgba(${v},${v + 3},${v + 8},${0.7 + rnd('da' + i) * 0.3})`; g.beginPath(); const x = rnd('dx' + i) * 256, y = rnd('dy' + i) * 256, r = 2.5 + rnd('dr' + i) * 7; g.ellipse(x, y, r, r * (0.6 + rnd('de' + i) * 0.6), rnd('dang' + i) * 3, 0, 7); g.fill() }
+  return tex(c, [1.6, 1.6])
 }
 // fluted oak: warm vertical ribs with soft shading between them
 function flutedOak() {
@@ -871,7 +873,7 @@ export class OfficeEngine {
     const darkOak = new THREE.MeshStandardMaterial({ map: chevronless(), color: '#4a3324', roughness: 0.55 })
     const top = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: 0.05, bevelEnabled: true, bevelThickness: 0.01, bevelSize: 0.01, bevelSegments: 3, curveSegments: 40 }), darkOak); top.rotation.x = -Math.PI / 2; top.position.copy(V(tx, ty, 0.72)); br.add(top)
     this.box(br, tx - 1.3, ty - 0.3, 0, tx + 1.3, ty + 0.3, 0.72, darkOak, 0.02)
-    this.inlay(br, tx, ty, 0.781, 0.7)
+    this.inlay(br, tx, ty, 0.781, 0.7, 0, '#f4f1ec')
     this.contact(br, tx, ty, tL + 0.9, tW + 1.0, 0.5)
     // on the table: a laptop, papers, glass water bottles and tumblers
     const paper = this.std('#f4f1ea', 0.8), clear = new THREE.MeshPhysicalMaterial({ color: '#e8f2f4', transparent: true, opacity: 0.45, roughness: 0.08 })
@@ -965,10 +967,10 @@ export class OfficeEngine {
     const root = new THREE.Group(), body = new THREE.Group(); root.add(body)
     const coat = new THREE.MeshStandardMaterial({ map: long ? dappleTex() : merleTex(), roughness: 0.85 })
     const copper = this.std(long ? '#a8693a' : '#b8733a', 0.8), white = this.std('#f3ede4', 0.85), dark = this.std('#1a1410', 0.4), pink = this.std('#d98a8a', 0.6)
-    const bodyLen = long ? 0.56 : 0.36, legH = long ? 0.1 : 0.13, legY = long ? 0.13 : 0.17, bodyY = long ? 0.2 : 0.25, r = long ? 0.1 : 0.13
+    const bodyLen = long ? 0.56 : 0.38, legH = long ? 0.1 : 0.13, legY = long ? 0.13 : 0.17, bodyY = long ? 0.2 : 0.25, r = long ? 0.1 : 0.112
     const torso = new THREE.Mesh(new THREE.CapsuleGeometry(r, bodyLen, 6, 16), coat); torso.rotation.x = Math.PI / 2; torso.position.set(0, bodyY, 0); body.add(torso)
     const belly = new THREE.Mesh(new THREE.CapsuleGeometry(r * 0.82, bodyLen * 0.8, 6, 12), long ? copper : white); belly.rotation.x = Math.PI / 2; belly.position.set(0, bodyY - r * 0.4, 0.02); body.add(belly)
-    if (!long) { const chest = new THREE.Mesh(new THREE.SphereGeometry(0.12, 16, 12), white); chest.position.set(0, 0.27, 0.22); body.add(chest) }
+    if (!long) { const chest = new THREE.Mesh(new THREE.SphereGeometry(0.105, 16, 12), white); chest.position.set(0, 0.27, 0.22); body.add(chest) }
     const front = bodyLen / 2 + r * 0.6
     const head = new THREE.Group(); head.position.set(0, bodyY + (long ? 0.13 : 0.17), front + (long ? 0.06 : 0.04)); body.add(head)
     const neck = new THREE.Mesh(new THREE.CapsuleGeometry(long ? 0.06 : 0.08, 0.1, 4, 10), coat); neck.position.set(0, bodyY + 0.07, front - 0.02); neck.rotation.x = 0.6; body.add(neck)
