@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { LOOKS, NICK, type AgentKey } from './AgentAvatar'
+import { CREW, tone } from './office/crew'
 import { IS_TOUCH_DEVICE } from '@/lib/device'
 import { W, D, WALL, ORDER, OFF, DEPTH, CORR, HOLO, deskOf, CAFE_SEATS, BOARD_SEATS, spotFor, rnd, plan, exitPath, route, skyAt, SHORT, ACT_LABEL, actLabel, type Pt, type Spot, type Act, type Job } from './office/sim'
 
@@ -107,35 +108,41 @@ const onY = (x: number, y: number, z: number) => { const [a, b] = P(x, y, z); re
 
 // ---------- people ----------
 function Hair({ id, back }: { id: AgentKey; back: boolean }) {
-  const L = LOOKS[id], h = L.hair, hi = L.hairHi
-  const cap = <path d="M-6.9 -54.5 Q-7.2 -62.6 0 -62.9 Q7.2 -62.6 6.9 -54.5 Q4.6 -59.2 0 -59.4 Q-4.6 -59.2 -6.9 -54.5 Z" fill={h} />
-  if (back) {
-    if (L.hairStyle === 'hijab') return <path d="M-8 -54 Q-8.2 -63.5 0 -63.8 Q8.2 -63.5 8 -54 Q8.4 -46 10 -43 L-10 -43 Q-8.4 -46 -8 -54 Z" fill={h} />
-    return (
-      <g>
-        {L.hairStyle === 'puff' && <circle cx={0} cy={-63} r={6} fill={h} />}
-        <circle cx={0} cy={-54.6} r={6.9} fill={h} />
-        {(L.hairStyle === 'waves') && <path d="M-6.8 -55 Q-8 -45 -6 -41 L6 -41 Q8 -45 6.8 -55 Z" fill={h} />}
-        {(L.hairStyle === 'bob') && <path d="M-7 -55 Q-7.6 -48 -5.6 -47.4 L5.6 -47.4 Q7.6 -48 7 -55 Z" fill={h} />}
-        <path d="M-3 -60 Q0 -62 3 -60" stroke={hi} strokeWidth={1.2} fill="none" opacity={0.6} />
-      </g>
-    )
-  }
-  switch (L.hairStyle) {
-    case 'hijab': return null
-    case 'puff': return <g><path d="M-6.9 -55 Q-7.4 -61 -4 -62.4 Q0 -63.6 4 -62.4 Q7.4 -61 6.9 -55 Q4.4 -58.8 0 -59 Q-4.4 -58.8 -6.9 -55 Z" fill={h} /></g>
-    case 'quiff': return <g>{cap}<path d="M-5 -60 Q-1 -66.5 6.8 -62 Q3 -60.5 -0.5 -59.2 Z" fill={h} /><path d="M-1 -63 Q2 -64.6 5 -62.6" stroke={hi} strokeWidth={1} fill="none" /></g>
-    case 'messy': return <g>{cap}<path d="M-6.5 -58.8 L-5.4 -64.2 L-2.7 -60.6 L-0.4 -65.4 L1.9 -60.7 L4.8 -64.4 L6.4 -58.6 Z" fill={h} /></g>
-    case 'bob': return <g>{cap}<path d="M-6.9 -55 Q-7.6 -48.6 -5.2 -47.6 L-5 -55.5 Z M6.9 -55 Q7.6 -48.6 5.2 -47.6 L5 -55.5 Z" fill={h} /><path d="M-6.4 -57.2 Q-1 -60.8 6.4 -57.2 Q2 -58.6 -6.4 -57.2 Z" fill={h} /></g>
-    case 'undercut': return <g><path d="M-6.9 -56 Q-6.9 -63 0 -63.2 Q6.9 -63 6.9 -56 Q3 -59 -6.9 -56 Z" fill={h} /></g>
-    case 'waves': return <g><path d="M-7.2 -54 Q-8.4 -45 -6.4 -41.6 L-4.8 -41.6 L-5.3 -54 Z M7.2 -54 Q8.4 -45 6.4 -41.6 L4.8 -41.6 L5.3 -54 Z" fill={h} />{cap}<path d="M-6.6 -56.4 Q0 -61.6 6.6 -56.4 Q1 -58.4 -6.6 -56.4 Z" fill={h} /></g>
-  }
+  const L = CREW[id], h = L.hair, hi = tone(h, 1.25), st = L.hairStyle
+  const cap = <path d="M-6.9 -54.5 Q-7.2 -62.4 0 -62.7 Q7.2 -62.4 6.9 -54.5 Q5.8 -58.6 4 -59.2 Q0 -60.2 -4 -59.2 Q-5.8 -58.6 -6.9 -54.5 Z" fill={h} />
+  if (st === 'hijab') return back ? <path d="M-8 -54 Q-8.2 -63.5 0 -63.8 Q8.2 -63.5 8 -54 Q8.4 -46 10 -43 L-10 -43 Q-8.4 -46 -8 -54 Z" fill={h} /> : null
+  if (back) return (
+    <g>
+      {st === 'afro' ? <circle cx={0} cy={-56.2} r={9.6} fill={h} /> : <circle cx={0} cy={-54.6} r={6.9} fill={h} />}
+      {st === 'flattop' && <path d="M-6.9 -55 L-6.6 -65.4 Q0 -66.4 6.6 -65.4 L6.9 -55 Z" fill={h} />}
+      {st === 'bun' && <circle cx={0} cy={-53} r={3} fill={h} stroke={hi} strokeWidth={0.5} />}
+      {(st === 'long' || st === 'mane') && <path d="M-6.9 -55 Q-8.6 -46 -7 -40 Q0 -38.4 7 -40 Q8.6 -46 6.9 -55 Z" fill={h} />}
+      <path d="M-3 -60 Q0 -62 3 -60" stroke={hi} strokeWidth={1.1} fill="none" opacity={0.6} />
+    </g>
+  )
+  if (st === 'flattop') return <path d="M-6.9 -54.5 L-6.6 -65.4 Q0 -66.4 6.6 -65.4 L6.9 -54.5 Q6 -58.4 4.6 -58.8 L-4.6 -58.8 Q-6 -58.4 -6.9 -54.5 Z" fill={h} />
+  if (st === 'side') return <g>{cap}<path d="M-6.4 -58 Q-3 -65 6 -61 Q3 -59.8 -0.5 -59.3 Z" fill={h} /><path d="M-3 -62.6 Q1 -64 4.6 -61.6" stroke={hi} strokeWidth={0.7} fill="none" /></g>
+  if (st === 'swept') return <g>{cap}<path d="M-6 -58.4 Q-4 -65 1 -64.6 Q6 -64.4 6.4 -58.4 Q3 -60.4 0 -60.4 Q-3 -60.4 -6 -58.4 Z" fill={h} /></g>
+  if (st === 'long' || st === 'mane') return <g><path d="M-7.1 -55 Q-8.8 -46 -7.4 -40 L-4.2 -40.6 L-5.4 -55 Z M7.1 -55 Q8.8 -46 7.4 -40 L4.2 -40.6 L5.4 -55 Z" fill={h} />{cap}<path d="M0 -62.4 L0 -59.8" stroke={hi} strokeWidth={0.6} /></g>
   return cap
 }
-const h0 = (L: { hair: string }) => L.hair
+/** Hats, on top of the hair and the same from both sides. */
+function Hat({ id }: { id: AgentKey }) {
+  const { hat, beanie } = CREW[id]
+  if (beanie) return <g><path d="M-7 -57.6 Q-7.4 -65.6 0 -65.8 Q7.4 -65.6 7 -57.6 Z" fill={beanie} /><rect x={-7.4} y={-60} width={14.8} height={3.2} rx={1.5} fill={tone(beanie, 1.14)} /></g>
+  if (!hat) return null
+  const c = hat.color, w = hat.kind === 'western'
+  return (
+    <g>
+      <path d={w ? 'M-13.4 -61.6 Q-9 -57.4 0 -57.4 Q9 -57.4 13.4 -61.6 Q11.4 -55.8 0 -55.8 Q-11.4 -55.8 -13.4 -61.6 Z' : 'M-11.4 -58 Q0 -60.4 11.4 -58 Q9 -55.8 0 -55.8 Q-9 -55.8 -11.4 -58 Z'} fill={tone(c, 0.86)} />
+      <path d="M-6.8 -57.4 L-6.1 -65 Q-3 -67.6 0 -65.8 Q3 -67.6 6.1 -65 L6.8 -57.4 Q0 -56.2 -6.8 -57.4 Z" fill={c} />
+      <path d="M-6.8 -57.4 L-6.6 -59.7 Q0 -58.6 6.6 -59.7 L6.8 -57.4 Q0 -56.2 -6.8 -57.4 Z" fill={hat.band} />
+    </g>
+  )
+}
 function Person({ id, pose, facing, typing }: { id: AgentKey; pose: 'sit' | 'stand' | 'walk'; facing: 'front' | 'back'; typing?: boolean }) {
-  const L = LOOKS[id], sit = pose === 'sit', back = facing === 'back'
-  const trouser = id === 'iris' ? '#2a2c33' : '#1b1e26', sleeve = dk(L.outfit, 0.12)
+  const L = CREW[id], shade = tone(L.skin, 0.8), sit = pose === 'sit', back = facing === 'back'
+  const trouser = L.trouser, sleeve = tone(L.sleeves || L.jacket, 0.88), open = !!L.wear && L.wear !== 'knit'
   const hijab = L.hairStyle === 'hijab'
   return (
     <g className={`of-p${pose === 'walk' ? ' is-walk' : ''}${typing ? ' is-typing' : ''}`} transform="scale(1.22)">
@@ -148,32 +155,43 @@ function Person({ id, pose, facing, typing }: { id: AgentKey; pose: 'sit' | 'sta
       )}
       <g transform={sit ? 'translate(0 13)' : undefined}>
         <g className="of-body">
-          {back && <Hair id={id} back />}
           {/* arms behind the torso when typing */}
           <rect className="of-arm of-arm-l" x={-11.4} y={-44.5} width={3.7} height={19.5} rx={1.85} fill={sleeve} />
           <rect className="of-arm of-arm-r" x={7.7} y={-44.5} width={3.7} height={19.5} rx={1.85} fill={sleeve} />
           {!back && <><circle cx={-9.5} cy={-25.4} r={1.9} fill={L.skin} /><circle cx={9.5} cy={-25.4} r={1.9} fill={L.skin} /></>}
-          <path d="M-9 -24 L-8.2 -40.5 Q-8 -45.6 -3 -46.4 L3 -46.4 Q8 -45.6 8.2 -40.5 L9 -24 Z" fill={L.outfit} />
-          <path d="M-9 -24 L-8.2 -40.5 Q-8 -45.6 -3 -46.4 L0 -46.4 L0 -24 Z" fill={L.outfitHi} opacity={0.42} />
-          {!back && !hijab && <path d="M-2.6 -46.2 L0 -41.2 L2.6 -46.2 Z" fill={L.inner} />}
-          {L.collar === 'turtleneck' && !back && <rect x={-2.8} y={-48.4} width={5.6} height={3.4} rx={1.4} fill={dk(L.outfit, 0.08)} />}
-          <rect x={-1.6} y={-49} width={3.2} height={3.6} fill={L.skinShade} />
+          <path d="M-9 -24 L-8.2 -40.5 Q-8 -45.6 -3 -46.4 L3 -46.4 Q8 -45.6 8.2 -40.5 L9 -24 Z" fill={L.jacket} />
+          <path d="M-9 -24 L-8.2 -40.5 Q-8 -45.6 -3 -46.4 L0 -46.4 L0 -24 Z" fill={tone(L.jacket, 1.12)} opacity={0.42} />
+          {!back && L.wear !== 'knit' && (open
+            ? <><path d="M-2.4 -46.3 L-1.9 -24 L1.9 -24 L2.4 -46.3 Z" fill={L.top} /><path d="M-2.4 -46.3 L-1.9 -24 M2.4 -46.3 L1.9 -24" stroke={tone(L.jacket, 0.7)} strokeWidth={0.6} /></>
+            : <><path d="M-2.6 -46.2 L0 -35.6 L2.6 -46.2 Z" fill={L.top} /><path d="M-2.8 -46.2 L0 -35.4 L2.8 -46.2" fill="none" stroke={tone(L.jacket, 0.7)} strokeWidth={0.7} /></>)}
+          {L.fur && (back
+            ? <path d="M-5 -46.4 Q0 -43.6 5 -46.4" stroke={L.fur} strokeWidth={2.6} fill="none" strokeLinecap="round" />
+            : <path d="M-3.4 -46.6 L-3 -37.4 M3.4 -46.6 L3 -37.4" stroke={L.fur} strokeWidth={2.4} fill="none" strokeLinecap="round" />)}
+          {!back && L.neck === 'tie' && <path d="M-0.6 -46 L0.6 -46 L0.8 -38.4 L0 -37 L-0.8 -38.4 Z" fill="#141518" />}
+          {!back && L.square && <rect x={3.8} y={-39.6} width={2.4} height={0.9} fill={L.square} />}
+          <rect x={-1.6} y={-49} width={3.2} height={3.6} fill={shade} />
+          {L.neck === 'knit' && !back && <rect x={-2.2} y={-47.8} width={4.4} height={2.6} rx={1} fill={L.top} />}
+          {!back && (L.chain || L.pendant) && <path d="M-2 -45.8 Q0 -41.6 2 -45.8" stroke={L.chain ? '#d2a552' : '#9a9da4'} strokeWidth={0.55} fill="none" />}
+          {!back && L.scarf && <path d="M-3.4 -47 L3.4 -47 L0 -41.4 Z" fill={L.scarf} />}
+          {L.headphones && <path d="M-3.8 -46.4 Q0 -43.4 3.8 -46.4" stroke="#1a1b1e" strokeWidth={1.9} fill="none" strokeLinecap="round" />}
+          {back && <Hair id={id} back />}
+          {!back && L.hairStyle === 'afro' && <circle cx={0} cy={-57} r={9.4} fill={L.hair} />}
           {hijab && <path d="M-8.3 -54 Q-8.6 -63.6 0 -63.9 Q8.6 -63.6 8.3 -54 Q8.6 -47.5 11 -43.6 L-11 -43.6 Q-8.6 -47.5 -8.3 -54 Z" fill={L.hair} />}
-          {!back && L.hairStyle === 'puff' && <><circle cx={0} cy={-63.4} r={6.4} fill={h0(L)} /><circle cx={-2} cy={-65.4} r={2.2} fill={L.hairHi} opacity={0.45} /></>}
           {!back && <circle cx={0} cy={-54.2} r={hijab ? 5.6 : 6.6} fill={L.skin} />}
-          {!back && !hijab && <><circle cx={-6.6} cy={-53.8} r={1.4} fill={L.skinShade} /><circle cx={6.6} cy={-53.8} r={1.4} fill={L.skinShade} /></>}
+          {!back && !hijab && <><circle cx={-6.6} cy={-53.8} r={1.4} fill={shade} /><circle cx={6.6} cy={-53.8} r={1.4} fill={shade} /></>}
           {!back && <Hair id={id} back={false} />}
           {!back && (
             <g>
               <circle cx={-2.3} cy={-54.4} r={0.8} fill="#1f140d" />
               <circle cx={2.3} cy={-54.4} r={0.8} fill="#1f140d" />
-              <path d="M-1.5 -51.1 Q0 -50 1.5 -51.1" stroke={dk(L.skinShade, 0.2)} strokeWidth={0.7} fill="none" strokeLinecap="round" />
-              {L.beard && <path d="M-6 -53 Q-5.6 -47.6 0 -47 Q5.6 -47.6 6 -53 Q3 -50 0 -50.2 Q-3 -50 -6 -53 Z" fill={L.hair} opacity={0.9} />}
-              {L.glasses && <g fill="none" stroke="#111" strokeWidth={0.6}><circle cx={-2.3} cy={-54.4} r={1.9} /><circle cx={2.3} cy={-54.4} r={1.9} /><path d="M-0.4 -54.4 L0.4 -54.4" /></g>}
-              {L.earrings && <><circle cx={-6.6} cy={-51.6} r={0.8} fill={L.accent} /><circle cx={6.6} cy={-51.6} r={0.8} fill={L.accent} /></>}
+              <path d="M-1.5 -51.1 Q0 -50 1.5 -51.1" stroke={tone(L.skin, 0.55)} strokeWidth={0.7} fill="none" strokeLinecap="round" />
+              {L.beard && <path d="M-6.3 -53.6 Q-5.8 -47.5 0 -47.2 Q5.8 -47.5 6.3 -53.6 Q5 -51.4 2.4 -51.8 Q0 -52.4 -2.4 -51.8 Q-5 -51.4 -6.3 -53.6 Z M-1.6 -51 Q0 -49.6 1.6 -51 Q0 -50.8 -1.6 -51 Z" fillRule="evenodd" fill={L.hair} opacity={L.beard === 'stubble' ? 0.35 : 0.95} />}
+              {L.moustache && <path d="M-2.4 -51.4 Q-1 -52.8 0 -52.2 Q1 -52.8 2.4 -51.4 Q0 -51.7 -2.4 -51.4 Z" fill={L.hair} />}
+              {L.glasses && <g fill="none" stroke="#111" strokeWidth={0.6}><circle cx={-2.3} cy={-54.4} r={1.9} fill={L.glasses === 'shades' ? '#101114' : L.glasses === 'tinted' ? 'rgba(214,150,60,0.45)' : 'none'} /><circle cx={2.3} cy={-54.4} r={1.9} fill={L.glasses === 'shades' ? '#101114' : L.glasses === 'tinted' ? 'rgba(214,150,60,0.45)' : 'none'} /><path d="M-0.4 -54.4 L0.4 -54.4" /></g>}
+              {L.hoops && <><circle cx={-6.6} cy={-51.6} r={0.9} fill="#caa56a" /><circle cx={6.6} cy={-51.6} r={0.9} fill="#caa56a" /></>}
             </g>
           )}
-          {L.headset && <g fill="none" stroke="#24242a" strokeWidth={1.3}><path d="M-6.8 -54 Q-7 -63.8 0 -64 Q7 -63.8 6.8 -54" /><path d="M-6.6 -52.5 Q-4.4 -48.6 -1.5 -49.6" strokeWidth={0.8} /></g>}
+          <Hat id={id} />
         </g>
       </g>
     </g>
