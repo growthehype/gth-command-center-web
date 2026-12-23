@@ -1151,7 +1151,7 @@ export default function Jarvis() {
           {view === 'office' ? (
             <div className="jv-office">
               <Office
-                team={(hud?.team || []).map(a => ({ id: a.id, name: a.name, role: a.role, count: a.count, headline: a.headline }))}
+                team={(hud?.team || []).map(a => ({ id: a.id, name: a.name, role: a.role, count: a.count, headline: a.headline, score: a.growth?.score != null ? Math.round(a.growth.score) : null }))}
                 now={clock}
                 live={crewNow ? { id: crewNow.id, text: priv ? hideMoney(crewNow.headline) : crewNow.headline } : null}
                 status={statusLabel}

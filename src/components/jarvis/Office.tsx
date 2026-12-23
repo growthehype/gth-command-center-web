@@ -12,7 +12,7 @@ import { LOOKS, type AgentKey } from './AgentAvatar'
  * Built to stay smooth on a phone: no filters, no blur, nothing large that animates.
  */
 
-export type OfficeMate = { id: AgentKey; name: string; role: string; count: number; headline?: string }
+export type OfficeMate = { id: AgentKey; name: string; role: string; count: number; headline?: string; score?: number | null }
 type Props = {
   team: OfficeMate[]
   now: Date
@@ -52,7 +52,8 @@ function Box({ x0, y0, z0 = 0, x1, y1, z1, c, top, edge }: { x0: number; y0: num
       <polygon points={pts([x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1])} fill={c} />
       <polygon points={pts([x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1])} fill={dk(c, 0.28)} />
       <polygon points={pts([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1])} fill={top || lit(c, 0.14)} />
-      {edge && <polyline points={pts([x0, y1, z1], [x1, y1, z1], [x1, y0, z1])} fill="none" stroke={edge} strokeWidth={0.9} />}
+      <polyline points={pts([x0, y1, z1], [x1, y1, z1], [x1, y0, z1])} fill="none" stroke={edge || 'rgba(255,255,255,0.12)'} strokeWidth={edge ? 0.9 : 0.6} />
+      <polyline points={pts([x1, y1, z0], [x1, y1, z1])} stroke="rgba(255,255,255,0.07)" strokeWidth={0.6} />
     </g>
   )
 }
@@ -307,6 +308,12 @@ const Static = memo(function Static({ onOpen }: { onOpen: (id: AgentKey) => void
       <rect x={0} y={0} width={len} height={WALL} fill={M.wall} />
       <g clipPath={`url(#of-pane-${id})`}>
         <rect x={0} y={0} width={len} height={WALL} fill="url(#of-sky)" />
+        <g className="of-day-only">{[0.2, 0.55, 0.8].map((f, i) => <ellipse key={i} cx={len * f} cy={2.55 - i * 0.18} rx={2.4 + i} ry={0.22} fill="#ffffff" opacity={0.18} />)}</g>
+        <g className="of-night-only">
+          {Array.from({ length: Math.round(len * 2.2) }, (_, i) => <circle key={i} cx={rnd(id + 's' + i) * len} cy={1.7 + rnd(id + 't' + i) * 1.6} r={0.012 + rnd(id + 'r' + i) * 0.018} fill="#dfe9ff" opacity={0.5 + rnd(id + 'o' + i) * 0.5} />)}
+          <path d={`M0 2.2 C ${len * 0.2} 3.1, ${len * 0.35} 1.7, ${len * 0.55} 2.6 S ${len * 0.85} 1.9, ${len} 2.7 L ${len} 3.4 L 0 3.4 Z`} fill="url(#of-aurora)" opacity={0.55} />
+          <path d={`M0 2.7 C ${len * 0.25} 2.2, ${len * 0.45} 3.2, ${len * 0.7} 2.4 S ${len * 0.9} 3, ${len} 2.5 L ${len} 3.4 L 0 3.4 Z`} fill="url(#of-aurora)" opacity={0.3} />
+        </g>
         {list.map((t, i) => <rect key={i} className="of-tower" x={t.u} y={0.32} width={t.w} height={t.h} />)}
         <g className="of-wins">{list.map((t, i) => t.lit.map(([u, v], k) => <rect key={i + '-' + k} x={u} y={v} width={0.08} height={0.07} />))}</g>
       </g>
@@ -322,10 +329,18 @@ const Static = memo(function Static({ onOpen }: { onOpen: (id: AgentKey) => void
         <linearGradient id="of-spill-l" gradientUnits="userSpaceOnUse" x1={P(0, 7)[0]} y1={P(0, 7)[1]} x2={P(2.6, 7)[0]} y2={P(2.6, 7)[1]}><stop offset="0" stopColor="#fff4dd" stopOpacity="0.1" /><stop offset="1" stopColor="#fff4dd" stopOpacity="0" /></linearGradient>
         <linearGradient id="of-beam" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stopColor="#8fc4ff" stopOpacity="0.32" /><stop offset="1" stopColor="#8fc4ff" stopOpacity="0" /></linearGradient>
       </defs>
+      {/* the model sits on a blueprint grid, like a digital twin of the floor */}
+      <ellipse cx={P(W / 2, D / 2, -0.4)[0]} cy={P(W / 2, D / 2, -0.4)[1] + 30} rx={760} ry={300} fill="url(#of-pedestal)" />
+      <g stroke="#5aaaff" strokeWidth={0.6}>
+        {Array.from({ length: 19 }, (_, i) => -5 + i * 2).map(x => <polyline key={'gx' + x} points={pts([x, -5, -0.42], [x, D + 5, -0.42])} opacity={Math.max(0.02, 0.13 - Math.abs(x - W / 2) * 0.006)} />)}
+        {Array.from({ length: 14 }, (_, i) => -5 + i * 2).map(y => <polyline key={'gy' + y} points={pts([-5, y, -0.42], [W + 5, y, -0.42])} opacity={Math.max(0.02, 0.13 - Math.abs(y - D / 2) * 0.008)} />)}
+      </g>
+      <polyline points={pts([0, D, -0.4], [W, D, -0.4], [W, 0, -0.4])} fill="none" stroke="#5aaaff" strokeWidth={7} opacity={0.08} />
       {/* slab */}
       <polygon points={pts([0, D, -0.4], [W, D, -0.4], [W, D, 0], [0, D, 0])} fill="#0c0c0f" />
       <polygon points={pts([W, 0, -0.4], [W, D, -0.4], [W, D, 0], [W, 0, 0])} fill="#08080a" />
-      <polyline points={pts([0, D, 0], [W, D, 0], [W, 0, 0])} fill="none" stroke={M.brass} strokeWidth={1} opacity={0.5} />
+      <polyline points={pts([0, D, 0], [W, D, 0], [W, 0, 0])} fill="none" stroke="url(#of-brass)" strokeWidth={1.2} opacity={0.8} />
+      <polyline points={pts([0, D, -0.4], [W, D, -0.4], [W, 0, -0.4])} fill="none" stroke="#7cc0ff" strokeWidth={1} opacity={0.65} />
       {/* walls with windows: drawn in each wall's own plane */}
       <polygon points={pts([-0.22, -0.22, WALL + 0.06], [W, -0.22, WALL + 0.06], [W, 0, WALL + 0.06], [0, 0, WALL + 0.06], [0, D, WALL + 0.06], [-0.22, D, WALL + 0.06])} fill={M.cap} />
       <g transform={`matrix(${C * S} ${HF * S} 0 ${-S} 0 0)`}>{wall(W, tR, 'r')}</g>
@@ -333,11 +348,21 @@ const Static = memo(function Static({ onOpen }: { onOpen: (id: AgentKey) => void
       {/* floors */}
       <polygon points={pts([0, 0], [W, 0], [W, D], [0, D])} fill={M.walnut} />
       <g stroke={M.plank} strokeWidth={0.7}>{planks}</g>
+      <polygon points={pts([0, 0], [W, 0], [W, D], [0, D])} fill="url(#of-floor-g)" />
       {ORDER.map(id => { const o = OFF[id]; return <polygon key={id} points={pts([o.x0 + 0.05, 0.05], [o.x1 - 0.05, 0.05], [o.x1 - 0.05, DEPTH - 0.05], [o.x0 + 0.05, DEPTH - 0.05])} fill={M.carpet} /> })}
       <polygon points={pts([0, 6.2], [8.4, 6.2], [8.4, D], [0, D])} fill={M.marble} />
       <g stroke={M.marbleLine} strokeWidth={0.6}>{[7.4, 8.6, 9.8, 11, 12.2, 13.4, 14.6].map(y => <polyline key={y} points={pts([0, y], [8.4, y])} />)}{[1.2, 2.4, 3.6, 4.8, 6, 7.2].map(x => <polyline key={x} points={pts([x, 6.2], [x, D])} />)}</g>
       <polygon points={pts([19, 8], [W, 8], [W, D], [19, D])} fill={M.carpet} />
       <polygon points={pts([20.2, 9.6], [25.6, 9.6], [25.6, 13.2], [20.2, 13.2])} fill="#2a2622" />
+      {/* sunlight through the windows, and LED coves along the glass */}
+      <g className="of-sun">
+        {mull(W - 1, 1.3).map(u => <polygon key={'sr' + u} points={pts([u + 0.12, 0.05], [u + 1.2, 0.05], [u + 2.1, 3.2], [u + 1.02, 3.2])} fill="url(#of-sunbeam)" />)}
+        {mull(D - 1, 1.3).filter(u => u > 5.8).map(u => <polygon key={'sl' + u} points={pts([0.05, u + 0.12], [0.05, u + 1.2], [3.0, u + 1.9], [3.0, u + 0.82])} fill="url(#of-sunbeam-l)" />)}
+      </g>
+      <polyline points={pts([0.06, 0.06, 0.03], [W, 0.06, 0.03])} stroke="#e7c78f" strokeWidth={4} opacity={0.12} />
+      <polyline points={pts([0.06, 0.06, 0.03], [W, 0.06, 0.03])} stroke="#ffe2b0" strokeWidth={0.9} opacity={0.8} />
+      <polyline points={pts([0.06, 0.06, 0.03], [0.06, D, 0.03])} stroke="#e7c78f" strokeWidth={4} opacity={0.12} />
+      <polyline points={pts([0.06, 0.06, 0.03], [0.06, D, 0.03])} stroke="#ffe2b0" strokeWidth={0.9} opacity={0.8} />
       {/* daylight falling in from the windows */}
       <polygon className="of-spill" points={pts([0, 0], [W, 0], [W, 2.6], [0, 2.6])} fill="url(#of-spill-r)" />
       <polygon className="of-spill" points={pts([0, 0], [0, D], [2.6, D], [2.6, 0])} fill="url(#of-spill-l)" />
@@ -347,7 +372,7 @@ const Static = memo(function Static({ onOpen }: { onOpen: (id: AgentKey) => void
         const o = OFF[id], d = deskOf(id)
         return (
           <g key={id} className="of-room" onClick={() => onOpen(id)}>
-            {i > 0 && <polygon points={pts([o.x0, 0, 0], [o.x0, DEPTH, 0], [o.x0, DEPTH, 3.0], [o.x0, 0, 3.0])} fill={M.glass} stroke={M.glassLine} strokeWidth={0.8} />}
+            {i > 0 && <polygon points={pts([o.x0, 0, 0], [o.x0, DEPTH, 0], [o.x0, DEPTH, 3.0], [o.x0, 0, 3.0])} fill="url(#of-glass-v)" stroke={M.glassLine} strokeWidth={0.8} />}
             <polygon points={pts([d.x0 - 0.2, 0.75], [d.x1 + 0.2, 0.75], [d.x1 + 0.2, 3.1], [d.x0 - 0.2, 3.1])} fill={dk(LOOKS[id].accent, 0.78)} opacity={0.55} />
             <Box x0={o.x0 + 0.25} y0={0.04} x1={o.x0 + (id === 'iris' ? 1.6 : 1.45)} y1={0.42} z1={0.6} c={M.desk} edge={M.brass} />
             <Signature id={id} />
@@ -382,15 +407,15 @@ const Static = memo(function Static({ onOpen }: { onOpen: (id: AgentKey) => void
         <Box x0={11.75} y0={9.1} x1={11.95} y1={12.0} z1={0.85} c={M.boucle} />
         <Box x0={13.2} y0={7.85} x1={16.1} y1={8.55} z1={0.42} c={M.boucle} />
         <Box x0={13.2} y0={7.7} x1={16.1} y1={7.9} z1={0.85} c={M.boucle} />
-        <Plant x={11.9} y={7.6} big />
+        <Plant x={9.3} y={13.9} big />
         <Plant x={17.4} y={13.4} />
       </g>
 
       {/* boardroom */}
       <g>
-        <polygon points={pts([19, 8, 0], [19, D, 0], [19, D, 3.0], [19, 8, 3.0])} fill={M.glass} stroke={M.glassLine} strokeWidth={0.8} />
-        <polygon points={pts([20.7, 8, 0], [W, 8, 0], [W, 8, 3.0], [20.7, 8, 3.0])} fill={M.glass} stroke={M.glassLine} strokeWidth={0.8} />
-        <polygon points={pts([19, 8, 0], [19.55, 8, 0], [19.55, 8, 3.0], [19, 8, 3.0])} fill={M.glass} stroke={M.glassLine} strokeWidth={0.8} />
+        <polygon points={pts([19, 8, 0], [19, D, 0], [19, D, 3.0], [19, 8, 3.0])} fill="url(#of-glass-v)" stroke={M.glassLine} strokeWidth={0.8} />
+        <polygon points={pts([20.7, 8, 0], [W, 8, 0], [W, 8, 3.0], [20.7, 8, 3.0])} fill="url(#of-glass-v)" stroke={M.glassLine} strokeWidth={0.8} />
+        <polygon points={pts([19, 8, 0], [19.55, 8, 0], [19.55, 8, 3.0], [19, 8, 3.0])} fill="url(#of-glass-v)" stroke={M.glassLine} strokeWidth={0.8} />
         <polygon points={pts([22, 8.03, 1.15], [25.2, 8.03, 1.15], [25.2, 8.03, 2.75], [22, 8.03, 2.75])} fill="#0b0d12" stroke="#2a2d35" strokeWidth={1} />
         <g transform={onY(22.25, 8.05, 2.42)} className="of-screen"><text fontSize={10} fontWeight={700} fill="#e9e4da" letterSpacing={0.4}>GTH TEAM</text><text y={14} fontSize={7.5} fill={M.brass} letterSpacing={1.2}>STAND-UP 9:15 AT JARVIS</text></g>
         {BOARD_SEATS.slice(0, 3).map(([x, y]) => <Chair key={x} x={x} y={y} back="n" />)}
@@ -405,10 +430,13 @@ const Static = memo(function Static({ onOpen }: { onOpen: (id: AgentKey) => void
       <g>
         <Box x0={15.6} y0={13.7} x1={18.3} y1={14.45} z1={1.05} c="#121317" top={M.stone} edge={M.brass} />
         <g transform={onY(15.85, 14.46, 0.72)}><text fontSize={9.5} fontWeight={800} fill={M.brass} letterSpacing={2.4}>GROW THE HYPE</text></g>
-        <Box x0={10.55} y0={14.85} x1={10.75} y1={15.05} z1={3.0} c="#1c1d22" />
-        <Box x0={12.25} y0={14.85} x1={12.45} y1={15.05} z1={3.0} c="#1c1d22" />
-        <polygon points={pts([10.75, 14.95, 2.82], [12.25, 14.95, 2.82], [12.25, 14.95, 3.0], [10.75, 14.95, 3.0])} fill={M.brass} opacity={0.8} />
-        <polygon points={pts([10.8, 14.2], [12.2, 14.2], [12.2, 15], [10.8, 15])} fill="#151517" />
+        {/* the way in: a slim brass portal with a light line */}
+        <polygon points={pts([10.7, 14.1], [12.3, 14.1], [12.3, 15], [10.7, 15])} fill="#121214" />
+        <polyline points={pts([10.7, 14.1], [12.3, 14.1])} stroke="url(#of-brass)" strokeWidth={1} />
+        <Box x0={10.62} y0={14.9} x1={10.72} y1={15.0} z1={2.9} c="#b08c55" top="#f0d7a2" />
+        <Box x0={12.28} y0={14.9} x1={12.38} y1={15.0} z1={2.9} c="#b08c55" top="#f0d7a2" />
+        <Box x0={10.62} y0={14.9} x1={12.38} y1={15.0} z0={2.82} z1={2.9} c="#b08c55" top="#f0d7a2" />
+        <polyline points={pts([10.75, 14.95, 2.8], [12.25, 14.95, 2.8])} stroke="#fff2d6" strokeWidth={1.2} opacity={0.9} />
       </g>
     </g>
   )
@@ -422,9 +450,12 @@ const FrontGlass = memo(function FrontGlass() {
         const o = OFF[id], dx = o.x0 + 0.35
         return (
           <g key={id}>
-            <polygon points={pts([o.x0, DEPTH, 0], [dx, DEPTH, 0], [dx, DEPTH, 3], [o.x0, DEPTH, 3])} fill={M.glass} stroke={M.glassLine} strokeWidth={0.7} />
-            <polygon points={pts([dx + 1.0, DEPTH, 0], [o.x1, DEPTH, 0], [o.x1, DEPTH, 3], [dx + 1.0, DEPTH, 3])} fill={M.glass} stroke={M.glassLine} strokeWidth={0.7} />
-            <polyline points={pts([o.x0, DEPTH, 3], [o.x1, DEPTH, 3])} stroke={M.brass} strokeWidth={1} opacity={0.7} />
+            <polygon points={pts([o.x0, DEPTH, 0], [dx, DEPTH, 0], [dx, DEPTH, 3], [o.x0, DEPTH, 3])} fill="url(#of-glass-v)" stroke={M.glassLine} strokeWidth={0.7} />
+            <polygon points={pts([dx + 1.0, DEPTH, 0], [o.x1, DEPTH, 0], [o.x1, DEPTH, 3], [dx + 1.0, DEPTH, 3])} fill="url(#of-glass-v)" stroke={M.glassLine} strokeWidth={0.7} />
+            <polyline points={pts([o.x0, DEPTH, 3], [o.x1, DEPTH, 3])} stroke="url(#of-brass)" strokeWidth={1.6} />
+            <polyline points={pts([dx + 1.0, DEPTH, 0], [dx + 1.0, DEPTH, 3])} stroke="#e8f4ff" strokeWidth={0.8} opacity={0.55} />
+            <polygon points={pts([o.x0, DEPTH, 1.15], [dx, DEPTH, 1.15], [dx, DEPTH, 1.3], [o.x0, DEPTH, 1.3])} fill="#e8f4ff" opacity={0.08} />
+            <polygon points={pts([dx + 1.0, DEPTH, 1.15], [o.x1, DEPTH, 1.15], [o.x1, DEPTH, 1.3], [dx + 1.0, DEPTH, 1.3])} fill="#e8f4ff" opacity={0.08} />
             <g transform={onY(dx + 1.12, DEPTH + 0.01, 2.5)}>
               <text fontSize={9} fontWeight={700} fill="#f0ebe2" letterSpacing={0.3}>{id[0].toUpperCase() + id.slice(1)}</text>
             </g>
@@ -434,6 +465,30 @@ const FrontGlass = memo(function FrontGlass() {
     </g>
   )
 })
+
+// ---------- callouts: architectural labels with live status ----------
+const SHORT: Record<AgentKey, string> = { fatima: 'Assistant', amara: 'Finance', carlos: 'Creative', leo: 'Growth', nia: 'Comms', kenji: 'Tech', zara: 'Accounts', iris: 'Quality' }
+const ACT_LABEL: Record<Act, [string, string]> = {
+  desk: ['At desk', '#5ee0a0'], standup: ['Stand-up', '#7cc0ff'], coffee: ['Coffee', '#f5c451'], lunch: ['Lunch', '#f5c451'],
+  review: ['Reviewing work', '#b892ff'], meet: ['In a meeting', '#7cc0ff'], away: ['Out of office', '#5b6270'],
+}
+function Callout({ ax, ay, bx, by, w = 118, h = 42, accent, title, right, sub, dot, bar }: { ax: number; ay: number; bx: number; by: number; w?: number; h?: number; accent: string; title: string; right?: string; sub: string; dot: string; bar?: number | null }) {
+  // the leader runs to the nearest edge of the label
+  const end = ay > by + h ? `${ax},${by + h}` : ax < bx ? `${bx},${by + h / 2}` : `${bx + w},${by + h / 2}`
+  return (
+    <g className="of-callout">
+      <polyline points={`${ax},${ay} ${end}`} stroke={accent} strokeWidth={0.8} opacity={0.6} />
+      <circle cx={ax} cy={ay} r={2.2} fill={accent} />
+      <rect x={bx} y={by} width={w} height={h} rx={6} fill="#080b10" fillOpacity={0.88} stroke="rgba(255,255,255,0.10)" strokeWidth={1} />
+      <rect x={bx} y={by + 7} width={2} height={h - 14} rx={1} fill={accent} />
+      <circle cx={bx + 12} cy={by + 13} r={2.6} fill={dot} />
+      <text x={bx + 19} y={by + 16.5} fontSize={10} fontWeight={700} fill="#f3efe8" letterSpacing={0.5}>{title}</text>
+      {right && <text x={bx + w - 9} y={by + 16.5} fontSize={10} fontWeight={700} fill={accent} textAnchor="end" style={{ fontVariantNumeric: 'tabular-nums' }}>{right}</text>}
+      <text x={bx + 10} y={by + 29.5} fontSize={8.6} fill="#a6acb6" letterSpacing={0.3}>{sub}</text>
+      {bar != null && <><rect x={bx + 10} y={by + h - 7} width={w - 20} height={2} rx={1} fill="rgba(255,255,255,0.08)" /><rect x={bx + 10} y={by + h - 7} width={Math.max(2, (w - 20) * Math.min(1, bar / 100))} height={2} rx={1} fill={accent} /></>}
+    </g>
+  )
+}
 
 // ---------- the live layer ----------
 type Sim = { spot: Spot; pos: Pt; path: Pt[] | null; seg: number; flip: boolean }
@@ -546,18 +601,34 @@ export default function Office({ team, now, live, status, needsVoice, talking, o
   return (
     <div className="of" style={{ ['--sky-top' as any]: sky.top, ['--sky-low' as any]: sky.low }}>
       <div className="of-hud">
-        <div className="of-hud-l"><b>The office</b><span>{day} {clock}{demo != null ? ' · playing a day' : ''}</span></div>
-        <div className="of-hud-r">
-          <span><i className="is-in" />{inCount} in{atDesk ? ` · ${atDesk} at their desks` : ''}{onBreak ? ` · ${onBreak} on a break` : ''}</span>
+        <div className="of-title">
+          <em><i className={demo != null ? 'is-play' : ''} />{demo != null ? 'Playing a day' : 'Live'}</em>
+          <b>GTH Headquarters</b>
+          <span>Penthouse · Edmonton · {day} {clock}</span>
+        </div>
+        <div className="of-stats">
+          <div><b>{inCount}</b><span>In the office</span></div>
+          <div><b>{atDesk}</b><span>At their desks</span></div>
+          <div><b>{onBreak}</b><span>On a break</span></div>
+          <div><b>{team.reduce((n, m) => n + (m.count || 0), 0)}</b><span>Done this week</span></div>
           <button type="button" onClick={() => setDemo(d => (d == null ? performance.now() : null))}>{demo == null ? 'Play a day' : 'Back to live'}</button>
         </div>
       </div>
       <div className="of-scroll" ref={el => { if (el && !el.dataset.c && el.scrollWidth > el.clientWidth) { el.dataset.c = '1'; el.scrollLeft = (el.scrollWidth - el.clientWidth) * 0.6 } }}>
-        <svg className={`of-svg${sky.dark > 0.3 ? ' is-night' : ''}`} viewBox="-458 -150 1238 768" preserveAspectRatio="xMidYMid meet" role="img" aria-label="The GTH office with the team at work">
+        <svg className={`of-svg${sky.dark > 0.3 ? ' is-night' : ''}`} viewBox="-470 -232 1262 842" preserveAspectRatio="xMidYMid meet" role="img" aria-label="The GTH office with the team at work">
           <defs>
             <linearGradient id="of-sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor={sky.low} /><stop offset="1" stopColor={sky.top} /></linearGradient>
             <radialGradient id="of-pool"><stop offset="0" stopColor="#ffd59a" stopOpacity="0.5" /><stop offset="1" stopColor="#ffd59a" stopOpacity="0" /></radialGradient>
             <radialGradient id="of-holo-pool"><stop offset="0" stopColor="#5aaaff" stopOpacity="0.45" /><stop offset="1" stopColor="#5aaaff" stopOpacity="0" /></radialGradient>
+            <linearGradient id="of-brass" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stopColor="#8a6a3a" /><stop offset="0.35" stopColor="#f0d7a2" /><stop offset="0.6" stopColor="#b08c55" /><stop offset="1" stopColor="#f4e2b8" /></linearGradient>
+            <linearGradient id="of-glass-v" x1="0" y1="0" x2="0.35" y2="1"><stop offset="0" stopColor="#cfe9f7" stopOpacity="0.16" /><stop offset="0.45" stopColor="#cfe9f7" stopOpacity="0.04" /><stop offset="0.55" stopColor="#ffffff" stopOpacity="0.09" /><stop offset="1" stopColor="#cfe9f7" stopOpacity="0.03" /></linearGradient>
+            <linearGradient id="of-floor-g" gradientUnits="userSpaceOnUse" x1="0" y1={P(0, 0)[1]} x2="0" y2={P(W, D)[1]}><stop offset="0" stopColor="#ffe9c8" stopOpacity="0.07" /><stop offset="0.6" stopColor="#000000" stopOpacity="0" /><stop offset="1" stopColor="#000000" stopOpacity="0.35" /></linearGradient>
+            <linearGradient id="of-sunbeam" gradientUnits="userSpaceOnUse" x1={P(13, 0)[0]} y1={P(13, 0)[1]} x2={P(14, 3.2)[0]} y2={P(14, 3.2)[1]}><stop offset="0" stopColor="#fff1d2" stopOpacity="0.16" /><stop offset="1" stopColor="#fff1d2" stopOpacity="0" /></linearGradient>
+            <linearGradient id="of-sunbeam-l" gradientUnits="userSpaceOnUse" x1={P(0, 10)[0]} y1={P(0, 10)[1]} x2={P(3, 10.7)[0]} y2={P(3, 10.7)[1]}><stop offset="0" stopColor="#fff1d2" stopOpacity="0.14" /><stop offset="1" stopColor="#fff1d2" stopOpacity="0" /></linearGradient>
+            <linearGradient id="of-aurora" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stopColor="#3cf2a4" stopOpacity="0" /><stop offset="0.3" stopColor="#3cf2a4" stopOpacity="0.55" /><stop offset="0.6" stopColor="#58d6ff" stopOpacity="0.35" /><stop offset="0.85" stopColor="#9b7bff" stopOpacity="0.4" /><stop offset="1" stopColor="#9b7bff" stopOpacity="0" /></linearGradient>
+            <radialGradient id="of-pedestal"><stop offset="0" stopColor="#163a66" stopOpacity="0.35" /><stop offset="0.6" stopColor="#0b1830" stopOpacity="0.18" /><stop offset="1" stopColor="#000" stopOpacity="0" /></radialGradient>
+            <linearGradient id="of-column" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stopColor="#7cc0ff" stopOpacity="0.38" /><stop offset="0.7" stopColor="#7cc0ff" stopOpacity="0.06" /><stop offset="1" stopColor="#7cc0ff" stopOpacity="0" /></linearGradient>
+            <radialGradient id="of-halo"><stop offset="0" stopColor="#bfe0ff" stopOpacity="0.9" /><stop offset="0.35" stopColor="#5aaaff" stopOpacity="0.35" /><stop offset="1" stopColor="#5aaaff" stopOpacity="0" /></radialGradient>
           </defs>
           <Static onOpen={onOpen} />
           {/* evening: the room dims, lamps and pendants carry the light */}
@@ -570,16 +641,27 @@ export default function Office({ team, now, live, status, needsVoice, talking, o
 
           {/* Jarvis */}
           <g className={`of-holo ${holoState}`} onClick={onCore} role="button" aria-label={needsVoice ? 'Turn on voice' : 'Talk to Jarvis'}>
-            <Cyl x={HOLO[0]} y={HOLO[1]} z1={0.5} r={0.62} c="#1a1c22" />
-            <Disc x={HOLO[0]} y={HOLO[1]} z={0.5} r={0.62} fill="none" stroke={M.brass} sw={1.2} />
-            <polygon points={pts([HOLO[0] - 0.42, HOLO[1] + 0.42, 0.5], [HOLO[0] + 0.42, HOLO[1] - 0.42, 0.5], [HOLO[0] + 0.3, HOLO[1] - 0.3, 2.45], [HOLO[0] - 0.3, HOLO[1] + 0.3, 2.45])} fill="url(#of-beam)" />
+            <Disc x={HOLO[0]} y={HOLO[1]} r={1.05} fill="none" stroke="#7cc0ff" sw={0.8} op={0.5} />
+            <Disc x={HOLO[0]} y={HOLO[1]} r={1.3} fill="none" stroke="#7cc0ff" sw={0.6} op={0.25} />
+            <Cyl x={HOLO[0]} y={HOLO[1]} z1={0.12} r={0.85} c="#121419" />
+            <Cyl x={HOLO[0]} y={HOLO[1]} z0={0.12} z1={0.5} r={0.62} c="#16181e" />
+            <Disc x={HOLO[0]} y={HOLO[1]} z={0.5} r={0.62} fill="#0c1a2c" stroke="url(#of-brass)" sw={1.6} />
+            <Disc x={HOLO[0]} y={HOLO[1]} z={0.5} r={0.42} fill="none" stroke="#7cc0ff" sw={1.2} op={0.9} />
+            <Disc x={HOLO[0]} y={HOLO[1]} z={0.12} r={0.85} fill="none" stroke="#7cc0ff" sw={1} op={0.55} />
+            <polygon points={pts([HOLO[0] - 0.44, HOLO[1] + 0.44, 0.5], [HOLO[0] + 0.44, HOLO[1] - 0.44, 0.5], [HOLO[0] + 0.5, HOLO[1] - 0.5, 3.4], [HOLO[0] - 0.5, HOLO[1] + 0.5, 3.4])} fill="url(#of-column)" />
             <g className="of-rings">
-              <Disc x={HOLO[0]} y={HOLO[1]} z={1.05} r={0.75} fill="none" stroke="#8fc4ff" sw={1.2} op={0.7} />
-              <ellipse className="of-ring-a" cx={P(HOLO[0], HOLO[1], 1.45)[0]} cy={P(HOLO[0], HOLO[1], 1.45)[1]} rx={0.95 * ISO_RX} ry={0.95 * ISO_RY} fill="none" stroke="#5aaaff" strokeWidth={1.6} strokeDasharray="14 10" />
-              <ellipse className="of-ring-b" cx={P(HOLO[0], HOLO[1], 1.9)[0]} cy={P(HOLO[0], HOLO[1], 1.9)[1]} rx={0.6 * ISO_RX} ry={0.6 * ISO_RY} fill="none" stroke="#b9dcff" strokeWidth={1} strokeDasharray="4 6" />
+              <Disc x={HOLO[0]} y={HOLO[1]} z={0.95} r={0.55} fill="none" stroke="#9fd0ff" sw={1} op={0.8} />
+              <ellipse className="of-ring-a" cx={P(HOLO[0], HOLO[1], 1.35)[0]} cy={P(HOLO[0], HOLO[1], 1.35)[1]} rx={1.0 * ISO_RX} ry={1.0 * ISO_RY} fill="none" stroke="#5aaaff" strokeWidth={1.8} strokeDasharray="22 9 3 9" />
+              <ellipse className="of-ring-b" cx={P(HOLO[0], HOLO[1], 1.9)[0]} cy={P(HOLO[0], HOLO[1], 1.9)[1]} rx={0.72 * ISO_RX} ry={0.72 * ISO_RY} fill="none" stroke="#cfe8ff" strokeWidth={1.1} strokeDasharray="3 5" />
+              <ellipse className="of-ring-c" cx={P(HOLO[0], HOLO[1], 2.45)[0]} cy={P(HOLO[0], HOLO[1], 2.45)[1]} rx={0.45 * ISO_RX} ry={0.45 * ISO_RY} fill="none" stroke="#7cc0ff" strokeWidth={1.4} strokeDasharray="10 6" />
+              {[0, 1, 2].map(i => { const z = [1.35, 1.9, 1.35][i], r = [1.0, 0.72, 1.0][i], [cx, cy] = P(HOLO[0], HOLO[1], z), rx = r * ISO_RX, ry = r * ISO_RY; return (
+                <circle key={i} r={i === 1 ? 1.8 : 2.4} fill={i === 1 ? '#ffffff' : '#9fd0ff'}>
+                  <animateMotion dur={`${[7, 5, 11][i]}s`} repeatCount="indefinite" begin={`${-i * 2.3}s`} path={`M ${cx - rx} ${cy} A ${rx} ${ry} 0 1 0 ${cx + rx} ${cy} A ${rx} ${ry} 0 1 0 ${cx - rx} ${cy}`} />
+                </circle>) })}
             </g>
-            <g className="of-core" transform={`translate(${P(HOLO[0], HOLO[1], 1.62)[0]} ${P(HOLO[0], HOLO[1], 1.62)[1]})`}>
-              <image href="/icons/gth-white-192.png" x={-15} y={-15} width={30} height={30} />
+            <g className="of-core" transform={`translate(${P(HOLO[0], HOLO[1], 1.65)[0]} ${P(HOLO[0], HOLO[1], 1.65)[1]})`}>
+              <circle r={34} fill="url(#of-halo)" opacity={0.55} />
+              <image href="/icons/gth-white-192.png" x={-16} y={-16} width={32} height={32} />
             </g>
             {needsVoice && <g transform={`translate(${hx} ${hy + 30})`}><rect x={-58} y={-11} width={116} height={22} rx={11} fill="#0d1118" stroke="#5aaaff" strokeWidth={1} /><text textAnchor="middle" y={4} fontSize={10} fontWeight={600} fill="#cfe6ff">Tap to turn on voice</text></g>}
           </g>
@@ -592,6 +674,8 @@ export default function Office({ team, now, live, status, needsVoice, talking, o
               <g key={p.id} className={`of-mate${talking.includes(p.id) ? ' is-talked' : ''}`} onClick={() => onOpen(p.id)} style={{ ['--ag' as any]: LOOKS[p.id].accent }}>
                 <g transform={`translate(${x.toFixed(1)} ${y.toFixed(1)})`}>
                   <title>{`${byId[p.id]?.name || p.id}, ${byId[p.id]?.role || ''}`}</title>
+                  <ellipse rx={15} ry={6} fill={LOOKS[p.id].accent} opacity={0.14} />
+                  <ellipse rx={15} ry={6} fill="none" stroke={LOOKS[p.id].accent} strokeWidth={1} opacity={0.75} />
                   <Person id={p.id} pose={p.s.spot.pose} facing={p.s.spot.facing} typing={working} />
                 </g>
                 {cover(p)}
@@ -608,7 +692,43 @@ export default function Office({ team, now, live, status, needsVoice, talking, o
               </g>
             )
           })}
+          <g pointerEvents="none" className="of-ceiling">
+            <polyline points={pts([1.2, CORR, WALL - 0.05], [24.8, CORR, WALL - 0.05])} stroke="#e8f4ff" strokeWidth={5} opacity={0.07} />
+            <polyline points={pts([1.2, CORR, WALL - 0.05], [24.8, CORR, WALL - 0.05])} stroke="#f4faff" strokeWidth={1.1} opacity={0.4} />
+            <Disc x={HOLO[0]} y={HOLO[1]} z={WALL} r={2.25} fill="none" stroke="#e8f4ff" sw={6} op={0.06} />
+            <Disc x={HOLO[0]} y={HOLO[1]} z={WALL} r={2.25} fill="none" stroke="#f4faff" sw={1.3} op={0.8} />
+            {[[HOLO[0] - 2.2, HOLO[1]], [HOLO[0] + 2.2, HOLO[1]]].map(([x, y], i) => <polyline key={i} points={pts([x, y, WALL + 0.3], [x, y, WALL])} stroke="#9aa3ad" strokeWidth={0.5} opacity={0.5} />)}
+          </g>
+          {/* work flowing to Jarvis: a pulse leaves each busy desk every few seconds */}
+          <g pointerEvents="none" className="of-flow">
+            {ORDER.filter(id => plans[id]?.act === 'desk' && sim.current[id] && !sim.current[id]!.path).map((id, i) => {
+              const o = OFF[id], [ax, ay] = P(o.x0 + 0.85, DEPTH + 0.3, 0.9), [bx, by] = P(o.x0 + 0.85, CORR + 0.2, 1.2), [cx, cy] = P(HOLO[0], HOLO[1], 1.65)
+              const path = `M ${ax.toFixed(1)} ${ay.toFixed(1)} Q ${bx.toFixed(1)} ${by.toFixed(1)} ${cx.toFixed(1)} ${cy.toFixed(1)}`, dur = 7 + (i % 3) * 2.2
+              return (
+                <g key={id}>
+                  <circle r={2.6} fill={LOOKS[id].accent}>
+                    <animateMotion dur={`${dur}s`} begin={`${-i * 1.7}s`} repeatCount="indefinite" keyPoints="0;1;1" keyTimes="0;0.38;1" calcMode="linear" path={path} />
+                    <animate attributeName="opacity" dur={`${dur}s`} begin={`${-i * 1.7}s`} repeatCount="indefinite" values="0;1;1;0;0" keyTimes="0;0.04;0.34;0.4;1" />
+                  </circle>
+                </g>
+              )
+            })}
+          </g>
           <FrontGlass />
+
+          {/* who's where, labelled like an architect's drawing */}
+          <g className="of-callouts">
+            {ORDER.filter(id => byId[id]).map(id => {
+              const o = OFF[id], [ax, ay] = P((o.x0 + o.x1) / 2, 0.12, WALL + 0.14), w = 118, h = 42
+              const s0 = sim.current[id], act = plans[id]?.act || 'away'
+              const [lbl, dot] = s0?.path ? ['On the move', '#ffffff'] : ACT_LABEL[act]
+              const m = byId[id]
+              return <g key={id} onClick={() => onOpen(id)} style={{ cursor: 'pointer' }}><Callout ax={ax} ay={ay} bx={Math.min(668, ax - 14)} by={ay - 30 - h} w={w} h={h} accent={LOOKS[id].accent} title={m.name.toUpperCase()} right={m.count ? String(m.count) : undefined} sub={`${SHORT[id]} · ${lbl}`} dot={dot} bar={m.score ?? null} /></g>
+            })}
+            {(() => { const [ax, ay] = P(0.12, 10.6, WALL + 0.14); const n = people.filter(p => ['lunch', 'coffee'].includes(p.plan.act) && !p.s.path).length; return <Callout ax={ax} ay={ay} bx={ax - 14} by={ay - 72} accent="#e7c78f" title="CAFÉ" sub={n ? `${n} on a break` : 'Espresso bar · open'} dot={n ? '#f5c451' : '#5b6270'} /> })()}
+            {(() => { const [ax, ay] = P(W, 11.2, 3.0); const n = people.filter(p => p.plan.act === 'meet' && !p.s.path).length; return <Callout ax={ax} ay={ay} bx={ax + 18} by={ay - 21} accent="#e7c78f" title="BOARDROOM" sub={n ? `In session · ${n}` : 'Client review 3:30'} dot={n ? '#7cc0ff' : '#5b6270'} /> })()}
+            {(() => { const [ax, ay] = P(HOLO[0] - 0.55, HOLO[1] + 0.55, 1.9); return <Callout ax={ax} ay={ay} bx={ax - 170} by={ay - 21} w={128} accent="#7cc0ff" title="JARVIS" sub={status.length > 26 ? status.slice(0, 25) + '…' : status} dot="#7cc0ff" /> })()}
+          </g>
 
           {/* their latest real work */}
           {bubbleFor && bubbleAt && (() => {
