@@ -11,15 +11,15 @@ export type AgentId = 'fatima' | 'amara' | 'carlos' | 'leo' | 'nia' | 'kenji' | 
 // The crew is Ocean's Nine; Jarvis is The Hypefather. Nicknames sit under the real names, they never replace them.
 export const CREW_NAME = "Ocean's Nine"
 export const NICK: Record<AgentId, string> = { fatima: 'Booker T.', amara: 'Penny Lane', carlos: 'Brandsy', leo: 'Leads Zeppelin', nia: 'Reply Charles', kenji: 'Uptime Funk', zara: 'Client Eastwood', iris: 'Notorious Q.C.' }
-export const TEAM: { id: AgentId; name: string; role: string; owns: string }[] = [
-  { id: 'fatima', name: 'Fatima', role: 'Executive Assistant', owns: 'Google Calendar, meetings, bookings, and logging client meeting time' },
-  { id: 'amara', name: 'Amara', role: 'Director of Finance', owns: 'Invoices, hosting billing, payments and revenue' },
-  { id: 'carlos', name: 'Carlos', role: 'Creative Director', owns: 'Design, ad creative, video, social content and copy' },
-  { id: 'leo', name: 'Leo', role: 'Director of Business Development', owns: 'Finding leads, outreach emails and follow-ups, homepage concepts' },
-  { id: 'nia', name: 'Nia', role: 'Communications Manager', owns: 'Reading the inbox, turning emails into tasks, client and prospect emails' },
-  { id: 'kenji', name: 'Kenji', role: 'Technical Director', owns: 'Website and app development, launches, tracking and hosting setup' },
-  { id: 'zara', name: 'Zara', role: 'Account Director', owns: 'Client accounts: tasks, projects, agreements, strategy and keeping the CRM current' },
-  { id: 'iris', name: 'Iris', role: 'Director of Quality', owns: "Checks the team's work before it reaches Omar or a client (invoices, documents, emails), holds anything wrong, and turns every catch into a lesson for the agent responsible" },
+export const TEAM: { id: AgentId; name: string; first: string; role: string; owns: string }[] = [
+  { id: 'fatima', name: 'Booker T.', first: 'Fatima', role: 'Executive Assistant', owns: 'Google Calendar, meetings, bookings, and logging client meeting time' },
+  { id: 'amara', name: 'Penny Lane', first: 'Amara', role: 'Director of Finance', owns: 'Invoices, hosting billing, payments and revenue' },
+  { id: 'carlos', name: 'Brandsy', first: 'Carlos', role: 'Creative Director', owns: 'Design, ad creative, video, social content and copy' },
+  { id: 'leo', name: 'Leads Zeppelin', first: 'Leo', role: 'Director of Business Development', owns: 'Finding leads, outreach emails and follow-ups, homepage concepts' },
+  { id: 'nia', name: 'Reply Charles', first: 'Nia', role: 'Communications Manager', owns: 'Reading the inbox, turning emails into tasks, client and prospect emails' },
+  { id: 'kenji', name: 'Uptime Funk', first: 'Kenji', role: 'Technical Director', owns: 'Website and app development, launches, tracking and hosting setup' },
+  { id: 'zara', name: 'Client Eastwood', first: 'Zara', role: 'Account Director', owns: 'Client accounts: tasks, projects, agreements, strategy and keeping the CRM current' },
+  { id: 'iris', name: 'Notorious Q.C.', first: 'Iris', role: 'Director of Quality', owns: "Checks the team's work before it reaches Omar or a client (invoices, documents, emails), holds anything wrong, and turns every catch into a lesson for the agent responsible" },
 ]
 
 const TZ = 'America/Edmonton'
@@ -150,9 +150,9 @@ export async function agentReport(userId: string, agent: string, period: Period 
   const key = String(agent || '').toLowerCase().trim()
   // Names heard by voice: "Fatma", "Carlo", "Kenjie" still find the right agent
   const bare = (t: string) => t.toLowerCase().replace(/[^a-z0-9]/g, '')
-  const who = key ? TEAM.find(a => a.id === key || (bare(key).length >= 4 && (bare(NICK[a.id]).includes(bare(key)) || bare(key).includes(bare(NICK[a.id])))) || a.name.toLowerCase() === key || (key.length >= 3 && a.id.startsWith(key.slice(0, 3)))) || TEAM.find(a => a.role.toLowerCase().includes(key)) : undefined
+  const who = key ? TEAM.find(a => a.id === key || (bare(key).length >= 4 && (bare(NICK[a.id]).includes(bare(key)) || bare(key).includes(bare(NICK[a.id])))) || a.name.toLowerCase() === key || a.first.toLowerCase() === key || (key.length >= 3 && a.id.startsWith(key.slice(0, 3)))) || TEAM.find(a => a.role.toLowerCase().includes(key)) : undefined
   const all = await teamReports(userId, period)
-  if (!who) return { team: TEAM.map(a => ({ name: a.name, nickname: NICK[a.id], role: a.role, owns: a.owns })), reports: all.map(x => ({ name: x.name, role: x.role, count: x.count, stats: x.stats, done: x.done.slice(0, 6) })) }
+  if (!who) return { team: TEAM.map(a => ({ name: a.name, role: a.role, owns: a.owns })), reports: all.map(x => ({ name: x.name, role: x.role, count: x.count, stats: x.stats, done: x.done.slice(0, 6) })) }
   const rep = all.find(x => x.agent === who.id)!
   return { name: who.name, role: who.role, owns: who.owns, period: rep.period, actions: rep.count, stats: rep.stats, done: rep.done }
 }

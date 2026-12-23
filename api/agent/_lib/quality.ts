@@ -1,4 +1,4 @@
-// Iris, Director of Quality. Nothing the team makes reaches Omar or a client
+// Notorious Q.C., Director of Quality. Nothing the team makes reaches Omar or a client
 // until she has checked it: she looks at the actual document (the rendered PDF,
 // page by page) and the email together, catches layout, maths, name and fact
 // problems, holds anything that's wrong, and turns every catch into a lesson the
@@ -9,13 +9,16 @@ import { askClaude } from './claude'
 export type QaIssue = { severity: 'block' | 'fix' | 'note'; agent: string; what: string; lesson?: string }
 export type QaResult = { passed: boolean; issues: QaIssue[]; summary: string; review_id?: string }
 
-// The agents a lesson can belong to. Iris sometimes names a role ("email writer", "copywriter")
+// The agents a lesson can belong to. Notorious Q.C. sometimes names a role ("email writer", "copywriter")
 // instead of an agent; those lessons used to land under names nobody reads, so they now go to
 // whoever wrote the work ('team' is Claude working in Omar's chats).
 const AGENTS = new Set(['fatima', 'amara', 'carlos', 'leo', 'nia', 'kenji', 'zara', 'iris', 'jarvis', 'team', 'all', 'system'])
 export function agentFor(named: string, wroteIt: string) {
   const n = String(named || '').toLowerCase().trim()
   if (AGENTS.has(n)) return n
+  // the crew's Ocean's Nine names map back to the agent ids
+  const byName: Record<string, string> = { 'booker t.': 'fatima', 'booker t': 'fatima', 'penny lane': 'amara', 'brandsy': 'carlos', 'leads zeppelin': 'leo', 'reply charles': 'nia', 'uptime funk': 'kenji', 'client eastwood': 'zara', 'notorious q.c.': 'iris', 'notorious qc': 'iris' }
+  if (byName[n] && AGENTS.has(byName[n])) return byName[n]
   const w = String(wroteIt || '').toLowerCase().trim()
   return AGENTS.has(w) && w !== 'all' ? w : 'team'
 }
@@ -26,7 +29,7 @@ async function rawLessons(userId: string, agent: string, limit = 200): Promise<s
   return (data || []).map(r => r.lesson)
 }
 
-/** What an agent should follow: its playbook (once Iris's coaching has proven one better), then
+/** What an agent should follow: its playbook (once Notorious Q.C.'s coaching has proven one better), then
  *  any lessons learned since, newest first. Without a playbook, the newest lessons. */
 export async function lessonsFor(userId: string, agent: string, limit = 12): Promise<string[]> {
   try {
@@ -52,7 +55,7 @@ async function record(userId: string, agent: string, kind: string, ref: string, 
   return data?.id as string | undefined
 }
 
-const IRIS = `You are Iris, Director of Quality at Grow The Hype. Omar trusts his AI team only because you check everything before it reaches him or a client. You are exacting, calm and specific. You look at the real document, not a description of it.
+const IRIS = `You are Notorious Q.C., Director of Quality at Grow The Hype. Omar trusts his AI team only because you check everything before it reaches him or a client. You are exacting, calm and specific. You look at the real document, not a description of it.
 
 Check the attached invoice PDF(s) page by page AND the email:
 1. Layout: any text that overlaps other text, runs past its column or the page edge, is cut off, cramped or misaligned; empty or broken sections; anything that would look unprofessional to a client.
@@ -65,7 +68,7 @@ Severity: "block" = a client would see something wrong or broken (overlapping te
 For every block or fix, name the agent responsible ("amara" for invoice content and emails, "system" for how the document is generated) and write a one-sentence lesson in the imperative that would stop it happening again ("Keep line item descriptions under 90 characters; put agreement references in the notes, not the item name.").
 Return only JSON: {"passed": boolean, "summary": "one short sentence", "issues": [{"severity","agent","what","lesson"}]}. passed is false if there is any "block".`
 
-/** Iris checks invoice PDFs and the email that carries them. */
+/** Notorious Q.C. checks invoice PDFs and the email that carries them. */
 export async function irisReviewInvoices(userId: string, a: { ref: string; pdfs: { name: string; base64: string }[]; to: string; cc?: string; subject: string; message: string; facts: string }): Promise<QaResult> {
   const content: any[] = []
   for (const p of a.pdfs.slice(0, 6)) {
@@ -86,14 +89,14 @@ export async function irisReviewInvoices(userId: string, a: { ref: string; pdfs:
     const issues: QaIssue[] = (Array.isArray(j.issues) ? j.issues : []).map((i: any) => ({ severity: ['block', 'fix', 'note'].includes(i.severity) ? i.severity : 'fix', agent: String(i.agent || 'amara').toLowerCase(), what: String(i.what || '').slice(0, 400), lesson: i.lesson ? String(i.lesson).slice(0, 400) : undefined }))
     result = { passed: !issues.some(i => i.severity === 'block'), issues, summary: String(j.summary || '').slice(0, 240) }
   } catch (e: any) {
-    // If Iris can't look, nothing goes out unchecked
-    result = { passed: false, issues: [{ severity: 'block', agent: 'system', what: `Iris could not review this (${String(e?.message || e).slice(0, 120)}). Held until she can.` }], summary: 'Not reviewed, so held.' }
+    // If Notorious Q.C. can't look, nothing goes out unchecked
+    result = { passed: false, issues: [{ severity: 'block', agent: 'system', what: `Notorious Q.C. could not review this (${String(e?.message || e).slice(0, 120)}). Held until she can.` }], summary: 'Not reviewed, so held.' }
   }
   result.review_id = await record(userId, 'amara', 'invoice_email', a.ref, result).catch(() => undefined)
   return result
 }
 
-/** Iris's own report: what she reviewed, what she caught, what the team learned. */
+/** Notorious Q.C.'s own report: what she reviewed, what she caught, what the team learned. */
 export async function irisReport(userId: string, sinceIso: string) {
   const sb = getAdminClient()
   const [{ data: reviews }, { data: lessons }] = await Promise.all([
@@ -109,7 +112,7 @@ export async function irisReport(userId: string, sinceIso: string) {
   }
 }
 
-const IRIS_TEXT = `You are Iris, Director of Quality at Grow The Hype. Before anything reaches a client, a lead or the public, you check it. Exacting, calm, specific.
+const IRIS_TEXT = `You are Notorious Q.C., Director of Quality at Grow The Hype. Before anything reaches a client, a lead or the public, you check it. Exacting, calm, specific.
 Check the CONTENT against the FACTS:
 - Facts: names, companies, amounts, dates, promises, links. Nothing invented or unverifiable stated as fact.
 - Right person: greeting matches the recipient; nothing meant for someone else.
@@ -126,14 +129,14 @@ For each block or fix, name the responsible agent and give a one-sentence lesson
 const STAT_RE = /\d+(?:\.\d+)?\s?%|\b\d+(?:\.\d+)?\s?(?:million|billion|M\+?|B\+?)\b|\b\d+\s+(?:in|out of)\s+\d+\b/i
 const IRIS_SEARCH = { type: 'web_search_20250305', name: 'web_search', max_uses: 6, user_location: { type: 'approximate', city: 'Edmonton', region: 'Alberta', country: 'CA', timezone: 'America/Edmonton' } }
 
-/** Iris checks any client-facing text (emails, follow-ups, proposals, page copy). */
+/** Notorious Q.C. checks any client-facing text (emails, follow-ups, proposals, page copy). */
 export async function irisReviewText(userId: string, a: { agent: string; kind: string; ref: string; to?: string; subject?: string; text: string; facts?: string }, opts: { record?: boolean; lessons?: string[] } = {}): Promise<QaResult> {
   const tool = { name: 'report_review', description: 'Report the quality review.', input_schema: { type: 'object', properties: {
     passed: { type: 'boolean' }, summary: { type: 'string' },
     issues: { type: 'array', items: { type: 'object', properties: { severity: { type: 'string', enum: ['block', 'fix', 'note'] }, agent: { type: 'string' }, what: { type: 'string' }, lesson: { type: 'string' } }, required: ['severity', 'agent', 'what'] } },
   }, required: ['passed', 'summary', 'issues'] } }
   const lessons = opts.lessons || await lessonsFor(userId, a.agent, 8).catch(() => [])
-  // Anything with figures in it gets web search so Iris can check each stat at its source
+  // Anything with figures in it gets web search so Notorious Q.C. can check each stat at its source
   const hasStats = STAT_RE.test(a.text)
   let result: QaResult
   try {
@@ -144,7 +147,7 @@ export async function irisReviewText(userId: string, a: { agent: string; kind: s
     for (let round = 0; round < 3 && !j; round++) {
       const r = await askClaude({ systemPrompt: system, messages, tools: hasStats ? [IRIS_SEARCH, tool] : [tool], maxTokens: hasStats ? 4000 : 1500, tier: 'write', temperature: 0 })
       j = (r.content || []).find((c: any) => c.type === 'tool_use' && c.name === 'report_review')?.input || null
-      // A long search can pause the turn; hand it back so Iris finishes
+      // A long search can pause the turn; hand it back so Notorious Q.C. finishes
       if (!j && r.stop_reason === 'pause_turn') { messages.push({ role: 'assistant', content: r.content }); continue }
       if (!j) break
     }
@@ -152,18 +155,18 @@ export async function irisReviewText(userId: string, a: { agent: string; kind: s
     const issues: QaIssue[] = (Array.isArray(j.issues) ? j.issues : []).map((i: any) => ({ severity: ['block', 'fix', 'note'].includes(i.severity) ? i.severity : 'fix', agent: String(i.agent || a.agent).toLowerCase(), what: String(i.what || '').slice(0, 900), lesson: i.lesson ? String(i.lesson).slice(0, 400) : undefined }))
     result = { passed: !issues.some(i => i.severity === 'block'), issues, summary: String(j.summary || '').slice(0, 240) }
   } catch (e: any) {
-    result = { passed: false, issues: [{ severity: 'block', agent: 'system', what: `Iris could not review this (${String(e?.message || e).slice(0, 120)}). Held until she can.` }], summary: 'Not reviewed, so held.' }
+    result = { passed: false, issues: [{ severity: 'block', agent: 'system', what: `Notorious Q.C. could not review this (${String(e?.message || e).slice(0, 120)}). Held until she can.` }], summary: 'Not reviewed, so held.' }
   }
   // Exams and coaching tests don't count as real work and don't teach lessons
   if (opts.record !== false) result.review_id = await record(userId, a.agent, a.kind, a.ref, result, { text: `${a.subject ? `SUBJECT: ${a.subject}\n` : ''}${a.text}`, facts: a.facts }).catch(() => undefined)
   return result
 }
 
-/** Iris on a live web page: fetch it, strip it to text and check the copy. */
+/** Notorious Q.C. on a live web page: fetch it, strip it to text and check the copy. */
 export async function irisReviewPage(userId: string, url: string, facts = '') {
   const u = String(url || '').trim()
   if (!/^https:\/\/[a-z0-9.-]+\.[a-z]{2,}/i.test(u)) return { passed: false, issues: [{ severity: 'block', agent: 'system', what: 'Not a web address.' }], summary: 'No page to check.' } as QaResult
-  const r = await fetch(u, { headers: { 'User-Agent': 'GTH-Iris/1.0' } }).catch(() => null)
+  const r = await fetch(u, { headers: { 'User-Agent': 'GTH-Notorious Q.C./1.0' } }).catch(() => null)
   if (!r || !r.ok) return { passed: false, issues: [{ severity: 'block', agent: 'kenji', what: `The page did not load (${r?.status || 'no answer'}).` }], summary: 'Page did not load.' } as QaResult
   const html = await r.text()
   const title = (html.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1] || '').trim()

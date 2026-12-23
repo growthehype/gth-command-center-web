@@ -1,7 +1,7 @@
 // Jarvis checks himself every morning. Each check runs the real code on real data
 // the way Omar would use it, so a broken piece shows up here first instead of in
 // front of a client: email formatting, finding people, reading money aloud,
-// Iris actually holding a bad email, the drafts sitting in Gmail, follow-ups
+// Notorious Q.C. actually holding a bad email, the drafts sitting in Gmail, follow-ups
 // waiting for approval, billing contacts, the calendar and the ads feed.
 import { getAdminClient } from './supabase-admin'
 import { guardEmail, visibleText } from './guard'
@@ -138,11 +138,11 @@ export async function runSelfTest(userId: string, opts: { iris?: boolean } = {})
       const r: any = await adsInsights(userId)
       return r.accounts ? true : String(r.error || 'no result')
     }),
-    ...(opts.iris !== false ? [run('Iris holds a wrong email', 'quality', async () => {
+    ...(opts.iris !== false ? [run('Notorious Q.C. holds a wrong email', 'quality', async () => {
       const r = await irisReviewText(userId, { agent: 'selftest', kind: 'client_email', ref: 'Self-check (planted mistake)', to: 'feizal@araaminc.com', subject: 'Your invoice', text: 'Hey Sylvie, your invoice HB02 for $4,500 is attached. Thanks for the payment of $3,000 last week.', facts: 'Email is to Feizal (not Sylvie). Invoice HB02 is $2,520.00 including GST. No payment has been received.' })
       // Her test catches are not lessons for anyone
       if (r.review_id) await sb.from('qa_lessons').delete().eq('source_review', r.review_id)
-      return r.passed ? 'Iris passed an email with the wrong name and wrong amount.' : true
+      return r.passed ? 'Notorious Q.C. passed an email with the wrong name and wrong amount.' : true
     })] : []),
   ])
 

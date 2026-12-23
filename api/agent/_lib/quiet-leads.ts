@@ -1,6 +1,6 @@
 // Leads that went quiet: Omar emailed a prospect, no reply since, a week or more ago.
 // Jarvis lists them, and on request writes a caring check-in in the same Gmail thread.
-// The check-ins go to Gmail Drafts only (Iris checks each one first). Nothing is sent.
+// The check-ins go to Gmail Drafts only (Notorious Q.C. checks each one first). Nothing is sent.
 import { getAdminClient } from './supabase-admin'
 import { searchMessageMeta, createDraft } from './gmail-server'
 import { askClaude } from './claude'
@@ -34,7 +34,7 @@ export async function quietLeads(userId: string, minDays = 7) {
   return { quiet: out, note: 'Leads Omar emailed last, with no reply since. Offer to draft caring check-ins (they go to his Gmail Drafts, nothing is sent).' }
 }
 
-/** Caring check-ins in the same thread, into Gmail Drafts after Iris passes them. */
+/** Caring check-ins in the same thread, into Gmail Drafts after Notorious Q.C. passes them. */
 export async function draftLeadCheckIns(userId: string, input: { leads?: string[]; max?: number } = {}) {
   const { quiet } = await quietLeads(userId)
   const want = (input.leads || []).map(x => String(x).toLowerCase().replace(/[^a-z0-9]/g, '')).filter(Boolean)
@@ -53,7 +53,7 @@ export async function draftLeadCheckIns(userId: string, input: { leads?: string[
     try { body = String(JSON.parse(txt.slice(txt.indexOf('{'), txt.lastIndexOf('}') + 1)).body || '').trim() } catch { body = '' }
     if (body.length < 30) { held.push(`${q.lead} (couldn't write it)`); continue }
     const subject = /^re:/i.test(q.subject) ? q.subject : `Re: ${q.subject}`
-    // Leo checks it end to end and fixes what Iris finds; one that still isn't right is left out, not handed to Omar
+    // Leads Zeppelin checks it end to end and fixes what Notorious Q.C. finds; one that still isn't right is left out, not handed to Omar
     const rd = await import('./ready').then(m => m.makeReady(userId, { agent: 'leo', kind: 'lead_email', ref: `Check-in: ${q.lead}`.slice(0, 160), to: q.to, subject, text: body, facts: `Lead ${q.lead}, contact ${q.contact || 'unknown'}. Omar's last email ${q.last_sent}: "${q.subject}": ${q.snippet}. No reply since. Omar's standing offer to leads: a look at the preview he sent, and happy to chat if they're interested.` })).catch(() => null)
     if (!rd?.ready) { held.push(q.lead); continue }
     body = rd.text

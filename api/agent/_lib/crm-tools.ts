@@ -131,7 +131,7 @@ const clientNames = async (userId: string) => {
 export const TOOLS = [
   {
     name: 'quality_check',
-    description: "Iris, Director of Quality, checks something before it reaches a client, a lead or the public: pass text (an email, proposal, post, invoice wording) or a live https url (a homepage concept, a client site right after a deploy). She returns passed (false = do not send or share until fixed) and the issues with who should fix what. Call it before sending or sharing any client-facing work, and fix what she finds.",
+    description: "Notorious Q.C., Director of Quality, checks something before it reaches a client, a lead or the public: pass text (an email, proposal, post, invoice wording) or a live https url (a homepage concept, a client site right after a deploy). She returns passed (false = do not send or share until fixed) and the issues with who should fix what. Call it before sending or sharing any client-facing work, and fix what she finds.",
     inputSchema: { type: 'object', properties: { text: { type: 'string' }, url: { type: 'string' }, kind: { type: 'string', description: 'email, proposal, concept, website, post...' }, facts: { type: 'string', description: 'What is true (names, prices, dates) so she can check against it' }, client: { type: 'string' } } },
   },
   {
@@ -392,7 +392,7 @@ export const TOOLS = [
   },
   {
     name: 'email_invoices',
-    description: `Email one or more of a client's invoices (PDFs attached, in one email) from Omar's own Gmail with his Gmail signature. Write the message yourself in Omar's voice: warm, friendly, plain and human. He is in touch with clients often, so open straight in with their first name and the point ("Hey Norm, just wanted to pass these along. Here are Primo's invoices to date for your records, all paid. Thank you!"). No pleasantries like "Hope you're having a great week" or "Hope you're doing well". Mention whether they are paid or what is owing, never pressure: no "due now", "overdue" or "final notice". Do not sign off with a name; his signature is added. Canadian spelling, no dashes as punctuation. Amara (Director of Finance) proofreads every email against the real invoices before it is drafted or sent, fixes tone and facts, and holds a send if something is wrong (tell Omar what she found). mode 'draft' (default) puts it in Gmail Drafts for Omar to review. Use mode 'send' only when Omar has clearly said to send it in this conversation after you told him who it goes to and what it says.`,
+    description: `Email one or more of a client's invoices (PDFs attached, in one email) from Omar's own Gmail with his Gmail signature. Write the message yourself in Omar's voice: warm, friendly, plain and human. He is in touch with clients often, so open straight in with their first name and the point ("Hey Norm, just wanted to pass these along. Here are Primo's invoices to date for your records, all paid. Thank you!"). No pleasantries like "Hope you're having a great week" or "Hope you're doing well". Mention whether they are paid or what is owing, never pressure: no "due now", "overdue" or "final notice". Do not sign off with a name; his signature is added. Canadian spelling, no dashes as punctuation. Penny Lane (Director of Finance) proofreads every email against the real invoices before it is drafted or sent, fixes tone and facts, and holds a send if something is wrong (tell Omar what she found). mode 'draft' (default) puts it in Gmail Drafts for Omar to review. Use mode 'send' only when Omar has clearly said to send it in this conversation after you told him who it goes to and what it says.`,
     inputSchema: { type: 'object', properties: {
       client: { type: 'string' }, invoices: { type: 'array', items: { type: 'string' }, description: 'Invoice numbers' },
       subject: { type: 'string' }, message: { type: 'string', description: 'The email body, without signature' },
@@ -401,7 +401,7 @@ export const TOOLS = [
   },
   {
     name: 'agent_report',
-    description: 'Omar\'s AI agent team and what each one did. The team: Fatima (Executive Assistant: calendar and meetings), Amara (Director of Finance: invoices, payments, revenue), Carlos (Creative Director: design, ad creative, video, copy), Leo (Director of Business Development: leads and outreach), Nia (Communications Manager: inbox and replies), Kenji (Technical Director: websites, launches, tracking), Zara (Account Director: client accounts, tasks, projects, agreements). Give agent (a name) and period to hear what that agent did, from real CRM records. Leave agent empty for the whole team. Use for "what has Fatima done this week", "what did my team do today".',
+    description: 'Omar\'s AI agent team and what each one did. The team: Booker T. (Executive Assistant: calendar and meetings), Penny Lane (Director of Finance: invoices, payments, revenue), Brandsy (Creative Director: design, ad creative, video, copy), Leads Zeppelin (Director of Business Development: leads and outreach), Reply Charles (Communications Manager: inbox and replies), Uptime Funk (Technical Director: websites, launches, tracking), Client Eastwood (Account Director: client accounts, tasks, projects, agreements). Give agent (a name) and period to hear what that agent did, from real CRM records. Leave agent empty for the whole team. Use for "what has Booker T. done this week", "what did my team do today".',
     inputSchema: { type: 'object', properties: { agent: { type: 'string' }, period: { type: 'string', enum: ['today', 'yesterday', 'week', 'last_week', 'month', 'last_month'] } } },
     annotations: { readOnlyHint: true },
   },
@@ -796,9 +796,9 @@ async function startWork(userId: string, a: Args) {
     started_at: now.toISOString(), duration_minutes: null, description: desc, notes: desc, billable: true,
   })
   if (error) throw new ToolError(error.message)
-  // What Iris has taught Claude in these chats, so the same catch doesn't happen twice
+  // What Notorious Q.C. has taught Claude in these chats, so the same catch doesn't happen twice
   const lessons = await import('./quality').then(m => m.lessonsFor(userId, 'team', 10)).catch(() => [] as string[])
-  return { work_id: workId, client: c.name, started_at: now.toISOString(), next: 'Do the work, then call log_work with this work_id as the last step of this reply.', ...(lessons.length ? { lessons_from_iris: lessons, follow_these: 'Lessons Iris taught you from past catches. Apply them to this work before running quality_check.' } : {}) }
+  return { work_id: workId, client: c.name, started_at: now.toISOString(), next: 'Do the work, then call log_work with this work_id as the last step of this reply.', ...(lessons.length ? { lessons_from_iris: lessons, follow_these: 'Lessons Notorious Q.C. taught you from past catches. Apply them to this work before running quality_check.' } : {}) }
 }
 
 async function logMeasured(userId: string, a: Args) {
@@ -1081,7 +1081,7 @@ export async function callTool(userId: string, name: string, args: Args) {
     case 'quality_check': {
       const { irisReviewText, irisReviewPage } = await import('./quality')
       if (str(args.url)) return irisReviewPage(userId, str(args.url, 500), str(args.facts, 3000))
-      if (!str(args.text)) throw new ToolError('Give Iris the text or the url to check.')
+      if (!str(args.text)) throw new ToolError('Give Notorious Q.C. the text or the url to check.')
       return irisReviewText(userId, { agent: 'team', kind: str(args.kind, 40) || 'text', ref: `${str(args.client, 80) || 'Claude chat'}: ${str(args.kind, 40) || 'text'}`, text: str(args.text, 12000), facts: str(args.facts, 3000) })
     }
     case 'client_health': { const { clientHealth } = await import('./health'); return clientHealth(userId) }
@@ -1103,9 +1103,9 @@ export async function callTool(userId: string, name: string, args: Args) {
 }
 
 export const SERVER_INSTRUCTIONS = `This is Omar's Command Center, the CRM for Grow The Hype. Keep it current without being asked:
-- Learn: start_work returns lessons_from_iris, what Iris caught in your past work. Follow them in this work.
-- Ready to send, never a draft to review (Omar's rule): check your own work end to end before Omar sees it. Before any client-facing work leaves this chat (an email to send, a proposal, a homepage concept link, a website deploy), run quality_check (text, or the live url after a deploy), fix everything Iris finds yourself and run it again until she passes it. Show Omar only the finished, passed version. Ask him only for a fact or decision nobody else has, as a yes/no question, never to proofread.
-- Statistics: every stat in anything client-facing (proposals, decks, emails, pages, posts) must be Canadian and verified: it measures Canadians or Canadian businesses, and it carries a named source and date you have confirmed at the source. No US, worldwide or unsourced figures, even from well-known firms. Iris checks every stat with web search and holds anything that fails.
+- Learn: start_work returns lessons_from_iris, what Notorious Q.C. caught in your past work. Follow them in this work.
+- Ready to send, never a draft to review (Omar's rule): check your own work end to end before Omar sees it. Before any client-facing work leaves this chat (an email to send, a proposal, a homepage concept link, a website deploy), run quality_check (text, or the live url after a deploy), fix everything Notorious Q.C. finds yourself and run it again until she passes it. Show Omar only the finished, passed version. Ask him only for a fact or decision nobody else has, as a yes/no question, never to proofread.
+- Statistics: every stat in anything client-facing (proposals, decks, emails, pages, posts) must be Canadian and verified: it measures Canadians or Canadian businesses, and it carries a named source and date you have confirmed at the source. No US, worldwide or unsourced figures, even from well-known firms. Notorious Q.C. checks every stat with web search and holds anything that fails.
 - When a conversation works on a client (a website, invoice, email, design, plan), update the CRM as you go: add tasks for agreed next steps, mark finished tasks done, move the project's status, and call log_update with one short line on what was done.
 - When something goes to a client or prospect and Omar is now waiting on them (a proposal, a site to approve, a meeting to book), add_task with waiting=true, e.g. "Waiting on Wendy to approve the new website", due on the day to check in. New prospects get add_client with status prospect first.
 - Before adding a task or client, check with find_client so nothing is duplicated.

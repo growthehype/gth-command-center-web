@@ -1,5 +1,5 @@
 // Jarvis's email desk: find the right person's address, write in Omar's voice,
-// draft (never send), and edit drafts he already has. Nia writes, Iris checks.
+// draft (never send), and edit drafts he already has. Reply Charles writes, Notorious Q.C. checks.
 import { getAdminClient } from './supabase-admin'
 import { askClaude } from './claude'
 import { irisReviewText, lessonsFor } from './quality'
@@ -211,9 +211,9 @@ async function niaWrite(userId: string, a: { brief: string; greet: string; subje
     `Subject: ${a.subject}`,
     `What Omar wants to say (his words, may be rough from voice):\n${a.brief}`,
     a.thread ? `The latest email in this conversation, for context (don't repeat it back):\n${a.thread.slice(0, 3000)}` : '',
-    a.draft && a.fix?.length ? `Your previous draft:\n${a.draft}\n\nFix these problems Iris found:\n- ${a.fix.join('\n- ')}` : '',
+    a.draft && a.fix?.length ? `Your previous draft:\n${a.draft}\n\nFix these problems Notorious Q.C. found:\n- ${a.fix.join('\n- ')}` : '',
   ].filter(Boolean).join('\n\n')
-  const r = await askClaude({ systemPrompt: STYLE + (lessons.length ? `\nLessons from Iris: ${lessons.join(' | ')}` : ''), messages: [{ role: 'user', content: prompt }], maxTokens: 900, tier: 'write', temperature: 0.4 })
+  const r = await askClaude({ systemPrompt: STYLE + (lessons.length ? `\nLessons from Notorious Q.C.: ${lessons.join(' | ')}` : ''), messages: [{ role: 'user', content: prompt }], maxTokens: 900, tier: 'write', temperature: 0.4 })
   return textOf(r).replace(/^subject:.*\n+/i, '').replace(/\n*(cheers|thanks|best|talk soon|regards)?,?\s*\n*omar\s*$/i, '').replace(/\s+[—–]\s+/g, ', ').replace(/--/g, ',').trim()
 }
 
@@ -262,7 +262,7 @@ export async function draftEmail(userId: string, input: any, clientInfo?: any) {
   const facts = `To: ${to.list.map(fmt).join(', ')}${ccList.length ? `; cc ${ccList.map(fmt).join(', ')}` : ''}. ${c ? `Client ${c.name}, contact ${c.contact || 'unknown'}.` : ''} What Omar asked for: ${String(input?.brief || input?.body || '').slice(0, 1500)}`
   const exact = !!input?.body && !input?.brief
   let body = exact ? String(input.body).replace(/<br\s*\/?>/gi, '\n').trim() : await niaWrite(userId, { brief: String(input?.brief || input?.body || ''), greet, subject, thread: threadText, client: clientName })
-  // Nia checks her own draft end to end and fixes what Iris finds before Omar sees it.
+  // Reply Charles checks her own draft end to end and fixes what Notorious Q.C. finds before Omar sees it.
   // Omar's own exact wording is checked but never rewritten.
   let qa
   if (exact) {
@@ -273,10 +273,10 @@ export async function draftEmail(userId: string, input: any, clientInfo?: any) {
     body = rd.text; qa = rd.qa
   }
   // Still not right after fixing: only a missing fact can be the cause, so ask Omar for that, not to review a draft
-  if (!qa.passed) return { drafted: false, need_from_omar: `Nia couldn't get this right without more from you: ${qa.issues.filter(i => i.severity === 'block').map(i => i.what).join('; ').slice(0, 600)}` }
+  if (!qa.passed) return { drafted: false, need_from_omar: `Reply Charles couldn't get this right without more from you: ${qa.issues.filter(i => i.severity === 'block').map(i => i.what).join('; ').slice(0, 600)}` }
   const d = await createDraft(userId, { to: to.list.map(fmt).join(', '), cc: ccList.length ? ccList.map(fmt).join(', ') : undefined, subject, body, threadId, replyToMessageId: replyTo })
   await rememberDraft(userId, { id: d.draftId, subject, to: to.list.map(x => x.email).join(', ') }).catch(() => {})
-  // If Omar changes it before sending, what he changed becomes a lesson for Nia
+  // If Omar changes it before sending, what he changed becomes a lesson for Reply Charles
   if (!exact) await (await import('./coaching')).logAgentDraft(userId, 'nia', { draftId: d.draftId, threadId: d.threadId, to: to.list.map(x => x.email).join(', '), subject, body }).catch(() => {})
   return {
     drafted: true, draft_id: d.draftId, to: to.list.map(x => x.name || x.email), cc: ccList.map(x => x.name || x.email), subject,
@@ -344,7 +344,7 @@ export async function editDraft(userId: string, input: any) {
     const current = stripSignature(d.text)
     body = input?.body ? String(input.body).replace(/<br\s*\/?>/gi, '\n').trim() : await niaWrite(userId, { brief: `Revise the draft below. Change only this: ${input.change}. Keep everything else as it is.\n\nDRAFT:\n${current}`, greet: firstNames(to, ''), subject, client: clientName })
     const qa = await irisReviewText(userId, { agent: 'nia', kind: 'client_email', ref: `Edit: ${subject}`, to: to.map(fmt).join(', '), subject, text: body, facts: `To: ${to.map(fmt).join(', ')}. Previous version:\n${current.slice(0, 2000)}\nWhat Omar asked to change: ${String(input?.change || 'new wording given')}` })
-    if (!qa.passed) return { edited: false, held_by: 'Iris', issues: qa.issues.map(i => i.what), body_preview: body.slice(0, 400) }
+    if (!qa.passed) return { edited: false, held_by: 'Notorious Q.C.', issues: qa.issues.map(i => i.what), body_preview: body.slice(0, 400) }
     iris = qa.summary
   } else if (d.html) {
     // Same words, new recipients: keep the HTML as it is, only cleaning old escaped line breaks

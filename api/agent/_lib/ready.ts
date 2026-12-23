@@ -1,20 +1,20 @@
 // Omar's rule (Dec 17, 2026): every agent checks its own work end to end and only
 // brings him what's ready to send. So before anything reaches his queue, the agent:
 //   1. checks its own draft against its lessons and the facts (its critic pass, always on),
-//   2. has Iris review it,
-//   3. fixes whatever Iris finds itself and has her check again (up to two rounds),
-// and only a draft Iris passes reaches Omar. One that still fails stays internal: its
+//   2. has Notorious Q.C. review it,
+//   3. fixes whatever Notorious Q.C. finds itself and has her check again (up to two rounds),
+// and only a draft Notorious Q.C. passes reaches Omar. One that still fails stays internal: its
 // lesson is filed for the agent, and Omar never has to review it.
 import { askClaude, extractToolUse } from './claude'
 import { irisReviewText, lessonsFor, type QaResult } from './quality'
 
 export type Ready = { ready: boolean; text: string; qa: QaResult; rounds: number; fixed: string[] }
 
-/** The agent fixes exactly what Iris found. Anything not backed by the facts is removed, never replaced with a guess. */
+/** The agent fixes exactly what Notorious Q.C. found. Anything not backed by the facts is removed, never replaced with a guess. */
 async function fixDraft(agent: string, kind: string, text: string, facts: string, problems: string[], rules: string[]): Promise<string> {
   const tool = { name: 'fixed', description: 'Return the full fixed draft.', input_schema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] } }
   const r = await askClaude({
-    systemPrompt: `You are ${agent} at Grow The Hype, fixing your own ${kind} before it goes to Omar. Iris (quality) found the problems below. Fix every one of them.
+    systemPrompt: `You are ${agent} at Grow The Hype, fixing your own ${kind} before it goes to Omar. Notorious Q.C. (quality) found the problems below. Fix every one of them.
 - A claim, offer, price, date, name or promise that is not in the FACTS: take it out. Never swap in something else that isn't in the FACTS.
 - Keep the same greeting, voice and length; change only what the problems need. The result must still read naturally as one finished message.
 - It is written as Omar, in the first person. Return only the message body: no subject line, no sign-off or name (his signature is added automatically). Ignore problems about the subject line; that is handled separately.
@@ -36,8 +36,8 @@ export function bodyOnly(t: string): string {
 const cleanSubject = (s?: string) => s ? s.replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/\s+/g, ' ').trim() : s
 
 /**
- * Self-check, Iris, fix, Iris again: returns the draft that's ready to send, or ready=false.
- * rewrite lets an agent fix with its own writer (it gets the draft and Iris's problems).
+ * Self-check, Notorious Q.C., fix, Notorious Q.C. again: returns the draft that's ready to send, or ready=false.
+ * rewrite lets an agent fix with its own writer (it gets the draft and Notorious Q.C.'s problems).
  */
 export async function makeReady(userId: string, a: {
   agent: string; kind: string; ref: string; to?: string; subject?: string; text: string; facts: string
@@ -46,12 +46,12 @@ export async function makeReady(userId: string, a: {
   const rules = await lessonsFor(userId, a.agent, 12).catch(() => [] as string[])
   let text = bodyOnly(a.text)
   a = { ...a, subject: cleanSubject(a.subject) }
-  // 1. The agent's own check first (its critic, now always on), so Iris sees its best version
+  // 1. The agent's own check first (its critic, now always on), so Notorious Q.C. sees its best version
   if (a.selfCheck !== false) {
     const { polish } = await import('./coaching')
     text = bodyOnly(await polish(userId, a.agent, a.kind, text, a.facts, rules).catch(() => text)) || text
   }
-  // 2. Iris
+  // 2. Notorious Q.C.
   let qa = await irisReviewText(userId, { agent: a.agent, kind: a.kind, ref: a.ref, to: a.to, subject: a.subject, text, facts: a.facts }, { lessons: rules, record: a.record })
   const fixed: string[] = []
   let rounds = 0

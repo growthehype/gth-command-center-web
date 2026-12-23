@@ -93,7 +93,7 @@ function calacatta(rep: [number, number] = [2, 2]) {
 function rugTex(accent: string, round = false) {
   const [c, g] = canvas(512, 512)
   const base = new THREE.Color(accent).lerp(new THREE.Color('#1a1714'), 0.78).getStyle(), line = new THREE.Color(accent).lerp(new THREE.Color('#e9dcc4'), 0.35).getStyle()
-  if (round) { g.fillStyle = '#e8e3da'; g.beginPath(); g.arc(256, 256, 254, 0, 7); g.fill(); g.strokeStyle = '#c9a66b'; g.lineWidth = 10; g.beginPath(); g.arc(256, 256, 226, 0, 7); g.stroke(); g.lineWidth = 2; for (let r = 60; r < 210; r += 30) { g.strokeStyle = `rgba(40,38,36,${0.1 + (r % 60 ? 0.04 : 0.1)})`; g.beginPath(); g.arc(256, 256, r, 0, 7); g.stroke() } return tex(c) }
+  if (round) { g.fillStyle = '#d6cfc3'; g.beginPath(); g.arc(256, 256, 254, 0, 7); g.fill(); g.strokeStyle = '#c9a66b'; g.lineWidth = 10; g.beginPath(); g.arc(256, 256, 226, 0, 7); g.stroke(); g.lineWidth = 2; for (let r = 60; r < 210; r += 30) { g.strokeStyle = `rgba(40,38,36,${0.1 + (r % 60 ? 0.04 : 0.1)})`; g.beginPath(); g.arc(256, 256, r, 0, 7); g.stroke() } return tex(c) }
   g.fillStyle = base; g.fillRect(0, 0, 512, 512)
   g.strokeStyle = line; g.lineWidth = 6; g.strokeRect(22, 22, 468, 468); g.lineWidth = 2; g.strokeRect(40, 40, 432, 432)
   g.globalAlpha = 0.35; g.lineWidth = 1.5
@@ -126,6 +126,14 @@ function boardRug() {
   g.strokeStyle = '#cdbfa6'; g.lineWidth = 3; g.strokeRect(26, 26, 460, 460)
   g.strokeStyle = 'rgba(205,191,166,0.35)'; g.lineWidth = 1; g.strokeRect(40, 40, 432, 432)
   return tex(c)
+}
+// blue merle coat: silver grey with black patches
+function merleTex() {
+  const [c, g] = canvas(256, 256)
+  g.fillStyle = '#868b92'; g.fillRect(0, 0, 256, 256)
+  for (let i = 0; i < 260; i++) { g.fillStyle = rnd('ml' + i) > 0.5 ? 'rgba(200,204,208,0.35)' : 'rgba(110,114,120,0.35)'; g.beginPath(); g.arc(rnd('mx' + i) * 256, rnd('my' + i) * 256, 2 + rnd('mr' + i) * 5, 0, 7); g.fill() }
+  for (let i = 0; i < 30; i++) { g.fillStyle = '#16161a'; g.beginPath(); const x = rnd('mbx' + i) * 256, y = rnd('mby' + i) * 256, r = 6 + rnd('mbr' + i) * 22; g.ellipse(x, y, r, r * (0.6 + rnd('mbe' + i) * 0.6), rnd('mba' + i) * 3, 0, 7); g.fill() }
+  return tex(c, [1, 1])
 }
 function chevronless() {
   const [c, g] = canvas(512, 512)
@@ -240,7 +248,7 @@ export class OfficeEngine {
   private disposables: { dispose: () => void }[] = []
   private anim: { rings: THREE.Object3D[]; dots: THREE.Mesh[]; leds: THREE.MeshBasicMaterial[]; twinkle: THREE.MeshBasicMaterial[]; water?: THREE.Texture[]; fire?: { tex: THREE.Texture; mats: THREE.MeshBasicMaterial[]; light?: THREE.PointLight; pool: THREE.MeshBasicMaterial }; chef?: { root: THREE.Group; armL: THREE.Object3D; armR: THREE.Object3D }; lunch?: THREE.Group; ball?: THREE.Mesh; aurora?: THREE.Mesh; stars?: THREE.Points; snow?: THREE.Points; halo?: THREE.Sprite; coreLight?: THREE.PointLight; core?: THREE.Group }
   private mats: Record<string, THREE.Material> = {}
-  private dyn: { sun: THREE.DirectionalLight; hemi: THREE.HemisphereLight; lamps: THREE.MeshBasicMaterial[]; pools: { mat: THREE.MeshBasicMaterial; id?: AgentKey }[]; glow: THREE.MeshBasicMaterial[]; sky?: THREE.MeshBasicMaterial; fill?: THREE.PointLight; screen?: THREE.MeshBasicMaterial }
+  private dyn: { sun: THREE.DirectionalLight; hemi: THREE.HemisphereLight; lamps: THREE.MeshBasicMaterial[]; pools: { mat: THREE.MeshBasicMaterial; id?: AgentKey; k?: number }[]; glow: THREE.MeshBasicMaterial[]; sky?: THREE.MeshBasicMaterial; fill?: THREE.PointLight; screen?: THREE.MeshBasicMaterial }
   private hits: THREE.Object3D[] = []
   private doors: { pivot: THREE.Group; x: number; open: number }[] = []
   private frameTimes: number[] = []
@@ -326,18 +334,45 @@ export class OfficeEngine {
     this.camera.aspect = w / h
     // frame the room so it fills the stage: straight on from the open side on wide screens,
     // from the far end on tall phone screens (the long row of offices runs up the screen)
-    const vf = THREE.MathUtils.degToRad(this.camera.fov / 2), hf = Math.atan(Math.tan(vf) * this.camera.aspect)
     const tall = this.camera.aspect < 1
-    const dist = tall ? Math.max(9.2 / Math.tan(hf), 11 / Math.tan(vf)) : Math.max(11.5 / Math.tan(hf), 8.0 / Math.tan(vf))
-    const theta = THREE.MathUtils.degToRad(tall ? 22 : 90), phi = THREE.MathUtils.degToRad(tall ? 44 : 50)
-    const t = this.controls.target
-    this.camera.position.set(t.x + dist * Math.sin(phi) * Math.cos(theta), t.y + dist * Math.cos(phi), t.z + dist * Math.sin(phi) * Math.sin(theta))
+    const { dist, pos, target } = this.fit(tall)
+    const t = this.controls.target; t.copy(target)
+    this.camera.position.copy(pos)
     this.camDist = dist; if (this.scene.fog instanceof THREE.Fog) { this.scene.fog.near = dist + 12; this.scene.fog.far = dist + 120 }
     this.controls.minDistance = dist * 0.45; this.controls.maxDistance = dist * 1.25
     this.controls.minPolarAngle = THREE.MathUtils.degToRad(30); this.controls.maxPolarAngle = THREE.MathUtils.degToRad(66)
     const az = Math.atan2(this.camera.position.x - t.x, this.camera.position.z - t.z)
     this.controls.minAzimuthAngle = az - 0.6; this.controls.maxAzimuthAngle = az + 0.6
     this.camera.updateProjectionMatrix(); this.controls.update()
+  }
+  // the room fills the stage: for each camera height try the tightest framing that still shows every
+  // corner of the floor and walls, and keep the angle that fills the most of the screen
+  private fit(tall: boolean) {
+    const tf = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)), ta = tf * this.camera.aspect
+    const pts: THREE.Vector3[] = []; for (const x of [0, W]) for (const y of [0, D]) for (const z of [0, WALL]) pts.push(V(x, y, z))
+    const centre = V(W / 2, D / 2, WALL * 0.3), theta = THREE.MathUtils.degToRad(tall ? 22 : 90)
+    let best = { score: -1, dist: 30, pos: new THREE.Vector3(), target: centre.clone() }
+    const [p0, p1] = tall ? [36, 54] : [34, 56]
+    for (let deg = p0; deg <= p1; deg += 1) {
+      const phi = THREE.MathUtils.degToRad(deg)
+      const back = new THREE.Vector3(Math.sin(phi) * Math.cos(theta), Math.cos(phi), Math.sin(phi) * Math.sin(theta)), fwd = back.clone().negate()
+      const right = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0)).normalize(), up = new THREE.Vector3().crossVectors(right, fwd)
+      let cam = centre.clone()
+      const box = (c: THREE.Vector3) => { let x0 = 9, x1 = -9, y0 = 9, y1 = -9, behind = false; for (const p of pts) { const d = p.clone().sub(c), z = d.dot(fwd); if (z < 0.5) behind = true; const sx = d.dot(right) / (z * ta), sy = d.dot(up) / (z * tf); x0 = Math.min(x0, sx); x1 = Math.max(x1, sx); y0 = Math.min(y0, sy); y1 = Math.max(y1, sy) } return { x0, x1, y0, y1, behind } }
+      let side = new THREE.Vector3()
+      for (let it = 0; it < 4; it++) {
+        // pull in or out until the widest side just touches the frame, then centre the room
+        let lo = 4, hi = 90
+        for (let k = 0; k < 28; k++) { const m = (lo + hi) / 2, b = box(centre.clone().addScaledVector(back, m).add(side)); if (b.behind || Math.max((b.x1 - b.x0) / 2, (b.y1 - b.y0) / 2) > 0.985) lo = m; else hi = m }
+        cam = centre.clone().addScaledVector(back, hi).add(side)
+        const b = box(cam), z = centre.clone().sub(cam).dot(fwd)
+        side.addScaledVector(right, ((b.x0 + b.x1) / 2) * z * ta).addScaledVector(up, ((b.y0 + b.y1) / 2) * z * tf)
+      }
+      cam = centre.clone().addScaledVector(back, centre.clone().sub(cam).dot(fwd)).add(side)
+      const b = box(cam), score = ((b.x1 - b.x0) / 2) * ((b.y1 - b.y0) / 2) - Math.abs(deg - (tall ? 44 : 48)) * 0.004
+      if (score > best.score) { const z = centre.clone().sub(cam).dot(fwd); best = { score, dist: z, pos: cam.clone(), target: cam.clone().addScaledVector(fwd, z) } }
+    }
+    return best
   }
   private onVis = () => { this.last = performance.now() }
   private onDown = (e: PointerEvent) => { this.down = { x: e.clientX, y: e.clientY } }
@@ -490,7 +525,7 @@ export class OfficeEngine {
     const snow = new THREE.Points(fg, new THREE.PointsMaterial({ color: '#ffffff', size: 0.06, transparent: true, opacity: 0.85, depthWrite: false })); snow.visible = false; s.add(snow); this.anim.snow = snow
 
     // floor: polished Nero Marquina in 3 m slabs, white marble and brass inlay bands, a brass reveal at the cut edges
-    const floor = this.plane(g, 0, 0, W, D, 0, new THREE.MeshStandardMaterial({ map: nero([W / 3, D / 3]), color: '#c9c9cc', roughness: 0.1, metalness: 0, envMapIntensity: 0.85 })); floor.receiveShadow = true
+    const floor = this.plane(g, 0, 0, W, D, 0, new THREE.MeshStandardMaterial({ map: nero([W / 3, D / 3]), color: '#c9c9cc', roughness: 0.2, metalness: 0, envMapIntensity: 0.75 })); floor.receiveShadow = true
     const ink = new THREE.MeshStandardMaterial({ map: whiteMarble([8, 1]), roughness: 0.14 })
     ;[4.12, 6.08].forEach(y => { this.box(g, 0, y - 0.07, 0, W, y + 0.07, 0.004, ink); this.box(g, 0, y + 0.1, 0, W, y + 0.12, 0.005, brass) })
     this.box(g, 8.4, 6.2, 0, 8.52, D, 0.004, ink)
@@ -545,7 +580,7 @@ export class OfficeEngine {
       const pull = new THREE.Mesh(new THREE.BoxGeometry(0.025, 1.1, 0.025), matte); pull.position.set(0.8, 1.05, 0.07); hinge.add(pull)
       ;[0.6, 1.5].forEach(y => { const st = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.02, 0.07), matte); st.position.set(0.8, y, 0.035); hinge.add(st) })
       this.doors.push({ pivot, x: dx + 0.5, open: 0 })
-      const np = new THREE.Mesh(new THREE.PlaneGeometry(0.92, 0.23), this.label(id[0].toUpperCase() + id.slice(1), NICK[id])); np.position.copy(V(dx + 1.55, DEPTH + 0.03, 2.45)); room.add(np)
+      const np = new THREE.Mesh(new THREE.PlaneGeometry(0.92, 0.23), this.label(NICK[id], SHORT[id])); np.position.copy(V(dx + 1.55, DEPTH + 0.03, 2.45)); room.add(np)
       // Nero marble floor and a rug in the agent's colour
       this.plane(room, o.x0 + 0.03, 0.03, o.x1 - 0.03, DEPTH - 0.03, 0.002, new THREE.MeshStandardMaterial({ map: nero([1, 1.3]), roughness: 0.1, envMapIntensity: 0.85 })).receiveShadow = true
       this.box(room, o.x0 + 0.03, DEPTH - 0.14, 0, o.x1 - 0.03, DEPTH - 0.06, 0.004, this.mat('inlayW', () => new THREE.MeshStandardMaterial({ map: whiteMarble([4, 1]), roughness: 0.14 })))
@@ -593,21 +628,21 @@ export class OfficeEngine {
     ;[[0.9, 6.7, 7.9, 6.74], [0.9, D - 0.44, 7.9, D - 0.4], [0.9, 6.7, 0.94, D - 0.4], [7.86, 6.7, 7.9, D - 0.4]].forEach(([a, b, c2, d2]) => this.box(cafe, a, b, 0, c2, d2, 0.005, brass))
     void checker
     this.box(cafe, 0.02, 6.7, 0, 0.8, 11.4, 1.0, this.std('#1d1916', 0.5), 0.02)
-    const onyx = new THREE.Mesh(new THREE.PlaneGeometry(4.5, 0.86), new THREE.MeshBasicMaterial({ map: onyxTex(), color: new THREE.Color('#ffffff').multiplyScalar(1.15), toneMapped: false })); onyx.rotation.y = Math.PI / 2; onyx.position.copy(V(0.805, 9.05, 0.5)); cafe.add(onyx)
+    const onyx = new THREE.Mesh(new THREE.PlaneGeometry(4.5, 0.86), new THREE.MeshBasicMaterial({ map: onyxTex(), color: new THREE.Color('#ffffff').multiplyScalar(0.5), toneMapped: false })); onyx.rotation.y = Math.PI / 2; onyx.position.copy(V(0.805, 9.05, 0.5)); cafe.add(onyx)
     this.box(cafe, 0.0, 6.65, 1.0, 0.9, 11.45, 1.06, marble, 0.01)
     this.box(cafe, 0.12, 8.1, 1.06, 0.62, 8.95, 1.5, this.std('#c9c6c0', 0.16, 1), 0.04)
     this.box(cafe, 0.62, 8.2, 1.22, 0.66, 8.85, 1.26, brass)
     ;[7.3, 9.9, 10.3, 10.8].forEach(y => this.cyl(cafe, 0.45, y, 1.06, 1.17, 0.05, this.std('#f3eee5', 0.3)))
-    ;[7.4, 8.8, 10.2].forEach(y => { this.cyl(cafe, 1.1, y, 2.5, WALL, 0.006, brass); this.cyl(cafe, 1.1, y, 2.34, 2.52, 0.17, brass, 0.05); const b = new THREE.Mesh(new THREE.SphereGeometry(0.07, 14, 10), this.glow('#ffd59a', 2.6)); b.position.copy(V(1.1, y, 2.34)); cafe.add(b) })
+    ;[7.4, 8.8, 10.2].forEach(y => { this.cyl(cafe, 1.1, y, 2.5, WALL, 0.006, brass); this.cyl(cafe, 1.1, y, 2.34, 2.52, 0.17, brass, 0.05); const b = new THREE.Mesh(new THREE.SphereGeometry(0.07, 14, 10), this.glow('#ffd59a', 1.2)); b.position.copy(V(1.1, y, 2.34)); cafe.add(b) })
     // the dining table, walnut with the GTH mark inlaid in brass
     this.box(cafe, 3.15, 8.0, 0.7, 4.65, 13.15, 0.78, walnut, 0.03)
     this.box(cafe, 3.15, 8.0, 0.775, 4.65, 13.15, 0.786, marble)
     this.inlay(cafe, 3.9, 10.58, 0.786, 1.15, -Math.PI / 2)
     ;[[3.45, 8.5], [4.35, 8.5], [3.45, 12.65], [4.35, 12.65]].forEach(([x, y]) => this.box(cafe, x - 0.05, y - 0.05, 0, x + 0.05, y + 0.05, 0.7, brass))
     ;[[2.72, -Math.PI / 2], [5.08, Math.PI / 2]].forEach(([x, r]) => [8.6, 9.85, 11.1, 12.35].forEach(y => this.chair(cafe, x, y, r + Math.PI, this.std('#ece6dc', 0.9))))
-    this.box(cafe, 3.6, 8.6, 2.28, 4.2, 12.6, 2.33, brass); this.box(cafe, 3.86, 8.6, 2.26, 3.94, 12.6, 2.28, this.glow('#ffe2b0', 2.4))
+    this.box(cafe, 3.6, 8.6, 2.28, 4.2, 12.6, 2.33, brass); this.box(cafe, 3.86, 8.6, 2.26, 3.94, 12.6, 2.28, this.glow('#ffe2b0', 1.1))
     ;[8.8, 12.4].forEach(y => this.cyl(cafe, 3.9, y, 2.33, WALL, 0.005, brass))
-    const cafePool = new THREE.MeshBasicMaterial({ map: radial('rgba(255,210,150,0.9)'), transparent: true, opacity: 0.1, blending: THREE.AdditiveBlending, depthWrite: false }); this.plane(cafe, 2.0, 7.4, 5.8, 13.8, 0.79, cafePool).renderOrder = 2; this.dyn.pools.push({ mat: cafePool })
+    const cafePool = new THREE.MeshBasicMaterial({ map: radial('rgba(255,210,150,0.9)'), transparent: true, opacity: 0.05, blending: THREE.AdditiveBlending, depthWrite: false }); this.plane(cafe, 2.0, 7.4, 5.8, 13.8, 0.79, cafePool).renderOrder = 2; this.dyn.pools.push({ mat: cafePool, k: 0.3 })
     this.plant(cafe, 7.8, 6.7, true, 'bird')
 
     // ---------- atrium lounge and Jarvis ----------
@@ -624,18 +659,18 @@ export class OfficeEngine {
     const base = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.88, 0.12, 48), marble); base.position.copy(at(0.06)); core.add(base)
     const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.64, 0.38, 48), this.std('#15181e', 0.22, 0.9)); ped.position.copy(at(0.31)); core.add(ped)
     const brassRing = new THREE.Mesh(new THREE.TorusGeometry(0.61, 0.02, 10, 64), brass); brassRing.rotation.x = Math.PI / 2; brassRing.position.copy(at(0.5)); core.add(brassRing)
-    const topDisc = new THREE.Mesh(new THREE.CircleGeometry(0.44, 48), this.glow('#7cc0ff', 1.6)); topDisc.rotation.x = -Math.PI / 2; topDisc.position.copy(at(0.505)); core.add(topDisc)
-    const column = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.42, WALL - 0.7, 48, 1, true), new THREE.MeshBasicMaterial({ map: vertical([[0, 'rgba(124,192,255,0)'], [0.75, 'rgba(124,192,255,0.1)'], [1, 'rgba(124,192,255,0.28)']]), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }))
+    const topDisc = new THREE.Mesh(new THREE.CircleGeometry(0.44, 48), this.glow('#7cc0ff', 0.7)); topDisc.rotation.x = -Math.PI / 2; topDisc.position.copy(at(0.505)); core.add(topDisc)
+    const column = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.42, WALL - 0.7, 48, 1, true), new THREE.MeshBasicMaterial({ map: vertical([[0, 'rgba(124,192,255,0)'], [0.75, 'rgba(124,192,255,0.04)'], [1, 'rgba(124,192,255,0.1)']]), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }))
     column.position.copy(at(0.5 + (WALL - 0.7) / 2)); core.add(column)
     ;[[0.95, 1.35, 0.01, 0.18], [0.7, 1.9, 0.008, -0.25], [0.45, 2.4, 0.009, 0.1], [0.55, 0.95, 0.007, 0]].forEach(([r, z, tube, tilt], i) => {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(r, tube, 8, 96, i === 0 ? Math.PI * 1.6 : Math.PI * 2), this.glow(i === 1 ? '#d6ecff' : '#6fb6ff', 2.6)); ring.rotation.x = Math.PI / 2 + tilt; ring.position.copy(at(z)); core.add(ring); this.anim.rings.push(ring)
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(r, tube, 8, 96, i === 0 ? Math.PI * 1.6 : Math.PI * 2), this.glow(i === 1 ? '#d6ecff' : '#6fb6ff', 1.05)); ring.rotation.x = Math.PI / 2 + tilt; ring.position.copy(at(z)); core.add(ring); this.anim.rings.push(ring)
     })
-    for (let i = 0; i < 4; i++) { const dot = new THREE.Mesh(new THREE.SphereGeometry(i % 2 ? 0.028 : 0.04, 10, 8), this.glow(i % 2 ? '#ffffff' : '#9fd0ff', 3.5)); core.add(dot); this.anim.dots.push(dot) }
-    const logo = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.logoTex(), color: new THREE.Color('#d9ecff').multiplyScalar(1.4), transparent: true, toneMapped: false, depthWrite: false }))
+    for (let i = 0; i < 4; i++) { const dot = new THREE.Mesh(new THREE.SphereGeometry(i % 2 ? 0.028 : 0.04, 10, 8), this.glow(i % 2 ? '#ffffff' : '#9fd0ff', 1.3)); core.add(dot); this.anim.dots.push(dot) }
+    const logo = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.logoTex(), color: new THREE.Color('#d9ecff').multiplyScalar(0.85), transparent: true, toneMapped: false, depthWrite: false }))
     logo.scale.set(0.6, 0.6, 1); logo.position.copy(at(1.65)); core.add(logo)
-    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: radial('rgba(110,180,255,0.8)'), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, opacity: 0.26 })); halo.scale.set(2.0, 2.0, 1); halo.position.copy(at(1.65)); core.add(halo); this.anim.halo = halo
-    const light = new THREE.PointLight('#6fb6ff', 4, 7, 1.6); light.position.copy(at(1.6)); core.add(light); this.anim.coreLight = light
-    const corePool = new THREE.MeshBasicMaterial({ map: radial('rgba(90,170,255,0.9)'), transparent: true, opacity: 0.12, blending: THREE.AdditiveBlending, depthWrite: false })
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: radial('rgba(110,180,255,0.8)'), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, opacity: 0.09 })); halo.scale.set(1.6, 1.6, 1); halo.position.copy(at(1.65)); core.add(halo); this.anim.halo = halo
+    const light = new THREE.PointLight('#6fb6ff', 1.2, 5, 1.8); light.position.copy(at(1.6)); core.add(light); this.anim.coreLight = light
+    const corePool = new THREE.MeshBasicMaterial({ map: radial('rgba(90,170,255,0.9)'), transparent: true, opacity: 0.05, blending: THREE.AdditiveBlending, depthWrite: false })
     const cp = new THREE.Mesh(new THREE.PlaneGeometry(5, 5), corePool); cp.rotation.x = -Math.PI / 2; cp.position.copy(at(0.015)); cp.renderOrder = 2; core.add(cp)
     const coreHit = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 3, 12), new THREE.MeshBasicMaterial({ visible: false })); coreHit.position.copy(at(1.5)); coreHit.userData.hit = 'core'; core.add(coreHit); this.hits.push(coreHit)
 
@@ -677,10 +712,92 @@ export class OfficeEngine {
     this.box(rc, 10.62, 14.9, 0, 10.72, 15.0, 2.9, brass); this.box(rc, 12.28, 14.9, 0, 12.38, 15.0, 2.9, brass); this.box(rc, 10.62, 14.9, 2.82, 12.38, 15.0, 2.9, brass)
     this.box(rc, 10.75, 14.93, 2.76, 12.25, 14.97, 2.8, this.glow('#fff2d6', 2.4))
 
-    this.kitchen(g); this.fireLounge(g); this.pingPong(g)
+    this.kitchen(g); this.fireLounge(g); this.pingPong(g); this.snax()
     if (isHolidays(new Date())) this.holidays(g)
 
     if (!this.o.touch) g.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh && !(m.material as THREE.Material).transparent && !(m.material instanceof THREE.MeshBasicMaterial)) { m.castShadow = true; m.receiveShadow = true } })
+  }
+
+  // ---------- Snax, VP of Barketing: half corgi, wanders the office all day ----------
+  private dog: { root: THREE.Group; body: THREE.Group; legs: THREE.Object3D[]; tail: THREE.Object3D; head: THREE.Object3D; pos: Pt; path: Pt[] | null; seg: number; face: number; wait: number; spot: number; lying: boolean; phase: number; tag: CSS2DObject } | null = null
+  private dogSpots(): { cx: number; via: Pt[]; lie?: boolean }[] {
+    const C = 5.0, list: { cx: number; via: Pt[]; lie?: boolean }[] = [
+      { cx: 3, via: [[3, C]] }, { cx: 9, via: [[9, C]] }, { cx: 15.5, via: [[15.5, C]] }, { cx: 21, via: [[21, C]] },
+      { cx: 24.4, via: [[24.4, 5.5]] },                                   // watching the waterfall
+      { cx: 6.5, via: [[6.5, 8.0]] },                                     // the café
+      { cx: 6.5, via: [[6.5, 13.55], [2.15, 13.55]] },                    // begging the chef
+      { cx: 11.25, via: [[11.25, 8.9]] },                                 // watching ping pong
+      { cx: 11.3, via: [[11.3, 12.1], [9.2, 12.1], [9.2, 12.4]], lie: true }, // asleep by the fire
+      { cx: 11.3, via: [[11.3, 13.85], [13.7, 13.85]] },                  // the lounge
+      { cx: 17, via: [[17, 7.9]] },                                       // under the tree
+    ]
+    for (const id of ORDER) { const o = OFF[id]; list.push({ cx: o.x0 + 0.85, via: [[o.x0 + 0.85, 3.25]] }) } // visiting someone at their desk
+    return list
+  }
+  private snax() {
+    const root = new THREE.Group(), body = new THREE.Group(); root.add(body)
+    const tan = new THREE.MeshStandardMaterial({ map: merleTex(), roughness: 0.85 }), copper = this.std('#b8733a', 0.8), white = this.std('#f3ede4', 0.85), dark = this.std('#1a1410', 0.4), pink = this.std('#d98a8a', 0.6)
+    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.13, 0.36, 6, 14), tan); torso.rotation.x = Math.PI / 2; torso.position.set(0, 0.25, 0); body.add(torso)
+    const belly = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.3, 6, 12), white); belly.rotation.x = Math.PI / 2; belly.position.set(0, 0.2, 0.03); body.add(belly)
+    const chest = new THREE.Mesh(new THREE.SphereGeometry(0.12, 16, 12), white); chest.position.set(0, 0.27, 0.22); body.add(chest)
+    const head = new THREE.Group(); head.position.set(0, 0.42, 0.3); body.add(head)
+    const skull = new THREE.Mesh(new THREE.SphereGeometry(0.11, 18, 14), tan); skull.scale.set(1, 0.95, 1); head.add(skull)
+    const blaze = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 10), white); blaze.position.set(0, 0.03, 0.07); blaze.scale.set(0.7, 1.4, 0.6); head.add(blaze)
+    const snout = new THREE.Mesh(new THREE.SphereGeometry(0.065, 14, 10), white); snout.position.set(0, -0.035, 0.1); snout.scale.set(1, 0.8, 1.25); head.add(snout)
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 8), dark); nose.position.set(0, -0.02, 0.18); head.add(nose)
+    ;[-1, 1].forEach(sd => { const ch = new THREE.Mesh(new THREE.SphereGeometry(0.035, 10, 8), copper); ch.position.set(sd * 0.07, -0.02, 0.07); ch.scale.set(1, 0.8, 0.8); head.add(ch); const br = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 6), copper); br.position.set(sd * 0.045, 0.058, 0.09); head.add(br) })
+    ;[-0.045, 0.045].forEach(x => { const e = new THREE.Mesh(new THREE.SphereGeometry(0.016, 8, 6), dark); e.position.set(x, 0.03, 0.095); head.add(e) })
+    ;[-0.065, 0.065].forEach(x => { const ear = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.13, 4), tan); ear.position.set(x, 0.12, -0.01); ear.rotation.z = -x * 2.2; ear.rotation.y = Math.PI / 4; head.add(ear); const inner = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.08, 4), pink); inner.position.set(x * 1.02, 0.115, 0.012); inner.rotation.copy(ear.rotation); head.add(inner) })
+    const tongue = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.006, 0.04), pink); tongue.position.set(0, -0.075, 0.15); head.add(tongue)
+    const legs: THREE.Object3D[] = []
+    ;[[-0.075, 0.17], [0.075, 0.17], [-0.075, -0.17], [0.075, -0.17]].forEach(([x, z]) => { const p = new THREE.Group(); p.position.set(x, 0.17, z); const l = new THREE.Mesh(new THREE.CapsuleGeometry(0.035, 0.1, 4, 8), z > 0 ? white : tan); l.position.y = -0.08; p.add(l); const paw = new THREE.Mesh(new THREE.SphereGeometry(0.04, 8, 6), white); paw.position.set(0, -0.15, 0.01); paw.scale.set(1, 0.6, 1.2); p.add(paw); body.add(p); legs.push(p) })
+    const tail = new THREE.Group(); tail.position.set(0, 0.3, -0.29); body.add(tail)
+    const tm = new THREE.Mesh(new THREE.CapsuleGeometry(0.04, 0.12, 4, 8), tan); tm.position.set(0, 0.06, -0.03); tm.rotation.x = -0.7; tail.add(tm)
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.014, 6, 20), this.std('#111113', 0.4)); collar.position.set(0, 0.36, 0.22); collar.rotation.x = Math.PI / 2.6; body.add(collar)
+    const tagm = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.005, 12), this.std('#caa56a', 0.25, 1)); tagm.position.set(0, 0.3, 0.3); tagm.rotation.x = Math.PI / 2; body.add(tagm)
+    if (!this.o.touch) root.traverse(o => { if ((o as THREE.Mesh).isMesh) o.castShadow = true })
+    root.scale.setScalar(1.15)
+    this.scene.add(root)
+    const el = document.createElement('div'); el.className = 'o3-anchor'
+    const t = document.createElement('div'); t.className = 'o3-tag is-pet'; t.innerHTML = '<i></i><b>Snax</b><span>VP of Barketing · merle corgi</span>'; el.appendChild(t)
+    const tag = new CSS2DObject(el); this.scene.add(tag)
+    const start: Pt = [11.3, 12.45]
+    this.dog = { root, body, legs, tail, head, pos: [9.2, 12.4], path: null, seg: 0, face: 0, wait: 6, spot: 8, lying: true, phase: 0, tag }
+    void start
+  }
+  private stepDog(dt: number, t: number) {
+    const d = this.dog; if (!d) return
+    const spots = this.dogSpots(), sp = this.state.speed
+    if (!d.path) {
+      d.wait -= dt * Math.max(1, sp)
+      if (d.wait <= 0) {
+        // somewhere new: out to the corridor, along it, and in
+        let next = Math.floor(Math.random() * spots.length); if (next === d.spot) next = (next + 3) % spots.length
+        const a = spots[d.spot], b = spots[next]
+        const out = [...a.via].reverse().slice(1)
+        d.path = [[d.pos[0], d.pos[1]], ...out, [a.cx, 5.0], [b.cx, 5.0], ...b.via]
+        d.seg = 0; d.spot = next; d.lying = false
+      }
+    } else {
+      let left = dt * 1.15 * Math.min(4, Math.max(1, sp))
+      while (left > 0 && d.path) {
+        const n = d.path[d.seg + 1]
+        if (!n) { d.path = null; const s = spots[d.spot]; d.lying = !!s.lie; d.wait = (s.lie ? 40 : 8) + Math.random() * 14; if (d.spot >= 11 || s.lie) d.face = Math.PI; else if (d.spot === 6) d.face = -Math.PI / 2; break }
+        const dx = n[0] - d.pos[0], dy = n[1] - d.pos[1], dist = Math.hypot(dx, dy)
+        if (dist > 0.001) d.face = Math.atan2(dx, dy)
+        if (dist <= left) { d.pos = [n[0], n[1]]; d.seg++; left -= dist } else { d.pos = [d.pos[0] + (dx / dist) * left, d.pos[1] + (dy / dist) * left]; left = 0 }
+      }
+    }
+    const walking = !!d.path
+    d.root.position.copy(V(d.pos[0], d.pos[1], 0))
+    let diff = d.face - d.root.rotation.y; diff = Math.atan2(Math.sin(diff), Math.cos(diff)); d.root.rotation.y += diff * Math.min(1, dt * 7)
+    d.phase += dt * (walking ? 14 : 2)
+    d.legs.forEach((l, i) => { l.rotation.x = walking ? Math.sin(d.phase + (i === 0 || i === 3 ? 0 : Math.PI)) * 0.7 : d.lying ? (i < 2 ? -1.35 : 1.35) : 0 })
+    d.body.position.y = d.lying ? -0.12 : walking ? Math.abs(Math.sin(d.phase)) * 0.02 : 0
+    d.tail.rotation.y = Math.sin(t * (walking ? 10 : d.lying ? 1.5 : 7)) * (d.lying ? 0.15 : 0.6)
+    d.head.rotation.x = d.lying ? 0.35 : walking ? 0 : Math.sin(t * 0.8) * 0.12
+    d.head.rotation.y = walking || d.lying ? 0 : Math.sin(t * 0.5) * 0.4
+    d.tag.position.copy(V(d.pos[0], d.pos[1], d.lying ? 0.75 : 0.95))
   }
 
   // ---------- the waterfall wall: black stone, a sheet of water, a lit trough, the GTH mark above ----------
@@ -706,7 +823,7 @@ export class OfficeEngine {
     const mark = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.62), new THREE.MeshStandardMaterial({ map: this.logoTex(), color: '#d7b273', metalness: 1, roughness: 0.25, transparent: true, alphaTest: 0.3 }))
     mark.rotation.y = -Math.PI / 2; mark.position.copy(V(W - 0.155, ym, 3.06)); g.add(mark)
     this.plant(g, W - 0.55, y0 + 0.05, true, 'bird'); this.plant(g, W - 0.55, y1 - 0.05, true, 'fig')
-    if (!this.o.touch) { const l = new THREE.PointLight('#bfe4ff', 3, 5, 1.6); l.position.copy(V(W - 0.8, ym, 0.6)); g.add(l) }
+    if (!this.o.touch) { const l = new THREE.PointLight('#bfe4ff', 1.5, 5, 1.6); l.position.copy(V(W - 0.8, ym, 0.6)); g.add(l) }
   }
 
   // ---------- the private chef's kitchen ----------
@@ -718,7 +835,7 @@ export class OfficeEngine {
     this.box(k, 0.12, 12.1, 1.0, 0.78, 13.1, 1.015, this.std('#070708', 0.08, 0.3))
     ;[[0.3, 12.35], [0.3, 12.85], [0.62, 12.35], [0.62, 12.85]].forEach(([x, y], i) => { const r = new THREE.Mesh(new THREE.RingGeometry(0.07, 0.1, 28), this.glow(i === 1 ? '#ff6a2a' : '#5a2a1a', i === 1 ? 2.2 : 1)); r.rotation.x = -Math.PI / 2; r.position.copy(V(x, y, 1.018)); k.add(r) })
     this.box(k, 0.0, 12.0, 2.15, 0.85, 13.2, 2.25, brass, 0.02); this.box(k, 0.0, 12.15, 2.25, 0.55, 13.05, WALL, this.std('#111113', 0.4, 0.4))
-    this.box(k, 0.05, 12.05, 2.13, 0.8, 13.15, 2.15, this.glow('#ffe7c2', 1.8))
+    this.box(k, 0.05, 12.05, 2.13, 0.8, 13.15, 2.15, this.glow('#ffe7c2', 0.8))
     // a copper pan and a cutting board with the day's mise en place
     this.cyl(k, 0.62, 12.35, 1.02, 1.1, 0.12, this.std('#b87346', 0.3, 1)); this.box(k, 0.66, 12.33, 1.06, 0.98, 12.37, 1.08, this.std('#111', 0.5))
     this.box(k, 0.2, 11.75, 1.0, 0.62, 12.0, 1.03, this.std('#8a6446', 0.6))
@@ -726,7 +843,7 @@ export class OfficeEngine {
     // the pass: plates waiting under a heat lamp
     this.box(k, 0.05, 13.25, 1.0, 0.85, 13.65, 1.02, this.std('#e9e5de', 0.3))
     ;[13.35, 13.55].forEach(y => { this.cyl(k, 0.5, y, 1.02, 1.035, 0.1, this.std('#ffffff', 0.25)); const f = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), this.std('#a65a32', 0.6)); f.position.copy(V(0.5, y, 1.06)); f.scale.set(1, 0.5, 1); k.add(f) })
-    this.box(k, 0.1, 13.3, 1.55, 0.8, 13.6, 1.6, brass); this.box(k, 0.15, 13.35, 1.54, 0.75, 13.55, 1.55, this.glow('#ffb46a', 2))
+    this.box(k, 0.1, 13.3, 1.55, 0.8, 13.6, 1.6, brass); this.box(k, 0.15, 13.35, 1.54, 0.75, 13.55, 1.55, this.glow('#ffb46a', 1))
     // the chef, in whites and a toque, plating at the counter
     const root = new THREE.Group(), whites = this.std('#f4f2ee', 0.75), skin = this.std('#c98e6a', 0.55)
     const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.19, 0.36, 6, 14), whites); torso.position.y = 1.2; torso.scale.set(1, 1, 0.75); root.add(torso)
@@ -961,11 +1078,11 @@ export class OfficeEngine {
     if (this.dyn.sky) { const old = this.dyn.sky.map; this.dyn.sky.map = vertical([[0, sky.top], [0.7, sky.low], [1, new THREE.Color(sky.low).lerp(new THREE.Color('#ffffff'), 0.15).getStyle()]], 4, 256); this.dyn.sky.color.setScalar(0.1 + day * 0.16); this.dyn.sky.needsUpdate = true; old?.dispose() }
     this.scene.environmentIntensity = 0.16 + day * 0.22
     const sun = this.dyn.sun, warm = hour < 9 || hour > 16.5
-    sun.intensity = Math.max(0, day * 1.55 - 0.1); sun.color.set(warm ? '#ffcf9c' : '#fff1dc')
+    sun.intensity = Math.max(0, day * 1.2 - 0.1); sun.color.set(warm ? '#ffcf9c' : '#fff1dc')
     const a = ((hour - 6) / 12) * Math.PI
-    sun.position.copy(V(-12 - Math.cos(a) * 14, -22, 8 + Math.sin(Math.max(0, a)) * 26))
+    sun.position.copy(V(W / 2 - Math.cos(a) * 12, D + 16, 18 + Math.sin(Math.max(0, a)) * 18)) // from behind the viewer, so no glare bounces back off the marble
     this.dyn.hemi.intensity = 0.4 + day * 0.3
-    if (this.dyn.fill) this.dyn.fill.intensity = 6 + (1 - day) * 22
+    if (this.dyn.fill) this.dyn.fill.intensity = 4 + (1 - day) * 7
     this.dyn.lamps.forEach(m => m.color.set(new THREE.Color('#ffd59a').multiplyScalar(0.6 + (1 - day) * 2.2)))
     this.renderer.toneMappingExposure = 1.0 + (1 - day) * 0.15
     if (this.bloom) this.bloom.strength = 0.28 + (1 - day) * 0.22
@@ -998,15 +1115,15 @@ export class OfficeEngine {
       const key = `${m.name}|${lbl}|${m.count}|${m.score}`
       if (t.key !== key) {
         t.key = key; t.el.style.setProperty('--ag', LOOKS[id].accent)
-        t.el.innerHTML = `<i style="background:${dot}"></i><b>${m.name}</b><em>${m.count || ''}</em><span>${NICK[id]} · ${lbl}</span>${m.score != null ? `<u><s style="width:${Math.max(4, Math.min(100, m.score))}%"></s></u>` : ''}`
+        t.el.innerHTML = `<i style="background:${dot}"></i><b>${NICK[id]}</b><em>${m.count || ''}</em><span>${SHORT[id]} · ${lbl}</span>${m.score != null ? `<u><s style="width:${Math.max(4, Math.min(100, m.score))}%"></s></u>` : ''}`
       }
     }
-    const cafe = this.tag('cafe', V(0.05, 10.6, WALL + 0.95), 'o3-tag is-place')
+    const cafe = this.tag('cafe', V(2.4, 7.4, WALL + 0.5), 'o3-tag is-place')
     const onBreak = [...this.plans.values()].filter(p => p.act === 'lunch' || p.act === 'coffee').length
     const ck = `c${onBreak}${this.anim.chef?.root.visible}`; if (cafe.key !== ck) { cafe.key = ck; cafe.el.innerHTML = `<i style="background:${onBreak ? '#f5c451' : '#5b6270'}"></i><b>Chef's kitchen</b><span>${onBreak ? `${onBreak} at the table` : this.anim.chef?.root.visible ? 'Private chef in · lunch 11:55' : 'Espresso bar · open'}</span>` }
     const core = this.tag('core', V(HOLO[0], HOLO[1], WALL + 0.55), 'o3-tag is-core', () => this.o.onCore())
     const st = this.state.status || 'Standing by'; if (core.key !== st) { core.key = st; core.el.innerHTML = `<i></i><b>Jarvis</b><span>${JARVIS_NICK} · ${st.replace(/</g, '&lt;')}</span>` }
-    const board = this.tag('board', V(W - 0.2, 8.2, 3.3), 'o3-tag is-place')
+    const board = this.tag('board', V(22.0, 8.3, 3.4), 'o3-tag is-place')
     const inMeet = [...this.plans.values()].filter(p => p.act === 'meet').length
     const bk = `b${inMeet}`; if (board.key !== bk) { board.key = bk; board.el.innerHTML = `<i style="background:${inMeet ? '#7cc0ff' : '#5b6270'}"></i><b>Boardroom</b><span>${inMeet ? `In session · ${inMeet}` : 'Client review 3:30'}</span>` }
     // the live line: their latest real work, over their head (or their office when they're out)
@@ -1074,12 +1191,12 @@ export class OfficeEngine {
     const pace = speaking ? 2.2 : listening ? 1.7 : thinking ? 3 : 1
     this.anim.rings.forEach((r, i) => { r.rotation.z += dt * (i % 2 ? -0.5 : 0.35) * pace })
     this.anim.dots.forEach((d, i) => { const r = [1.0, 0.72, 1.0, 0.45][i], z = [1.35, 1.9, 1.35, 2.45][i], a = t * [0.9, -1.3, 0.6, 1.7][i] * pace + i * 1.7; d.position.set(Math.cos(a) * r, z + Math.sin(a * 2) * 0.03, Math.sin(a) * r) })
-    if (this.anim.halo) { const k = speaking ? 2.5 + Math.sin(t * 9) * 0.35 : listening ? 2.7 : 2.3 + Math.sin(t * 1.4) * 0.12; this.anim.halo.scale.set(k, k, 1) }
-    if (this.anim.coreLight) this.anim.coreLight.intensity = (speaking ? 9 : listening ? 8 : 5.5) + Math.sin(t * 2) * 0.6
+    if (this.anim.halo) { const k = speaking ? 1.9 + Math.sin(t * 9) * 0.25 : listening ? 2.0 : 1.6 + Math.sin(t * 1.4) * 0.08; this.anim.halo.scale.set(k, k, 1) }
+    if (this.anim.coreLight) this.anim.coreLight.intensity = (speaking ? 3 : listening ? 2.6 : 1.2) + Math.sin(t * 2) * 0.2
     this.anim.leds.forEach((m, i) => { m.visible = Math.sin(t * (2 + i * 0.7) + i) > -0.3 })
     // light pools follow whoever is at their desk
     for (const p of this.dyn.pools) {
-      if (!p.id) { p.mat.opacity = 0.04 + this.dark * 0.6; continue }
+      if (!p.id) { p.mat.opacity = (0.04 + this.dark * 0.6) * (p.k ?? 1); continue }
       const b = this.bodies.get(p.id), here = !!b && !b.path && b.spot.key === `desk:${p.id}`
       p.mat.opacity += ((here ? 0.25 + this.dark * 0.65 : 0) - p.mat.opacity) * Math.min(1, dt * 3)
     }
@@ -1095,9 +1212,10 @@ export class OfficeEngine {
       for (const b of this.bodies.values()) if (b.path && b.root.visible && Math.abs(b.pos[0] - d.x) < 0.9 && Math.abs(b.pos[1] - DEPTH) < 1.3) { near = true; break }
       d.open += ((near ? 1.35 : 0) - d.open) * Math.min(1, dt * 5); d.pivot.rotation.y = -d.open
     }
+    this.stepDog(dt, t)
     // the waterfall, the fire, the twinkling lights
     this.anim.water?.forEach((w, i) => { w.offset.y += dt * (i ? 0.75 : 0.5) })
-    if (this.anim.fire) { const fl = 0.85 + Math.sin(t * 7.3) * 0.08 + Math.sin(t * 13.1) * 0.06; this.anim.fire.tex.offset.x += dt * 0.05; this.anim.fire.mats.forEach((m, i) => { m.opacity = i ? 0.6 + Math.sin(t * 5 + 1) * 0.15 : fl }); if (this.anim.fire.light) this.anim.fire.light.intensity = 1.6 * fl + this.dark * 2; this.anim.fire.pool.opacity = (0.12 + this.dark * 0.3) * fl }
+    if (this.anim.fire) { const fl = 0.85 + Math.sin(t * 7.3) * 0.08 + Math.sin(t * 13.1) * 0.06; this.anim.fire.tex.offset.x += dt * 0.05; this.anim.fire.mats.forEach((m, i) => { m.opacity = i ? 0.6 + Math.sin(t * 5 + 1) * 0.15 : fl }); if (this.anim.fire.light) this.anim.fire.light.intensity = 1.4 * fl + this.dark * 0.8; this.anim.fire.pool.opacity = (0.08 + this.dark * 0.12) * fl }
     this.anim.twinkle.forEach((m, i) => { const k = 2.2 + Math.sin(t * (1.3 + (i % 2) * 0.9) + i) * 1.1; m.color.set(i % 2 ? '#fff2d6' : '#ffd59a').multiplyScalar(k) })
     // the chef works service on weekdays
     if (this.anim.chef) {
