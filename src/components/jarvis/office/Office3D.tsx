@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Maximize2, Minimize2, RotateCcw } from 'lucide-react'
 import AgentAvatar, { LOOKS, NICK, CREW_NAME, type AgentKey } from '../AgentAvatar'
-import { ORDER, plan, ACT_LABEL, SHORT, type Act } from './sim'
+import { ORDER, plan, actLabel, SHORT, type Act } from './sim'
 import { IS_TOUCH_DEVICE } from '@/lib/device'
 import type { OfficeEngine } from './engine'
 
@@ -25,10 +25,10 @@ export default function Office3D({ team, now, live, status, talking, snowing, pa
   const [demoNow, setDemoNow] = useState<Date | null>(null)
   useEffect(() => {
     if (demo == null) { setDemoNow(null); return }
-    const start = new Date(now); start.setHours(7, 40, 0, 0)
+    const start = new Date(now); start.setHours(7, 0, 0, 0)
     if (start.getDay() === 0) start.setDate(start.getDate() + 1)
     if (start.getDay() === 6) start.setDate(start.getDate() + 2)
-    const tick = () => { const t = new Date(start.getTime() + (performance.now() - demo) * 430); if (t.getHours() >= 19) { setDemo(null); return } setDemoNow(t) }
+    const tick = () => { const t = new Date(start.getTime() + (performance.now() - demo) * 430); if (t.getHours() >= 20) { setDemo(null); return } setDemoNow(t) }
     tick(); const iv = setInterval(tick, 250); return () => clearInterval(iv)
   }, [demo]) // eslint-disable-line react-hooks/exhaustive-deps
   const t = demoNow || now
@@ -90,7 +90,7 @@ export default function Office3D({ team, now, live, status, talking, snowing, pa
             <div className="o3-tabs">{TABS.map(([k, l, n]) => <button key={k} type="button" className={panel === k ? 'is-on' : ''} onClick={() => setPanel(k)}>{l}<em>{n}</em></button>)}</div>
             <ul>
               {rows.map(({ m, act }) => {
-                const [lbl, dot] = ACT_LABEL[act]
+                const [lbl, dot] = actLabel(act, demoNow ?? now)
                 return (
                   <li key={m.id}>
                     <button type="button" onClick={() => onOpen(m.id)} style={{ ['--ag' as any]: LOOKS[m.id].accent }}>

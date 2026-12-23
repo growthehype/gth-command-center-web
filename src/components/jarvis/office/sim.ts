@@ -38,12 +38,23 @@ export function spotFor(id: AgentKey, act: Act, target?: AgentKey): Spot {
 
 // ---------- office hours ----------
 export const rnd = (s: string) => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) } return ((h >>> 0) % 10000) / 10000 }
+// meal windows in minutes after midnight: [first seat, table cleared]
+export const MEALS = { breakfast: [7 * 60 + 20, 8 * 60 + 20], lunch: [11 * 60 + 55, 13 * 60 + 20], dinner: [18 * 60 + 30, 19 * 60 + 15] } as const
+export type Meal = keyof typeof MEALS
+export function mealAt(t: Date): Meal { const m = t.getHours() * 60 + t.getMinutes(); return m < 10 * 60 ? 'breakfast' : m < 16 * 60 ? 'lunch' : 'dinner' }
+/** Status label for an activity; a meal is named for the time of day. */
+export function actLabel(act: Act, t: Date): [string, string] { if (act === 'lunch') { const n = mealAt(t); return [n[0].toUpperCase() + n.slice(1), '#f5c451'] } return ACT_LABEL[act] }
 export function plan(id: AgentKey, t: Date): { act: Act; target?: AgentKey } {
   const m = t.getHours() * 60 + t.getMinutes(), wd = t.getDay(), weekend = wd === 0 || wd === 6
   const day = `${t.getFullYear()}-${t.getMonth()}-${t.getDate()}:${id}:`, r = (k: string) => rnd(day + k)
   // The crew works around the clock: nobody goes home. Nights are desk work with a coffee run or two,
   // and Leo and Kenji get a late game of ping pong; Iris runs the nightly exam at her desk.
   if (id === 'iris' && m >= 3 * 60 + 30 && m < 4 * 60 + 30) return { act: 'desk' }
+  // three meals a day from the chef: breakfast in two sittings, lunch in two, dinner all together
+  const odd = ORDER.indexOf(id) % 2 === 1
+  const bf = (odd ? 7 * 60 + 50 : 7 * 60 + 20) + Math.round(r('bf') * 5)
+  if (m >= bf && m < bf + 25) return { act: 'lunch' }
+  if (m >= MEALS.dinner[0] && m < MEALS.dinner[1]) return { act: 'lunch' }
   if (m < 7 * 60 || m >= 19 * 60) {
     const n1 = 21 * 60 + Math.round(r('n1') * 100), n2 = 60 + Math.round(r('n2') * 200)
     if ((m >= n1 && m < n1 + 9) || (m >= n2 && m < n2 + 9)) return { act: 'coffee' }
