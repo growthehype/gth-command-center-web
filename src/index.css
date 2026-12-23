@@ -5576,6 +5576,6 @@ button.brf-goal:hover { border-color: var(--color-border-hard); }
 @media (max-width: 860px) { .o3-teambtn { right: 128px; } }
 
 /* Snax the office dog */
-.o3-tag.is-pet { --ag: #c9782f; min-width: 0; padding: 4px 8px 5px; font-size: 9px; opacity: .92; }
-.o3-tag.is-pet i { background: #c9782f; }
+.o3-tag.is-pet { --ag: #9ea3a8; min-width: 0; padding: 4px 8px 5px; font-size: 9px; opacity: .92; }
+.o3-tag.is-pet i { background: #9ea3a8; }
 .o3-tag.is-pet::after { height: 10px; }

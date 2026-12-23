@@ -127,6 +127,14 @@ function boardRug() {
   g.strokeStyle = 'rgba(205,191,166,0.35)'; g.lineWidth = 1; g.strokeRect(40, 40, 432, 432)
   return tex(c)
 }
+// blue merle coat: silver grey with black patches
+function merleTex() {
+  const [c, g] = canvas(256, 256)
+  g.fillStyle = '#868b92'; g.fillRect(0, 0, 256, 256)
+  for (let i = 0; i < 260; i++) { g.fillStyle = rnd('ml' + i) > 0.5 ? 'rgba(200,204,208,0.35)' : 'rgba(110,114,120,0.35)'; g.beginPath(); g.arc(rnd('mx' + i) * 256, rnd('my' + i) * 256, 2 + rnd('mr' + i) * 5, 0, 7); g.fill() }
+  for (let i = 0; i < 30; i++) { g.fillStyle = '#16161a'; g.beginPath(); const x = rnd('mbx' + i) * 256, y = rnd('mby' + i) * 256, r = 6 + rnd('mbr' + i) * 22; g.ellipse(x, y, r, r * (0.6 + rnd('mbe' + i) * 0.6), rnd('mba' + i) * 3, 0, 7); g.fill() }
+  return tex(c, [1, 1])
+}
 function chevronless() {
   const [c, g] = canvas(512, 512)
   g.fillStyle = '#6b4530'; g.fillRect(0, 0, 512, 512)
@@ -728,7 +736,7 @@ export class OfficeEngine {
   }
   private snax() {
     const root = new THREE.Group(), body = new THREE.Group(); root.add(body)
-    const tan = this.std('#c9782f', 0.8), white = this.std('#f3ede4', 0.85), dark = this.std('#1a1410', 0.4), pink = this.std('#d98a8a', 0.6)
+    const tan = new THREE.MeshStandardMaterial({ map: merleTex(), roughness: 0.85 }), copper = this.std('#b8733a', 0.8), white = this.std('#f3ede4', 0.85), dark = this.std('#1a1410', 0.4), pink = this.std('#d98a8a', 0.6)
     const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.13, 0.36, 6, 14), tan); torso.rotation.x = Math.PI / 2; torso.position.set(0, 0.25, 0); body.add(torso)
     const belly = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.3, 6, 12), white); belly.rotation.x = Math.PI / 2; belly.position.set(0, 0.2, 0.03); body.add(belly)
     const chest = new THREE.Mesh(new THREE.SphereGeometry(0.12, 16, 12), white); chest.position.set(0, 0.27, 0.22); body.add(chest)
@@ -737,6 +745,7 @@ export class OfficeEngine {
     const blaze = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 10), white); blaze.position.set(0, 0.03, 0.07); blaze.scale.set(0.7, 1.4, 0.6); head.add(blaze)
     const snout = new THREE.Mesh(new THREE.SphereGeometry(0.065, 14, 10), white); snout.position.set(0, -0.035, 0.1); snout.scale.set(1, 0.8, 1.25); head.add(snout)
     const nose = new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 8), dark); nose.position.set(0, -0.02, 0.18); head.add(nose)
+    ;[-1, 1].forEach(sd => { const ch = new THREE.Mesh(new THREE.SphereGeometry(0.035, 10, 8), copper); ch.position.set(sd * 0.07, -0.02, 0.07); ch.scale.set(1, 0.8, 0.8); head.add(ch); const br = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 6), copper); br.position.set(sd * 0.045, 0.058, 0.09); head.add(br) })
     ;[-0.045, 0.045].forEach(x => { const e = new THREE.Mesh(new THREE.SphereGeometry(0.016, 8, 6), dark); e.position.set(x, 0.03, 0.095); head.add(e) })
     ;[-0.065, 0.065].forEach(x => { const ear = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.13, 4), tan); ear.position.set(x, 0.12, -0.01); ear.rotation.z = -x * 2.2; ear.rotation.y = Math.PI / 4; head.add(ear); const inner = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.08, 4), pink); inner.position.set(x * 1.02, 0.115, 0.012); inner.rotation.copy(ear.rotation); head.add(inner) })
     const tongue = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.006, 0.04), pink); tongue.position.set(0, -0.075, 0.15); head.add(tongue)
@@ -750,7 +759,7 @@ export class OfficeEngine {
     root.scale.setScalar(1.15)
     this.scene.add(root)
     const el = document.createElement('div'); el.className = 'o3-anchor'
-    const t = document.createElement('div'); t.className = 'o3-tag is-pet'; t.innerHTML = '<i></i><b>Snax</b><span>VP of Barketing</span>'; el.appendChild(t)
+    const t = document.createElement('div'); t.className = 'o3-tag is-pet'; t.innerHTML = '<i></i><b>Snax</b><span>VP of Barketing · merle corgi</span>'; el.appendChild(t)
     const tag = new CSS2DObject(el); this.scene.add(tag)
     const start: Pt = [11.3, 12.45]
     this.dog = { root, body, legs, tail, head, pos: [9.2, 12.4], path: null, seg: 0, face: 0, wait: 6, spot: 8, lying: true, phase: 0, tag }
