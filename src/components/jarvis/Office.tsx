@@ -320,6 +320,13 @@ const Static = memo(function Static({ onOpen }: { onOpen: (id: AgentKey) => void
         <Plant x={7.8} y={6.7} />
       </g>
 
+      {/* games: ping pong */}
+      <g>
+        <Box x0={9.15} y0={7.5} x1={10.67} y1={10.24} z0={0.7} z1={0.76} c="#121214" top="#16161a" edge="#f4f2ee" />
+        {[[9.3, 7.7], [10.52, 7.7], [9.3, 10.04], [10.52, 10.04]].map(([x, y]) => <Cyl key={`${x}${y}`} x={x} y={y} z0={0} z1={0.7} r={0.03} c={M.brass} />)}
+        <Box x0={9.0} y0={8.86} x1={10.82} y1={8.88} z0={0.76} z1={0.91} c="#e9e7e2" />
+      </g>
+
       {/* atrium: rug, sofas, Jarvis's plinth */}
       <g>
         <Disc x={HOLO[0]} y={HOLO[1]} r={2.7} fill="url(#of-rug)" />
