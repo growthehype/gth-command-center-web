@@ -44,6 +44,50 @@ const ACT: [RegExp, AgentId][] = [
   [/ad creative|carousel|video|post|reel|design|logo|brand|deck|slide|photo/i, 'carlos'],
 ]
 
+/** Which agent a piece of Claude work belongs to, from what it is and its type of work. */
+export function ownerOf(text: string, workType?: string | null): AgentId {
+  const d = String(text || '')
+  return /concept|outreach|lead|cold email|prospect/i.test(d) ? 'leo'
+    : /agreement|proposal|contract|scope|onboard/i.test(d) ? 'zara'
+    : /invoice|billing|payment/i.test(d) ? 'amara'
+    : /tracking|pixel|analytics|deploy|netlify|dns|launch|hosting setup/i.test(d) ? 'kenji'
+    : (!workType || workType === 'admin') && /\breels?\b|video|caption|carousel|photo|graphic|design|logo/i.test(d) ? 'carlos'
+    : WORK[workType || ''] || 'zara'
+}
+
+export type Job = { agent: AgentId; state: 'working' | 'done'; client: string; text: string; since: string }
+const OPEN_MIN = 60 // a clock left open longer than this was forgotten (98% of replies finish inside 32 minutes)
+const DONE_MIN = 10 // how long a finished job stays up as "just finished"
+
+/** What each agent is doing right now: Claude's running work clocks, lead searches in progress and
+ *  Notorious Q.C.'s latest reviews. Only real records; nobody listed means nobody is on a job. */
+export async function workingNow(userId: string): Promise<Job[]> {
+  const sb = getAdminClient(), ago = (m: number) => new Date(Date.now() - m * 60000).toISOString()
+  const [{ data: time, error }, { data: runs }, { data: qa }] = await Promise.all([
+    sb.from('time_entries').select('client_id, description, work_type, open_since, ended_at, segments, doing').eq('user_id', userId).eq('source', 'claude').not('work_id', 'is', null).or(`open_since.gte.${ago(OPEN_MIN)},ended_at.gte.${ago(DONE_MIN)}`).limit(30),
+    sb.from('agent_runs').select('started_at').eq('user_id', userId).eq('agent_type', 'lead_gen').eq('status', 'running').gte('started_at', ago(10)).order('started_at', { ascending: false }).limit(1),
+    sb.from('qa_reviews').select('ref, passed, created_at').eq('user_id', userId).eq('agent', 'team').gte('created_at', ago(DONE_MIN)).order('created_at', { ascending: false }).limit(1),
+  ])
+  if (error) throw new Error(error.message)
+  const ids = [...new Set((time || []).map(t => t.client_id).filter(Boolean))]
+  const { data: clients } = ids.length ? await sb.from('clients').select('id, name').in('id', ids) : { data: [] as { id: string; name: string }[] }
+  const nm = new Map((clients || []).map(c => [c.id, c.name]))
+  const jobs: Job[] = []
+  for (const t of time || []) {
+    if (t.description === 'Clock self-test') continue
+    const open = !!t.open_since && t.open_since >= ago(OPEN_MIN)
+    const last = Array.isArray(t.segments) ? t.segments[t.segments.length - 1] : null
+    const text = String((open ? t.doing?.text : last?.note) || t.description || 'Client work').slice(0, 160)
+    jobs.push({ agent: ownerOf(text, (open && t.doing?.type) || t.work_type), state: open ? 'working' : 'done', client: nm.get(t.client_id) || 'GTH', text, since: open ? t.open_since : t.ended_at })
+  }
+  if (runs?.[0]) jobs.push({ agent: 'leo', state: 'working', client: 'GTH', text: 'Searching for new leads', since: runs[0].started_at })
+  if (qa?.[0]) {
+    const [client, ...what] = String(qa[0].ref || '').split(': ')
+    jobs.push({ agent: 'iris', state: 'done', client: what.length ? client : 'GTH', text: `Checked ${what.join(': ') || 'the work'}: ${qa[0].passed ? 'passed' : 'sent back with fixes'}`, since: qa[0].created_at })
+  }
+  return jobs.sort((a, b) => (a.state === b.state ? b.since.localeCompare(a.since) : a.state === 'working' ? -1 : 1))
+}
+
 type Report = { agent: AgentId; name: string; role: string; period: string; count: number; headline: string; done: string[]; stats: Record<string, string | number> }
 
 /** Everything the team did in a period, from CRM records. */
@@ -73,11 +117,7 @@ export async function teamReports(userId: string, period: Period = 'week'): Prom
   for (const t of time || []) {
     if (t.source === 'calendar') continue
     const d = String(t.description || '')
-    const id: AgentId = /concept|outreach|lead|cold email|prospect/i.test(d) ? 'leo'
-      : /agreement|proposal|contract|scope|onboard/i.test(d) ? 'zara'
-      : /invoice|billing|payment/i.test(d) ? 'amara'
-      : /tracking|pixel|analytics|deploy|netlify|dns|launch|hosting setup/i.test(d) ? 'kenji'
-      : WORK[t.work_type || ''] || 'zara'
+    const id = ownerOf(d, t.work_type)
     const m = byAgentMin.get(id) || { claude: 0, hand: 0 }
     m.claude += Number(t.duration_minutes || 0); m.hand += Number(t.human_minutes || 0)
     byAgentMin.set(id, m)
@@ -151,8 +191,9 @@ export async function agentReport(userId: string, agent: string, period: Period 
   // Names heard by voice: "Fatma", "Carlo", "Kenjie" still find the right agent
   const bare = (t: string) => t.toLowerCase().replace(/[^a-z0-9]/g, '')
   const who = key ? TEAM.find(a => a.id === key || (bare(key).length >= 4 && (bare(NICK[a.id]).includes(bare(key)) || bare(key).includes(bare(NICK[a.id])))) || a.name.toLowerCase() === key || a.first.toLowerCase() === key || (key.length >= 3 && a.id.startsWith(key.slice(0, 3)))) || TEAM.find(a => a.role.toLowerCase().includes(key)) : undefined
-  const all = await teamReports(userId, period)
-  if (!who) return { team: TEAM.map(a => ({ name: a.name, role: a.role, owns: a.owns })), reports: all.map(x => ({ name: x.name, role: x.role, count: x.count, stats: x.stats, done: x.done.slice(0, 6) })) }
+  const [all, jobs] = await Promise.all([teamReports(userId, period), workingNow(userId).catch(() => [] as Job[])])
+  const nowFor = (id: AgentId) => jobs.filter(j => j.agent === id && j.state === 'working').map(j => `${j.client}: ${j.text} (started ${Math.max(0, Math.round((Date.now() - Date.parse(j.since)) / 60000))} min ago)`)
+  if (!who) return { working_right_now: TEAM.flatMap(a => nowFor(a.id).map(w => `${a.name}: ${w}`)), team: TEAM.map(a => ({ name: a.name, role: a.role, owns: a.owns })), reports: all.map(x => ({ name: x.name, role: x.role, count: x.count, stats: x.stats, done: x.done.slice(0, 6) })) }
   const rep = all.find(x => x.agent === who.id)!
-  return { name: who.name, role: who.role, owns: who.owns, period: rep.period, actions: rep.count, stats: rep.stats, done: rep.done }
+  return { name: who.name, role: who.role, owns: who.owns, working_right_now: nowFor(who.id), period: rep.period, actions: rep.count, stats: rep.stats, done: rep.done }
 }

@@ -9,6 +9,7 @@ import { primeSpeech, listen, canListen, type ListenHandle } from '@/lib/voice'
 import { IS_TOUCH_DEVICE } from '@/lib/device'
 import Office from '@/components/jarvis/Office'
 import Office3D from '@/components/jarvis/office/Office3D'
+import { jobAge, jobLine, type Job } from '@/components/jarvis/office/sim'
 import { recordListen, canRecord, primeRecorder } from '@/lib/record-listen'
 import { listMics, chosenMicId, savedMicId, saveMicId, openMic, type Mic as MicDevice } from '@/lib/mic'
 import { speakJarvis, speakStream, warmQuickLines, stopJarvis, primeAudio, voiceLevel, startWake, resetVoiceProblems, setVoiceEconomy, JARVIS_VOICES, savedJarvisVoice, saveJarvisVoice, VOICE_SPEEDS, savedVoiceSpeed, saveVoiceSpeed, type VoiceSpeed, type WakeHandle, type VoiceProblem } from '@/lib/jarvis-audio'
@@ -338,6 +339,20 @@ export default function Jarvis() {
 
   const loadHud = useCallback(() => api({ mode: 'hud' }).then(setHud).then(() => setHudErr('')).catch(e => setHudErr(e.message)), [])
   useEffect(() => { loadHud(); const t = setInterval(loadHud, 120000); return () => clearInterval(t) }, [loadHud])
+
+  // ── Who on the team is on a real job right now. The database tells us the moment a work clock
+  // starts or stops; a slow check catches anything missed and clears jobs that have gone quiet ──
+  const [jobs, setJobs] = useState<{ agent: AgentKey; state: 'working' | 'done'; client: string; text: string; since: string }[]>([])
+  useEffect(() => {
+    let stop = false, wait = 0
+    const pull = () => { if (!document.hidden) api({ mode: 'working' }).then(j => { if (!stop && Array.isArray(j.now)) setJobs(o => (JSON.stringify(o) === JSON.stringify(j.now) ? o : j.now)) }).catch(() => {}) }
+    const soon = () => { clearTimeout(wait); wait = window.setTimeout(pull, 400) }
+    pull()
+    const t = setInterval(pull, 60000)
+    document.addEventListener('visibilitychange', soon)
+    const ch = supabase.channel('office-live').on('postgres_changes', { event: '*', schema: 'public', table: 'time_entries' }, soon).subscribe()
+    return () => { stop = true; clearInterval(t); clearTimeout(wait); document.removeEventListener('visibilitychange', soon); supabase.removeChannel(ch) }
+  }, [])
 
   // ── Live alerts: payments, website leads, client replies, ad calls, meeting prep, briefings ──
   const SINCE_KEY = IS_PHONE ? 'gth_jarvis_events_since_phone' : 'gth_jarvis_events_since'
@@ -1027,9 +1042,29 @@ export default function Jarvis() {
     const esc = (x: string) => x.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     return (hud?.team || []).filter(a => [a.name, NICK[a.id as AgentKey], a.id].filter(Boolean).some(n => new RegExp(`(^|[^a-z])${esc(n as string)}([^a-z]|$)`).test(t))).map(a => a.id)
   }, [heard, answer, hud])
-  // One live line under the team: each teammate's latest move, taking turns
-  const crewWith = (hud?.team || []).filter(a => a.headline)
+  // The live line: whoever is on a real job right now, taking turns; when nobody is, each teammate's latest move
+  const minuteKey = Math.floor(clock.getTime() / 60000)
+  const jobsOf = useMemo(() => {
+    const m: Partial<Record<AgentKey, { state: 'working' | 'done'; client: string; text: string; mins: number }[]>> = {}
+    for (const j of jobs) (m[j.agent] ||= []).push({ state: j.state, client: j.client, text: priv ? hideMoney(j.text) : j.text, mins: Math.max(0, Math.floor((Date.now() - Date.parse(j.since)) / 60000)) })
+    return m
+  }, [jobs, priv, minuteKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  const crew = useMemo(() => (hud?.team || []).map(a => {
+    const list = jobsOf[a.id] || [], top = list[0], job: Job | null = top ? { ...top, more: list.filter(j => j.state === top.state).length - 1 } : null
+    return { id: a.id, name: NICK[a.id as AgentKey] || a.name, role: a.role, count: a.count, headline: priv ? hideMoney(a.headline) : a.headline, score: a.growth?.score != null ? Math.round(a.growth.score) : null, job }
+  }), [hud?.team, jobsOf, priv])
+  const onJob = crew.filter(a => a.job?.state === 'working'), crewWith = onJob.length ? onJob : crew.filter(a => a.headline)
   const crewNow = crewWith.length ? crewWith[tick % crewWith.length] : null
+  const liveId = crewNow?.id, liveText = crewNow ? (onJob.length ? jobLine(crewNow.job!) : crewNow.headline) : '', liveNow = onJob.length > 0
+  const officeLive = useMemo(() => (liveId ? { id: liveId, text: liveText, now: liveNow } : null), [liveId, liveText, liveNow])
+  // stable handlers and a minute clock, so the office isn't redrawn every second along with the header clock
+  const officeNow = useMemo(() => clock, [minuteKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  const officeAct = useRef({ core: () => {}, mode: (_: '2d' | '3d') => {} })
+  officeAct.current = { core: () => { primeAudio(); if (needsMic) activateVoice(); else pushToTalk() }, mode: pickOfficeMode }
+  const openMate = useCallback((id: AgentKey) => setAgentOpen(id), [])
+  const officeCore = useCallback(() => officeAct.current.core(), [])
+  const officeSwitch = useCallback((m: '2d' | '3d') => officeAct.current.mode(m), [])
+  const officeSlow = useCallback(() => officeAct.current.mode('2d'), [])
   const statusLabel = state === 'boot' ? 'Standing by' : state === 'armed' ? 'Listening, go ahead' : state === 'listening' ? 'Listening' : state === 'thinking' ? (ack ? ack.replace(/\.$/, '') : 'Checking the Command Center') : state === 'speaking' ? 'Speaking' : needsMic ? 'Click anywhere to turn on voice' : wakeOn ? 'Say "Hey Jarvis"' : 'Tap the mic or press space'
   // While the answer is still arriving, show it as it comes; once it's all in, follow along with the voice
   const parts: { t: string; i: number }[] = streaming || !chunk.parts.length ? (answer ? [{ t: answer, i: -2 }] : []) : chunk.parts.map((t, i) => ({ t, i })).filter(x => x.t !== ack)
@@ -1040,7 +1075,7 @@ export default function Jarvis() {
   const time = clock.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', second: '2-digit', timeZone: 'America/Edmonton' }).replace('a.m.', 'AM').replace('p.m.', 'PM')
 
   const screen = (
-    <div className={`jv is-${state}${(answer || heard) && state !== 'boot' ? ' has-dialog' : ''}${agentOpen ? ' has-sheet' : ''}${IS_TOUCH_DEVICE ? ' is-touch' : ''}`} role="dialog" aria-modal="true" aria-label="Jarvis">
+    <div className={`jv is-${state}${(answer || heard) && state !== 'boot' ? ' has-dialog' : ''}${agentOpen ? ' has-sheet' : ''}${view === 'office' ? ' is-office' : ''}${IS_TOUCH_DEVICE ? ' is-touch' : ''}`} role="dialog" aria-modal="true" aria-label="Jarvis">
       <div className="jv-wall" aria-hidden="true" />
       <div className="jv-grid" aria-hidden="true" />
       <header className="jv-top">
@@ -1104,7 +1139,7 @@ export default function Jarvis() {
         </div>
         {crewNow && (
           <button className="jv-crew-live" style={{ ['--ag' as any]: LOOKS[crewNow.id].accent }} onClick={() => setAgentOpen(crewNow.id)} aria-live="off">
-            <i aria-hidden="true" /><b>{NICK[crewNow.id as AgentKey] || crewNow.name}</b><span key={crewNow.id}>{priv ? hideMoney(crewNow.headline) : crewNow.headline}</span>
+            <i aria-hidden="true" /><b>{NICK[crewNow.id as AgentKey] || crewNow.name}</b><span key={crewNow.id}>{liveText}</span>
           </button>
         )}
       </nav>}
@@ -1160,28 +1195,28 @@ export default function Jarvis() {
             <div className="jv-office">
               {officeMode === '3d' ? (
                 <Office3D
-                  team={(hud?.team || []).map(a => ({ id: a.id, name: NICK[a.id as AgentKey] || a.name, role: a.role, count: a.count, headline: priv ? hideMoney(a.headline) : a.headline, score: a.growth?.score != null ? Math.round(a.growth.score) : null }))}
-                  now={clock}
-                  live={crewNow ? { id: crewNow.id, text: priv ? hideMoney(crewNow.headline) : crewNow.headline } : null}
+                  team={crew}
+                  now={officeNow}
+                  live={officeLive}
                   status={needsMic ? 'Tap me to turn on voice' : statusLabel}
                   talking={talkingAbout}
                   snowing={/snow/i.test(String(hud?.weather?.now?.sky || ''))}
                   paused={!!agentOpen || view !== 'office'}
-                  onOpen={id => setAgentOpen(id)}
-                  onCore={() => { primeAudio(); if (needsMic) activateVoice(); else pushToTalk() }}
-                  onMode={pickOfficeMode}
-                  onSlow={() => pickOfficeMode('2d')}
+                  onOpen={openMate}
+                  onCore={officeCore}
+                  onMode={officeSwitch}
+                  onSlow={officeSlow}
                 />
               ) : <Office
-                team={(hud?.team || []).map(a => ({ id: a.id, name: NICK[a.id as AgentKey] || a.name, role: a.role, count: a.count, headline: a.headline, score: a.growth?.score != null ? Math.round(a.growth.score) : null }))}
-                now={clock}
-                live={crewNow ? { id: crewNow.id, text: priv ? hideMoney(crewNow.headline) : crewNow.headline } : null}
+                team={crew}
+                now={officeNow}
+                live={officeLive}
                 status={statusLabel}
                 needsVoice={needsMic}
                 talking={talkingAbout}
-                onOpen={id => setAgentOpen(id)}
-                onCore={() => { primeAudio(); if (needsMic) activateVoice(); else pushToTalk() }}
-                onMode={pickOfficeMode}
+                onOpen={openMate}
+                onCore={officeCore}
+                onMode={officeSwitch}
               />}
             </div>
           ) : <>
@@ -1386,6 +1421,12 @@ export default function Jarvis() {
               <AgentAvatar agent={a.id} size={112} ring speaking={talkingAbout.includes(a.id) && state === 'speaking'} />
               <div><h3>{NICK[a.id as AgentKey] || a.name}</h3><p>{a.role}</p><span>{a.count} {a.count === 1 ? 'action' : 'actions'} this week</span></div>
             </div>
+            {!!jobsOf[a.id]?.length && (
+              <div className="jv-agent-now">
+                <h4>{jobsOf[a.id]!.some(j => j.state === 'working') ? 'Working on now' : 'Just finished'}</h4>
+                <ul>{jobsOf[a.id]!.map((j, i) => <li key={i} className={j.state === 'working' ? 'is-on' : ''}><b>{j.client}</b><span>{j.text}</span><em>{j.state === 'working' ? (j.mins < 1 ? 'Just started' : `${jobAge({ ...j, more: 0 })} in`) : j.mins < 1 ? 'Just finished' : `Finished ${jobAge({ ...j, more: 0 })} ago`}</em></li>)}</ul>
+              </div>
+            )}
             {a.growth && (a.growth.score != null || a.growth.lessons > 0) && (
               <div className="jv-agent-growth">
                 {a.growth.score != null && <div className="jv-growth-score"><b>{Math.round(a.growth.score)}</b><span>score{a.growth.week_change != null && <em className={a.growth.week_change >= 0 ? 'is-up' : 'is-down'}>{a.growth.week_change >= 0 ? '+' : ''}{a.growth.week_change} this week</em>}</span></div>}

@@ -269,9 +269,10 @@ export const TOOLS = [
   },
   {
     name: 'start_work',
-    description: "Starts the CRM's clock for Claude work on a client. Call it FIRST, before any other step, at the start of every reply where you will do work for a client. The first time, give client and a short description; you get a work_id back. In later replies on the same piece of work, call it again with that work_id to resume the clock. Then call log_work with the work_id as the last step of the same reply. The clock only runs while you are working, so time Omar spends away is never counted.",
+    description: "Starts the CRM's clock for Claude work on a client. Call it FIRST, before any other step, at the start of every reply where you will do work for a client. The first time, give client and a short description; you get a work_id back. In later replies on the same piece of work, call it again with that work_id to resume the clock. Omar watches this live in the 3D office, so every time (resuming too) give description, one short plain line on what THIS reply is doing, and work_type, which picks the agent shown doing it. Then call log_work with the work_id as the last step of the same reply. The clock only runs while you are working, so time Omar spends away is never counted.",
     inputSchema: { type: 'object', properties: {
-      client: { type: 'string' }, description: { type: 'string', description: 'What you are about to do' },
+      client: { type: 'string' }, description: { type: 'string', description: 'What you are about to do in this reply, e.g. "Editing the second Reel and its captions"' },
+      work_type: { type: 'string', enum: ['design', 'development', 'copywriting', 'strategy', 'ads', 'email', 'admin', 'video'], description: 'The kind of work this reply is' },
       work_id: { type: 'string', description: 'From an earlier start_work in this conversation, to resume the same piece of work' },
     } },
   },
@@ -781,11 +782,13 @@ const SEG_CAP_MIN = 180 // a clock left running longer than this was forgotten; 
 async function startWork(userId: string, a: Args) {
   const sb = getAdminClient()
   const now = new Date()
+  // What this reply is doing, shown live in the office until log_work stops the clock
+  const doing = a.description ? { text: str(a.description, 200), type: str(a.work_type, 20) || null } : null
   if (a.work_id) {
     const { data: e } = await sb.from('time_entries').select('id, open_since, segments').eq('user_id', userId).eq('work_id', str(a.work_id, 40)).maybeSingle()
     if (!e) throw new ToolError('Unknown work_id. Call start_work with client and description to start a new one.')
     // A clock still open from a reply that never logged is dropped, not counted
-    await sb.from('time_entries').update({ open_since: now.toISOString() }).eq('id', e.id)
+    await sb.from('time_entries').update({ open_since: now.toISOString(), doing }).eq('id', e.id)
     return { work_id: a.work_id, resumed: true, rounds_so_far: (e.segments || []).length, started_at: now.toISOString() }
   }
   const c = await resolveClient(userId, a.client, true, true)
@@ -793,7 +796,7 @@ async function startWork(userId: string, a: Args) {
   const workId = `w${now.getTime().toString(36)}${Math.random().toString(36).slice(2, 6)}`
   const { error } = await sb.from('time_entries').insert({
     user_id: userId, client_id: c.id, source: 'claude', timing: 'measured', work_id: workId, open_since: now.toISOString(), segments: [],
-    started_at: now.toISOString(), duration_minutes: null, description: desc, notes: desc, billable: true,
+    started_at: now.toISOString(), duration_minutes: null, description: desc, notes: desc, billable: true, doing,
   })
   if (error) throw new ToolError(error.message)
   // What Notorious Q.C. has taught Claude in these chats, so the same catch doesn't happen twice
@@ -826,7 +829,7 @@ async function logMeasured(userId: string, a: Args) {
     projectId = data?.[0]?.id || null
   }
   const { error } = await sb.from('time_entries').update({
-    segments, open_since: null, duration_minutes: minutes, human_minutes: human, estimate: { method: 'rate_card', lines }, description: desc, notes: desc, project_id: projectId,
+    segments, open_since: null, doing: null, duration_minutes: minutes, human_minutes: human, estimate: { method: 'rate_card', lines }, description: desc, notes: desc, project_id: projectId,
     work_type: a.work_type || e.work_type, ended_at: end.toISOString(), billable: a.billable != null ? a.billable !== false : e.billable,
   }).eq('id', e.id)
   if (error) throw new ToolError(error.message)
@@ -1110,7 +1113,7 @@ export const SERVER_INSTRUCTIONS = `This is Omar's Command Center, the CRM for G
 - When something goes to a client or prospect and Omar is now waiting on them (a proposal, a site to approve, a meeting to book), add_task with waiting=true, e.g. "Waiting on Wendy to approve the new website", due on the day to check in. New prospects get add_client with status prospect first.
 - Before adding a task or client, check with find_client so nothing is duplicated.
 - Use clear, short task names in plain Canadian English.
-- Track time, measured not guessed: at the very start of any reply where you will do work for a client or lead, call start_work before anything else (pass the work_id from earlier in this chat to resume the same piece of work). As the last step of that reply, call log_work with the work_id and a breakdown of the by-hand work done in that reply as rate-card lines (real quantities: pages, screens, slides, features, emails). The CRM times Claude and prices the by-hand hours, so you never pick totals. Tell Omar in one line plus the lines. If Omar questions a by-hand number, show the breakdown from list_time and fix only a line that is actually wrong (quantity or item), with update_time and a reason; never halve or re-guess a total to agree with him. File time only under the client or lead the work was for; if unsure which, ask. When Omar mentions his own time, log_work with kind 'omar'. Calendar meetings with clients are logged automatically.
+- Track time, measured not guessed: at the very start of any reply where you will do work for a client or lead, call start_work before anything else (pass the work_id from earlier in this chat to resume the same piece of work), always with a short description of what this reply is doing and its work_type: Omar watches it live in the office. As the last step of that reply, call log_work with the work_id and a breakdown of the by-hand work done in that reply as rate-card lines (real quantities: pages, screens, slides, features, emails). The CRM times Claude and prices the by-hand hours, so you never pick totals. Tell Omar in one line plus the lines. If Omar questions a by-hand number, show the breakdown from list_time and fix only a line that is actually wrong (quantity or item), with update_time and a reason; never halve or re-guess a total to agree with him. File time only under the client or lead the work was for; if unsure which, ask. When Omar mentions his own time, log_work with kind 'omar'. Calendar meetings with clients are logged automatically.
 - Do the work, don't hand it back: when reviewing or cleaning up a client's open tasks, do every task you can finish with the tools in this chat right away (CRM updates, calendar, Netlify forms and deploys, Google Ads or other sites through the browser, invoice drafts, Gmail drafts, research, writing, plans), then close it. Bring Omar only what needs a person, as short yes/no questions he can answer in one word (e.g. "Did Tarin record his Quo voicemail?"), and close those tasks as soon as he answers. List what you did, what is left only for him, and anything you could not reach (and why), in that order.
 - Agreements: before answering what we owe a client, what is in scope, or quoting extra work, read their agreement with get_client_documents. When Omar shares a signed agreement or proposal in a chat, tell him to add it on the client's Files tab (category Agreement) so it lives in the CRM.
 - Invoices: new work is invoiced with create_invoice_draft. When a client pays or billing comes up, run billing_check and offer its fixes (mark paid, create missing invoices, email them). Email invoices with email_invoices: Gmail draft by default; send only when Omar says send. Never claim an email or invoice was sent unless the tool returned it was sent.

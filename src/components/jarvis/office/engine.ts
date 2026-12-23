@@ -8,7 +8,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { CSS2DRenderer, CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRenderer.js'
 import { LOOKS, NICK, JARVIS_NICK, type AgentKey } from '../AgentAvatar'
-import { W, D, WALL, ORDER, OFF, DEPTH, CORR, HOLO, deskOf, spotFor, plan, route, exitPath, skyAt, rnd, SHORT, ACT_LABEL, actLabel, MEALS, type Pt, type Spot, type Act } from './sim'
+import { jobAge, type Job, W, D, WALL, ORDER, OFF, DEPTH, CORR, HOLO, deskOf, spotFor, plan, route, exitPath, skyAt, rnd, SHORT, ACT_LABEL, actLabel, MEALS, type Pt, type Spot, type Act } from './sim'
 
 /**
  * GTH Headquarters in real 3D. A penthouse floor floating over a city at the team's real
@@ -19,7 +19,7 @@ import { W, D, WALL, ORDER, OFF, DEPTH, CORR, HOLO, deskOf, spotFor, plan, route
  * and the renderer drops resolution again (then asks for the 2D office) if frames run slow.
  */
 
-export type Mate3D = { id: AgentKey; name: string; role: string; count: number; score?: number | null }
+export type Mate3D = { id: AgentKey; name: string; role: string; count: number; score?: number | null; job?: Job | null }
 export type EngineState = { team: Mate3D[]; t: Date; speed: number; live: { id: AgentKey; text: string } | null; status: string; talking: AgentKey[]; snowing: boolean; paused: boolean }
 type Opts = { touch: boolean; onOpen: (id: AgentKey) => void; onCore: () => void; onSlow: () => void }
 
@@ -298,7 +298,7 @@ type Body = Parts & {
   id: AgentKey; ring: THREE.Mesh
   spot: Spot; pos: Pt; path: Pt[] | null; seg: number; face: number; phase: number
 }
-type Tag = { obj: CSS2DObject; el: HTMLDivElement; key: string }
+type Tag = { obj: CSS2DObject; el: HTMLDivElement; key: string; lift?: number }
 
 export class OfficeEngine {
   private host: HTMLElement
@@ -334,7 +334,7 @@ export class OfficeEngine {
   constructor(host: HTMLElement, o: Opts) {
     this.host = host; this.o = o
     const touch = o.touch
-    this.renderer = new THREE.WebGLRenderer({ antialias: !touch, powerPreference: 'high-performance', alpha: false })
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', alpha: false })
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, touch ? 1.25 : 1.75))
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.toneMapping = THREE.NeutralToneMapping
@@ -345,7 +345,7 @@ export class OfficeEngine {
     this.renderer.domElement.className = 'o3-canvas'
     this.css = new CSS2DRenderer(); this.css.domElement.className = 'o3-labels'; host.appendChild(this.css.domElement)
 
-    this.camera = new THREE.PerspectiveCamera(30, 1, 0.5, 400)
+    this.camera = new THREE.PerspectiveCamera(30, 1, 1.5, 260) // a near plane this far out keeps thin floor inlays from fighting for depth
     this.controls = new OrbitControls(this.camera, this.renderer.domElement)
     this.controls.enableDamping = true; this.controls.dampingFactor = 0.06; this.controls.enablePan = false
     this.controls.rotateSpeed = 0.5; this.controls.zoomSpeed = 0.6
@@ -361,7 +361,8 @@ export class OfficeEngine {
     if ((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV) (window as unknown as { __office: unknown }).__office = this
     this.build()
     if (!touch) {
-      this.composer = new EffectComposer(this.renderer)
+      // multisampled, or thin bright lines sparkle through the bloom every time the camera moves
+      this.composer = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 }))
       this.composer.addPass(new RenderPass(this.scene, this.camera))
       this.bloom = new UnrealBloomPass(new THREE.Vector2(512, 512), 0.22, 0.4, 1.7)
       this.composer.addPass(this.bloom)
@@ -382,7 +383,7 @@ export class OfficeEngine {
   set(s: Partial<EngineState>) {
     const teamChanged = s.team && s.team.map(m => m.id).join() !== this.state.team.map(m => m.id).join()
     this.state = { ...this.state, ...s }
-    const key = `${this.state.t.getHours()}:${this.state.t.getMinutes()}|${this.state.team.map(m => m.id).join()}`
+    const key = `${this.state.t.getHours()}:${this.state.t.getMinutes()}|${this.state.team.map(m => m.id + (m.job?.state || '')).join()}`
     if (key !== this.planKey || teamChanged) { this.planKey = key; this.replan() }
     const hour = this.state.t.getHours() + this.state.t.getMinutes() / 60
     if (Math.abs(hour - this.skyKey) > 0.08) { this.skyKey = hour; this.lighting(hour) }
@@ -405,8 +406,11 @@ export class OfficeEngine {
   }
 
   // ---------- sizing and input ----------
+  private size = ''
   private resize = () => {
-    const w = Math.max(1, this.host.clientWidth), h = Math.max(1, this.host.clientHeight)
+    const w = Math.max(1, this.host.clientWidth), h = Math.max(1, this.host.clientHeight), size = `${w}x${h}@${this.renderer.getPixelRatio()}`
+    if (size === this.size) return // resizing wipes the canvas, so never do it for nothing
+    const first = !this.size; this.size = size
     this.renderer.setSize(w, h); this.css.setSize(w, h); this.composer?.setSize(w, h); this.bloom?.setSize(w / 2, h / 2)
     this.camera.aspect = w / h
     // frame the room so it fills the stage: straight on from the open side on wide screens,
@@ -421,7 +425,9 @@ export class OfficeEngine {
     const az = Math.atan2(this.camera.position.x - t.x, this.camera.position.z - t.z)
     this.controls.minAzimuthAngle = az - 0.6; this.controls.maxAzimuthAngle = az + 0.6
     this.camera.updateProjectionMatrix(); this.controls.update()
+    if (!first) this.draw() // repaint in the same frame: a resized canvas is blank until it's drawn again
   }
+  private draw() { if (this.composer) this.composer.render(); else this.renderer.render(this.scene, this.camera) }
   // the room fills the stage: for each camera height try the tightest framing that still shows every
   // corner of the floor and walls, and keep the angle that fills the most of the screen
   private fit(tall: boolean) {
@@ -503,7 +509,7 @@ export class OfficeEngine {
   private leafMats: Record<string, THREE.MeshStandardMaterial> = {}
   private leafMat(color: string, kind: 'broad' | 'small' | 'paddle' | 'spear' | 'lance') {
     const k = color + kind
-    return this.leafMats[k] || (this.leafMats[k] = new THREE.MeshStandardMaterial({ map: leafTex(color, kind), alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.5, metalness: 0 }))
+    return this.leafMats[k] || (this.leafMats[k] = new THREE.MeshStandardMaterial({ map: leafTex(color, kind), alphaTest: 0.45, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.5, metalness: 0 }))
   }
   // Omar's plants: tall Laurentii snake plants and clumps of real bamboo, in matte pots with a bronze rim
   private snakeMat?: THREE.MeshStandardMaterial
@@ -524,7 +530,7 @@ export class OfficeEngine {
       const pos = geo.attributes.position as THREE.BufferAttribute
       for (let i = 0; i < pos.count; i++) { const vx = pos.getX(i), vy = pos.getY(i), tw = vy * 0.55; const z = -Math.abs(vx) * 0.25 + vy * vy * 0.06; pos.setXYZ(i, vx * Math.cos(tw) - z * Math.sin(tw), vy, vx * Math.sin(tw) + z * Math.cos(tw)) }
       geo.computeVertexNormals()
-      this.snakeMat ||= new THREE.MeshStandardMaterial({ map: snakeTex(), alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.55, metalness: 0 })
+      this.snakeMat ||= new THREE.MeshStandardMaterial({ map: snakeTex(), alphaTest: 0.5, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.55, metalness: 0 })
       const n = big ? 18 : 15, inst = new THREE.InstancedMesh(geo, this.snakeMat, n)
       for (let i = 0; i < n; i++) {
         const a = i * 2.399 + rnd(`sa${x}${y}`) * 6, ring = i < 5 ? 0 : i < 11 ? 1 : 2, r = (0.02 + ring * 0.05) * k
@@ -769,8 +775,8 @@ export class OfficeEngine {
     // floor: polished Nero Marquina in 3 m slabs, white marble and brass inlay bands, a brass reveal at the cut edges
     const floor = this.plane(g, 0, 0, W, D, 0, new THREE.MeshStandardMaterial({ map: nero([W / 3, D / 3]), color: '#c9c9cc', roughness: 0.2, metalness: 0, envMapIntensity: 0.75 })); floor.receiveShadow = true
     const ink = new THREE.MeshStandardMaterial({ map: whiteMarble([8, 1]), roughness: 0.14 })
-    ;[4.12, 6.08].forEach(y => { this.box(g, 0, y - 0.07, 0, W, y + 0.07, 0.004, ink); this.box(g, 0, y + 0.1, 0, W, y + 0.12, 0.005, brass) })
-    this.box(g, 8.4, 6.2, 0, 8.52, D, 0.004, ink)
+    ;[4.12, 6.08].forEach(y => { this.box(g, 0, y - 0.07, -0.01, W, y + 0.07, 0.009, ink); this.box(g, 0, y + 0.1, -0.01, W, y + 0.12, 0.009, brass) })
+    this.box(g, 8.4, 6.2, -0.01, 8.52, D, 0.009, ink)
     this.box(g, 0, D, -0.4, W, D + 0.06, 0.01, this.std('#0d0d0f', 0.4)); this.box(g, W, 0, -0.4, W + 0.06, D + 0.06, 0.01, this.std('#0d0d0f', 0.4))
     void chevron
     this.box(g, 0, D + 0.04, 0, W + 0.04, D + 0.07, 0.012, brass); this.box(g, W + 0.04, 0, 0, W + 0.07, D + 0.07, 0.012, brass)
@@ -1307,7 +1313,8 @@ export class OfficeEngine {
     const team = this.state.team, acts = [...this.plans.values()].map(p => p.act)
     const inOffice = acts.filter(a => a !== 'away').length, done = team.reduce((n, m) => n + (m.count || 0), 0)
     const top = [...team].sort((a, b) => (b.count || 0) - (a.count || 0))[0]
-    const key = `${inOffice}|${done}|${top?.id}|${top?.count}`
+    const on = team.filter(m => m.job?.state === 'working'), working = on.length ? on.map(m => NICK[m.id]).join(', ') : 'Between jobs', client = [...new Set(on.map(m => m.job!.client))].join(', ')
+    const key = `${inOffice}|${done}|${top?.id}|${top?.count}|${working}|${client}`
     if (key === this.screenKey || !this.dyn.screen) return
     this.screenKey = key
     // laid out like a real dashboard: every line measured and fitted to its column
@@ -1320,7 +1327,7 @@ export class OfficeEngine {
     put(String(done), L - 6, 380, 800, 230, '#f4efe6', mid - L - 40)
     put('actions done by the team', L, 450, 500, 34, '#9aa3ad', mid - L - 40)
     g.fillStyle = 'rgba(255,255,255,0.08)'; g.fillRect(mid - 10, 90, 2, 470)
-    const rows: [string, string][] = [['In the office now', `${inOffice} of ${team.length || 8}`], ['Most active', top ? `${NICK[top.id as AgentKey] || top.name}  ·  ${top.count || 0}` : 'No one yet'], ['Stand-up', '9:15 at Jarvis']]
+    const rows: [string, string][] = [on.length ? [`Working now${client ? ` for ${client}` : ''}`, working] : ['In the office now', `${inOffice} of ${team.length || 8}`], ['Most active', top ? `${NICK[top.id as AgentKey] || top.name}  ·  ${top.count || 0}` : 'No one yet'], ['Stand-up', '9:15 at Jarvis']]
     rows.forEach(([k, v], r) => { const y = 150 + r * 150; put(k.toUpperCase(), mid + 40, y, 600, 22, '#7d8590', R - mid - 40, 3); put(v, mid + 40, y + 58, 700, 46, r === 0 ? '#7cc0ff' : '#f4efe6', R - mid - 40) })
     g.fillStyle = 'rgba(201,166,107,0.6)'; g.fillRect(L, 600, R - L, 1)
     put('GROW THE HYPE', L, 652, 800, 24, '#5d636c', 500, 10)
@@ -1337,7 +1344,7 @@ export class OfficeEngine {
     if (id === 'carlos') { ;[-0.22, 0.22].forEach(dx => { const l = this.cyl(room, x + dx, y, 0, 1.75, 0.015, this.std('#9c7750', 0.5)); l.rotation.z = dx > 0 ? -0.08 : 0.08 }); const cv = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.6), new THREE.MeshStandardMaterial({ map: artTex(acc, 'easel'), roughness: 0.9 })); cv.position.copy(V(x, y + 0.06, 1.35)); cv.rotation.x = -0.12; room.add(cv) }
     if (id === 'leo') { this.cyl(room, x, y, 0, 0.9, 0.02, brass); this.cyl(room, x, y, 0, 0.03, 0.2, brass); const gl = new THREE.Mesh(new THREE.SphereGeometry(0.24, 32, 20), this.std('#2f6aa6', 0.35, 0.1)); gl.position.copy(V(x, y, 1.15)); room.add(gl); const m = new THREE.Mesh(new THREE.TorusGeometry(0.27, 0.01, 8, 48), brass); m.position.copy(V(x, y, 1.15)); m.rotation.y = 0.6; room.add(m) }
     if (id === 'nia') { this.cyl(room, x, y, 0, 0.9, 0.02, this.std('#2a2a2e', 0.5)); this.box(room, x - 0.22, y - 0.03, 0.9, x + 0.22, y + 0.03, 1.9, this.std('#ece5d8', 0.8)); ;[0, 1, 2, 3].forEach(i => this.box(room, x - 0.16 + (i % 2) * 0.17, y + 0.03, 1.2 + Math.floor(i / 2) * 0.3, x - 0.03 + (i % 2) * 0.17, y + 0.04, 1.4 + Math.floor(i / 2) * 0.3, this.glow(i === 1 ? acc : '#e7dcff', i === 1 ? 1.2 : 0.9))) }
-    if (id === 'kenji') { this.box(room, x - 0.32, y - 0.3, 0, x + 0.32, y + 0.3, 2.0, this.std('#121419', 0.35, 0.7), 0.02); for (let i = 0; i < 6; i++) { const m = new THREE.MeshBasicMaterial({ color: new THREE.Color(i % 2 ? acc : '#5ee0a0').multiplyScalar(2.5), toneMapped: false }); this.anim.leds.push(m); const l = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.02, 0.01), m); l.position.copy(V(x - 0.2, y + 0.305, 1.75 - i * 0.27)); room.add(l); this.box(room, x - 0.12, y + 0.3, 1.74 - i * 0.27, x + 0.26, y + 0.305, 1.76 - i * 0.27, this.std('#2a2e36', 0.5)) } }
+    if (id === 'kenji') { this.box(room, x - 0.32, y - 0.3, 0, x + 0.32, y + 0.3, 2.0, this.std('#121419', 0.35, 0.7), 0.02); for (let i = 0; i < 6; i++) { const m = new THREE.MeshBasicMaterial({ color: new THREE.Color(i % 2 ? acc : '#5ee0a0').multiplyScalar(1.6), toneMapped: false, transparent: true }); this.anim.leds.push(m); const l = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.02, 0.01), m); l.position.copy(V(x - 0.2, y + 0.305, 1.75 - i * 0.27)); room.add(l); this.box(room, x - 0.12, y + 0.3, 1.74 - i * 0.27, x + 0.26, y + 0.305, 1.76 - i * 0.27, this.std('#2a2e36', 0.5)) } }
     if (id === 'zara') { this.box(room, x - 0.4, y - 0.18, 0, x + 0.4, y + 0.18, 1.75, walnut, 0.02); const cols = [acc, '#e9e2d4', '#7c9cff', '#f5c451', '#ff7a59']; for (let r = 0; r < 3; r++) for (let b = 0; b < 5; b++) this.box(room, x - 0.34 + b * 0.135, y - 0.1, 0.2 + r * 0.53, x - 0.24 + b * 0.135, y + 0.17, 0.58 + r * 0.53, this.std(cols[(b + r) % 5], 0.7)) }
     if (id === 'iris') {
       const bc = this.std('#e9e2d5', 0.95); this.loungeChair(room, 21.55, 3.2, Math.PI * 0.85, bc)
@@ -1445,6 +1452,7 @@ export class OfficeEngine {
     if (sp.key.startsWith('games')) return sp.y < 9 ? 0 : Math.PI
     return 0
   }
+  private atWork(id: AgentKey) { const a = this.plans.get(id)?.act; return a === 'desk' || a === 'work' || a === 'wrap' }
   private clampOut(p: Pt[]): Pt[] { return p.map(([x, y]) => [x, Math.min(y, OUT_Y)] as Pt) }
 
   private replan() {
@@ -1452,7 +1460,7 @@ export class OfficeEngine {
     for (const [id, b] of this.bodies) if (!ids.has(id)) { this.scene.remove(b.root); this.bodies.delete(id) }
     for (const id of ORDER) {
       if (!ids.has(id)) { this.plans.delete(id); continue }
-      const p = plan(id, t), spot = spotFor(id, p.act, p.target)
+      const p = plan(id, t, this.state.team.find(m => m.id === id)?.job), spot = spotFor(id, p.act, p.target)
       this.plans.set(id, { act: p.act, spot })
       let b = this.bodies.get(id)
       if (!b) { b = this.person(id); this.bodies.set(id, b); b.spot = spot; b.pos = spot.zone === 'out' ? [11.5, OUT_Y] : [spot.x, spot.y]; b.face = this.faceOf(spot); continue }
@@ -1503,13 +1511,13 @@ export class OfficeEngine {
     for (const [i, id] of ORDER.entries()) {
       const m = byId.get(id), o = OFF[id]
       if (!m) { const t = this.tags.get(id); if (t) { this.scene.remove(t.obj); this.tags.delete(id) } continue }
-      const t = this.tag(id, V((o.x0 + o.x1) / 2, 2.0, 2.05), 'o3-tag', () => this.o.onOpen(id))
+      const t = this.tag(id, V((o.x0 + o.x1) / 2, 2.0, 1.72), 'o3-tag', () => this.o.onOpen(id)); t.obj.center.set(0.5, 1) // taller labels grow up, not down over their desk
       const b = this.bodies.get(id), act = this.plans.get(id)?.act || 'away'
       const [lbl, dot] = b?.path ? ['On the move', '#ffffff'] : actLabel(act, this.state.t)
-      const key = `${m.name}|${lbl}|${m.count}|${m.score}`
+      const j = m.job, key = `${m.name}|${lbl}|${m.count}|${m.score}|${j ? `${j.client}|${j.text}|${j.mins}|${j.more}` : ''}`, esc = (x: string) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;')
       if (t.key !== key) {
-        t.key = key; t.el.style.setProperty('--ag', LOOKS[id].accent)
-        t.el.innerHTML = `<i style="background:${dot}"></i><b>${NICK[id]}</b><em>${m.count || ''}</em><span>${SHORT[id]} · ${lbl}</span>${m.score != null ? `<u><s style="width:${Math.max(4, Math.min(100, m.score))}%"></s></u>` : ''}`
+        t.key = key; t.el.style.setProperty('--ag', LOOKS[id].accent); t.el.classList.toggle('is-working', j?.state === 'working'); t.el.classList.toggle('is-done', j?.state === 'done')
+        t.el.innerHTML = `<i style="background:${dot}"></i><b>${NICK[id]}</b><em>${m.count || ''}</em>${j?.state === 'working' ? `<span class="is-job"><strong>${esc(j.client)}</strong> ${esc(j.text)}</span><small>${j.mins < 1 ? 'Just started' : `Working · ${jobAge(j)}`}${j.more ? ` · +${j.more} more` : ''}</small>` : j ? '<small>Just finished</small>' : `<span>${SHORT[id]} · ${lbl}</span>`}${m.score != null && !j ? `<u><s style="width:${Math.max(4, Math.min(100, m.score))}%"></s></u>` : ''}`
       }
     }
     const cafe = this.tag('cafe', V(2.4, 7.4, WALL + 0.5), 'o3-tag is-place')
@@ -1540,7 +1548,7 @@ export class OfficeEngine {
     const dt = Math.min(0.1, (now - (this.last || now)) / 1000); this.last = now; this.clock += dt
     this.step(dt)
     this.controls.update()
-    if (this.composer) this.composer.render(); else this.renderer.render(this.scene, this.camera)
+    this.draw()
     this.css.render(this.scene, this.camera)
     if (now - this.lastNudge > 400) { this.lastNudge = now; this.nudge() }
     this.watch(dt)
@@ -1573,7 +1581,7 @@ export class OfficeEngine {
       b.inner.position.y = sitting ? -0.43 : walking ? Math.abs(Math.cos(b.phase)) * 0.025 : Math.sin(t * 1.6 + b.phase) * 0.003
       b.legL.rotation.x = sitting ? -Math.PI / 2 : sw; b.legR.rotation.x = sitting ? -Math.PI / 2 : -sw
       b.kneeL.rotation.x = sitting ? Math.PI / 2 : walking ? Math.max(0, sw) * 1.1 : 0; b.kneeR.rotation.x = sitting ? Math.PI / 2 : walking ? Math.max(0, -sw) * 1.1 : 0
-      const typing = sitting && b.spot.key.startsWith('desk') && this.plans.get(b.id)?.act === 'desk'
+      const typing = sitting && b.spot.key.startsWith('desk') && this.atWork(b.id)
       const armBase = typing ? -0.45 : sitting ? -0.3 : 0.04
       b.armL.rotation.x = armBase + (walking ? -sw * 0.7 : 0); b.armR.rotation.x = armBase + (walking ? sw * 0.7 : 0)
       b.armL.rotation.z = -0.05; b.armR.rotation.z = 0.05
@@ -1581,7 +1589,7 @@ export class OfficeEngine {
       b.elbowR.rotation.x = typing ? -1.05 + Math.sin(t * 9 + b.phase + 2) * 0.05 : sitting ? -0.9 : walking ? -0.3 : -0.12
       b.head.rotation.y = walking ? 0 : Math.sin(t * 0.3 + b.phase) * 0.15
       const talked = this.state.talking.includes(b.id)
-      b.ring.scale.setScalar(talked ? 1.15 + Math.sin(t * 6) * 0.08 : 1)
+      b.ring.scale.setScalar(talked ? 1.15 + Math.sin(t * 6) * 0.08 : this.plans.get(b.id)?.act === 'work' ? 1.12 + Math.sin(t * 2.2) * 0.1 : 1)
     }
     if (arrived) this.updateTags()
     // Jarvis
@@ -1591,7 +1599,7 @@ export class OfficeEngine {
     this.anim.dots.forEach((d, i) => { const r = [1.0, 0.72, 1.0, 0.45][i], z = [1.35, 1.9, 1.35, 2.45][i], a = t * [0.9, -1.3, 0.6, 1.7][i] * pace + i * 1.7; d.position.set(Math.cos(a) * r, z + Math.sin(a * 2) * 0.03, Math.sin(a) * r) })
     if (this.anim.halo) { const k = speaking ? 1.9 + Math.sin(t * 9) * 0.25 : listening ? 2.0 : 1.6 + Math.sin(t * 1.4) * 0.08; this.anim.halo.scale.set(k, k, 1) }
     if (this.anim.coreLight) this.anim.coreLight.intensity = (speaking ? 3 : listening ? 2.6 : 1.2) + Math.sin(t * 2) * 0.2
-    this.anim.leds.forEach((m, i) => { m.visible = Math.sin(t * (2 + i * 0.7) + i) > -0.3 })
+    this.anim.leds.forEach((m, i) => { m.opacity = 0.75 + Math.sin(t * (0.6 + i * 0.13) + i) * 0.25 }) // the server lights breathe; they never blink
     // light pools follow whoever is at their desk
     for (const p of this.dyn.pools) {
       if (!p.id) { p.mat.opacity = (0.04 + this.dark * 0.6) * (p.k ?? 1); continue }
@@ -1613,8 +1621,8 @@ export class OfficeEngine {
     this.stepDog(dt, t)
     // the waterfall, the fire, the twinkling lights
     this.anim.water?.forEach((w, i) => { w.offset.y += dt * (i ? 0.75 : 0.5) })
-    if (this.anim.fire) { const fl = 0.85 + Math.sin(t * 7.3) * 0.08 + Math.sin(t * 13.1) * 0.06; this.anim.fire.tex.offset.x += dt * 0.05; this.anim.fire.mats.forEach((m, i) => { m.opacity = i ? 0.6 + Math.sin(t * 5 + 1) * 0.15 : fl }); if (this.anim.fire.light) this.anim.fire.light.intensity = 1.4 * fl + this.dark * 0.8; this.anim.fire.pool.opacity = (0.08 + this.dark * 0.12) * fl }
-    this.anim.twinkle.forEach((m, i) => { const k = 2.2 + Math.sin(t * (1.3 + (i % 2) * 0.9) + i) * 1.1; m.color.set(i % 2 ? '#fff2d6' : '#ffd59a').multiplyScalar(k) })
+    if (this.anim.fire) { const fl = 0.88 + Math.sin(t * 1.3) * 0.03 + Math.sin(t * 2.1) * 0.02; /* a slow glow: a fast one made the whole lounge flicker */ this.anim.fire.tex.offset.x += dt * 0.05; this.anim.fire.mats.forEach((m, i) => { m.opacity = i ? 0.6 + Math.sin(t * 1.6 + 1) * 0.06 : fl }); if (this.anim.fire.light) this.anim.fire.light.intensity = 1.4 * fl + this.dark * 0.8; this.anim.fire.pool.opacity = (0.08 + this.dark * 0.12) * fl }
+    this.anim.twinkle.forEach((m, i) => { const k = 2.3 + Math.sin(t * (0.5 + (i % 2) * 0.3) + i) * 0.25; m.color.set(i % 2 ? '#fff2d6' : '#ffd59a').multiplyScalar(k) })
     // the chef works service on weekdays
     if (this.anim.chef) {
       const d = this.state.t, m = d.getHours() * 60 + d.getMinutes(), wk = d.getDay() > 0 && d.getDay() < 6
@@ -1650,8 +1658,10 @@ export class OfficeEngine {
 
   // keep the labels from sitting on top of each other: lift any that overlap one nearer the floor
   private nudge() {
-    const list = [...this.tags.values()].map(t => { t.el.style.setProperty('--lift', '0px'); return t })
-    const boxes = list.map(t => ({ t, r: t.el.getBoundingClientRect() })).filter(b => b.r.width > 0).sort((a, b) => b.r.bottom - a.r.bottom)
+    // the anchor is never lifted, so its box is where the label would sit: measure that and only touch
+    // a label when its lift really changes (resetting them all each time restarted their transitions)
+    const stage = this.host.getBoundingClientRect(), ceiling = stage.top + 6, mid = stage.left + stage.width / 2 // outer labels keep their spot; the middle ones lift
+    const boxes = [...this.tags.values()].map(t => ({ t, r: t.obj.element.getBoundingClientRect() })).filter(b => b.r.width > 0).sort((a, b) => +b.t.el.classList.contains('is-working') - +a.t.el.classList.contains('is-working') || (Math.abs(b.r.bottom - a.r.bottom) > 4 ? b.r.bottom - a.r.bottom : Math.abs(b.r.left + b.r.width / 2 - mid) - Math.abs(a.r.left + a.r.width / 2 - mid)))
     const placed: DOMRect[] = []
     for (const b of boxes) {
       let top = b.r.top, lift = 0
@@ -1660,7 +1670,9 @@ export class OfficeEngine {
         if (!hit) break
         const need = top + b.r.height - (hit.top - 4); lift += need; top -= need
       }
-      if (lift) b.t.el.style.setProperty('--lift', `${Math.round(lift)}px`)
+      lift = Math.max(0, Math.min(lift, b.r.top - ceiling)); top = b.r.top - lift // never off the top of the stage
+      const was = b.t.lift ?? 0, next = Math.round(lift)
+      if (Math.abs(next - was) > 2 || (!next && was)) { b.t.lift = next; b.t.el.style.setProperty('--lift', `${next}px`) }
       placed.push(new DOMRect(b.r.left, top, b.r.width, b.r.height))
     }
   }
