@@ -133,14 +133,13 @@ function linkify(s: string): string {
   return s.replace(/\bhttps?:\/\/[^\s<]+[^\s<.,;:!?)'"]/g, u => `<a href="${u}" target="_blank">${u}</a>`)
 }
 
-/** The one look for every email body: exactly what Gmail writes for Omar's own typing (Arial, Normal size = 13px, black). */
-export const EMAIL_TEXT_STYLE = 'font-family:arial,sans-serif;font-size:small;color:rgb(0,0,0)'
+/** The one look for every email body: Calibri 11pt, black, the font Omar picked from a client's Outlook email (Dec 23, 2026). src/lib/gmail.ts uses the same string. */
+export const EMAIL_TEXT_STYLE = 'font-family:Calibri,Carlito,Helvetica,sans-serif;font-size:11pt;color:rgb(0,0,0)'
 
 /**
- * The body built exactly the way Gmail's composer builds Omar's own emails: each line a
- * <div class="gmail_default"> carrying his default font (Arial, Normal size, black), a blank line
- * the same div holding <br>. Gmail drops <body> styles when it opens a draft, so the look sits on
- * every line; and because it is Gmail's own default markup, what he types into a draft matches.
+ * The body in the markup Gmail's composer uses: each line a <div class="gmail_default"> carrying
+ * the font, a blank line the same div holding <br>. Gmail drops <body> styles when it opens a draft,
+ * so the look sits on every line, and what he types inside a draft's lines keeps it.
  */
 export function gmailBody(text: string, line: (s: string) => string = s => s): string {
   const lines = String(text || '').replace(/\r/g, '').replace(/\n+$/, '').split('\n')
