@@ -131,11 +131,16 @@ function boardRug() {
 }
 // blue merle coat: silver grey with black patches
 function merleTex() {
-  // silver grey coat with soft darker mottling and crisp black spots
-  const [c, g] = canvas(256, 256)
-  g.fillStyle = '#9a9ea4'; g.fillRect(0, 0, 256, 256)
-  for (let i = 0; i < 60; i++) { const v = 120 + rnd('mg' + i) * 70; g.fillStyle = `rgba(${v},${v + 3},${v + 8},0.45)`; g.beginPath(); const x = rnd('mgx' + i) * 256, y = rnd('mgy' + i) * 256, r = 6 + rnd('mgr' + i) * 18; g.ellipse(x, y, r, r * (0.6 + rnd('mge' + i) * 0.6), rnd('mga' + i) * 3, 0, 7); g.fill() }
-  for (let i = 0; i < 16; i++) { g.fillStyle = '#141416'; g.beginPath(); const x = rnd('mbx' + i) * 256, y = rnd('mby' + i) * 256, r = 5 + rnd('mbr' + i) * 12; g.ellipse(x, y, r, r * (0.55 + rnd('mbe' + i) * 0.6), rnd('mba' + i) * 3, 0, 7); g.fill() }
+  // blue merle as in Omar's photo: silvery white base, soft blue-grey marbling, fine grey ticking, a few ragged black patches
+  const [c, g] = canvas(512, 512)
+  g.fillStyle = '#cdd2d8'; g.fillRect(0, 0, 512, 512)
+  g.filter = 'blur(7px)'
+  for (let i = 0; i < 70; i++) { const v = 128 + rnd('mg' + i) * 40; g.fillStyle = `rgba(${v},${v + 9},${v + 22},0.4)`; g.beginPath(); const x = rnd('mgx' + i) * 512, y = rnd('mgy' + i) * 512, r = 22 + rnd('mgr' + i) * 50; g.ellipse(x, y, r, r * (0.4 + rnd('mge' + i) * 0.6), rnd('mga' + i) * 3, 0, 7); g.fill() }
+  g.filter = 'none'
+  for (let i = 0; i < 600; i++) { const v = 105 + rnd('mt' + i) * 50; g.fillStyle = `rgba(${v},${v + 8},${v + 18},0.3)`; g.beginPath(); g.ellipse(rnd('mtx' + i) * 512, rnd('mty' + i) * 512, 1 + rnd('mtr' + i) * 2.2, 0.8 + rnd('mts' + i) * 1.4, rnd('mta' + i) * 3, 0, 7); g.fill() }
+  // ragged black patches built from clustered blobs, plus a scatter of small black spots
+  for (let p = 0; p < 5; p++) { const cx = rnd('mpx' + p) * 512, cy = rnd('mpy' + p) * 512, size = 24 + rnd('mps' + p) * 30; g.fillStyle = '#1b1c1f'; for (let k = 0; k < 9; k++) { g.beginPath(); g.ellipse(cx + (rnd(`mk${p}${k}`) - 0.5) * size * 2.2, cy + (rnd(`ml${p}${k}`) - 0.5) * size * 1.4, size * (0.3 + rnd(`mm${p}${k}`) * 0.4), size * (0.2 + rnd(`mn${p}${k}`) * 0.3), rnd(`mo${p}${k}`) * 3, 0, 7); g.fill() } }
+  for (let i = 0; i < 10; i++) { g.fillStyle = '#1e1f22'; g.beginPath(); const r = 3 + rnd('mbr' + i) * 7; g.ellipse(rnd('mbx' + i) * 512, rnd('mby' + i) * 512, r, r * (0.6 + rnd('mbe' + i) * 0.5), rnd('mba' + i) * 3, 0, 7); g.fill() }
   return tex(c, [1, 1])
 }
 // silver dapple: near-black coat with silver grey dapples
@@ -1037,7 +1042,7 @@ export class OfficeEngine {
     })
     const tongue = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.006, 0.04), pink); tongue.position.set(0, -0.07, long ? 0.17 : 0.15); head.add(tongue)
     const legs: THREE.Object3D[] = [], lz = bodyLen / 2 - 0.02
-    ;[[-0.065, lz], [0.065, lz], [-0.065, -lz], [0.065, -lz]].forEach(([x, z]) => { const p = new THREE.Group(); p.position.set(x, legY, z); const l = new THREE.Mesh(new THREE.CapsuleGeometry(0.032, legH - 0.02, 4, 8), long ? coat : z > 0 ? white : coat); l.position.y = -legH / 2 - 0.01; p.add(l); const paw = new THREE.Mesh(new THREE.SphereGeometry(0.038, 8, 6), long ? copper : white); paw.position.set(0, -legH - 0.03, 0.012); paw.scale.set(1, 0.6, 1.25); p.add(paw); body.add(p); legs.push(p) })
+    ;[[-0.065, lz], [0.065, lz], [-0.065, -lz], [0.065, -lz]].forEach(([x, z]) => { const p = new THREE.Group(); p.position.set(x, legY, z); const l = new THREE.Mesh(new THREE.CapsuleGeometry(0.032, legH - 0.02, 4, 8), long ? coat : z > 0 ? white : copper); l.position.y = -legH / 2 - 0.01; p.add(l); const paw = new THREE.Mesh(new THREE.SphereGeometry(0.038, 8, 6), long ? copper : white); paw.position.set(0, -legH - 0.03, 0.012); paw.scale.set(1, 0.6, 1.25); p.add(paw); body.add(p); legs.push(p) })
     const tail = new THREE.Group(); tail.position.set(0, bodyY + 0.04, -bodyLen / 2 - r * 0.7); body.add(tail)
     const tm = new THREE.Mesh(new THREE.CapsuleGeometry(long ? 0.025 : 0.04, long ? 0.24 : 0.12, 4, 8), coat); tm.position.set(0, long ? 0.04 : 0.06, long ? -0.11 : -0.03); tm.rotation.x = long ? -1.1 : -0.7; tail.add(tm)
     const collar = new THREE.Mesh(new THREE.TorusGeometry(long ? 0.065 : 0.085, 0.013, 6, 20), this.std(long ? '#e8e2d8' : '#111113', 0.4)); collar.position.set(0, bodyY + 0.1, front - 0.02); collar.rotation.x = Math.PI / 2.6; body.add(collar)
