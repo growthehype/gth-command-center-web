@@ -774,7 +774,7 @@ export class OfficeEngine {
     // two paddles resting on the table when nobody's playing, and the ball
     ;[[x0 + 0.35, y0 + 0.4], [x1 - 0.35, y1 - 0.4]].forEach(([x, y], i) => { this.cyl(p, x, y, top, top + 0.012, 0.075, this.std(i ? '#111' : '#c43c2c', 0.5)) })
     const ball = new THREE.Mesh(new THREE.SphereGeometry(0.022, 12, 8), this.glow('#ffffff', 1.4)); ball.position.copy(V(x0 + 0.5, ym, top + 0.02)); p.add(ball); this.anim.ball = ball
-    this.plane(p, x0 - 0.9, y0 - 0.9, x1 + 0.9, y1 + 0.9, 0.004, new THREE.MeshStandardMaterial({ map: whiteMarble([1, 2]), color: '#d6d2cc', roughness: 0.14, envMapIntensity: 0.5 })).receiveShadow = true
+    this.plane(p, x0 - 0.9, y0 - 0.9, x1 + 0.9, y1 + 0.9, 0.004, new THREE.MeshStandardMaterial({ map: whiteMarble([1, 2]), color: '#b4b0aa', roughness: 0.22, envMapIntensity: 0.4 })).receiveShadow = true
     this.box(p, x0 - 0.92, y0 - 0.92, 0, x1 + 0.92, y0 - 0.9, 0.006, this.std('#caa56a', 0.22, 1)); this.box(p, x0 - 0.92, y1 + 0.9, 0, x1 + 0.92, y1 + 0.92, 0.006, this.std('#caa56a', 0.22, 1))
   }
 
