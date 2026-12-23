@@ -26,7 +26,7 @@ export const BOARD_SEATS: Pt[] = [[21.6, 10.15], [22.85, 10.15], [24.1, 10.15], 
 
 export function spotFor(id: AgentKey, act: Act, target?: AgentKey): Spot {
   const k = ORDER.indexOf(id)
-  if (act === 'desk') { const d = deskOf(id); return { key: `desk:${id}`, x: d.xc, y: 1.02, zone: 'office', office: id, pose: 'sit', facing: 'front', cover: 'desk' } }
+  if (act === 'desk') { const d = deskOf(id); return { key: `desk:${id}`, x: d.xc, y: 2.25, zone: 'office', office: id, pose: 'sit', facing: 'back', cover: 'desk' } }
   if (act === 'lunch') { const [x, y] = CAFE_SEATS[k]; const far = x < 4; return { key: `cafe:${k}`, x, y, zone: 'cafe', pose: 'sit', facing: far ? 'front' : 'back', cover: far ? 'cafe' : undefined } }
   if (act === 'coffee') return { key: `coffee:${k}`, x: 1.3 + (k % 2) * 0.55, y: 7.55 + k * 0.42, zone: 'cafe', pose: 'stand', facing: 'back' }
   if (act === 'standup') { const a = (k / 8) * Math.PI * 2 + 0.3, x = HOLO[0] + Math.cos(a) * 1.65, y = HOLO[1] + Math.sin(a) * 1.65; return { key: `standup:${k}`, x, y, zone: 'atrium', pose: 'stand', facing: x + y > HOLO[0] + HOLO[1] ? 'back' : 'front' } }
@@ -67,7 +67,7 @@ export function plan(id: AgentKey, t: Date): { act: Act; target?: AgentKey } {
 
 // ---------- walking ----------
 export function exitPath(s: Spot): Pt[] {
-  if (s.zone === 'office') { const ox = OFF[s.office!].x0, dx = ox + 0.85; return s.y < 2.4 ? [[s.x, s.y], [ox + 0.42, s.y], [ox + 0.42, 3.3], [dx, 4.6], [dx, CORR]] : [[s.x, s.y], [dx, 3.3], [dx, 4.6], [dx, CORR]] }
+  if (s.zone === 'office') { const ox = OFF[s.office!].x0, dx = ox + 0.85; return s.key.startsWith('desk') ? [[s.x, s.y], [s.x, 3.15], [dx, 3.4], [dx, 4.6], [dx, CORR]] : [[s.x, s.y], [dx, 3.3], [dx, 4.6], [dx, CORR]] }
   if (s.zone === 'cafe') return [[s.x, s.y], [s.x, 7.35], [6.3, 7.35], [6.3, 6.5], [6.3, CORR]]
   if (s.zone === 'atrium') { const lane = s.x > HOLO[0] - 0.4 ? 17 : 11.4; return [[s.x, s.y], [lane, s.y], [lane, 6.9], [lane, CORR]] }
   if (s.zone === 'games') return s.y > 9 ? [[s.x, s.y], [11.25, s.y], [11.25, 6.0], [11.25, CORR]] : [[s.x, s.y], [s.x, 6.0], [s.x, CORR]]
