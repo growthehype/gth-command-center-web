@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { LOOKS, type AgentKey } from './AgentAvatar'
+import { W, D, WALL, ORDER, OFF, DEPTH, CORR, HOLO, deskOf, CAFE_SEATS, BOARD_SEATS, spotFor, rnd, plan, exitPath, route, skyAt, SHORT, ACT_LABEL, type Pt, type Spot, type Act } from './office/sim'
 
 /**
  * The GTH office: an isometric cutaway of the team's floor, drawn in SVG with no images.
@@ -22,11 +23,11 @@ type Props = {
   talking: AgentKey[]
   onOpen: (id: AgentKey) => void
   onCore: () => void
+  onMode?: (m: '2d' | '3d') => void
 }
 
 // ---------- isometric projection ----------
-const S = 34, C = 0.8660254, HF = 0.42, WALL = 3.4, W = 26, D = 15
-type Pt = [number, number]
+const S = 34, C = 0.8660254, HF = 0.42
 const P = (x: number, y: number, z = 0): Pt => [(x - y) * C * S, (x + y) * HF * S - z * S]
 const pts = (...v: number[][]) => v.map(([x, y, z = 0]) => { const p = P(x, y, z); return `${p[0].toFixed(1)},${p[1].toFixed(1)}` }).join(' ')
 const ISO_RX = Math.SQRT2 * C * S, ISO_RY = Math.SQRT2 * HF * S
@@ -99,86 +100,6 @@ function Chair({ x, y, back = 'n', c = M.leather }: { x: number; y: number; back
 }
 // text lying on a wall facing the viewer's left (a y = const plane), reading along +x
 const onY = (x: number, y: number, z: number) => { const [a, b] = P(x, y, z); return `matrix(${C} ${HF} 0 1 ${a.toFixed(1)} ${b.toFixed(1)})` }
-
-// ---------- the floor plan ----------
-const ORDER: AgentKey[] = ['fatima', 'amara', 'carlos', 'leo', 'nia', 'kenji', 'zara', 'iris']
-const OFF: Record<AgentKey, { x0: number; x1: number }> = {
-  fatima: { x0: 0, x1: 3 }, amara: { x0: 3, x1: 6 }, carlos: { x0: 6, x1: 9 }, leo: { x0: 9, x1: 12 },
-  nia: { x0: 12, x1: 15 }, kenji: { x0: 15, x1: 18 }, zara: { x0: 18, x1: 21 }, iris: { x0: 21, x1: 26 },
-}
-const DEPTH = 4, CORR = 5.3
-const HOLO: Pt = [14.5, 10.5]
-const deskOf = (id: AgentKey) => { const o = OFF[id]; const xc = (o.x0 + o.x1) / 2; return { xc, x0: xc - (id === 'iris' ? 1 : 0.78), x1: xc + (id === 'iris' ? 1 : 0.78) } }
-
-type Zone = 'office' | 'cafe' | 'atrium' | 'board' | 'out'
-type Spot = { key: string; x: number; y: number; zone: Zone; office?: AgentKey; pose: 'sit' | 'stand'; facing: 'front' | 'back'; cover?: 'desk' | 'cafe' | 'board' }
-type Act = 'away' | 'desk' | 'standup' | 'coffee' | 'lunch' | 'review' | 'meet'
-
-const CAFE_SEATS: Pt[] = [[2.72, 8.6], [2.72, 9.85], [2.72, 11.1], [2.72, 12.35], [5.08, 8.6], [5.08, 9.85], [5.08, 11.1], [5.08, 12.35]]
-const BOARD_SEATS: Pt[] = [[21.6, 10.15], [22.85, 10.15], [24.1, 10.15], [21.6, 12.45], [22.85, 12.45], [24.1, 12.45]]
-
-function spotFor(id: AgentKey, act: Act, target?: AgentKey): Spot {
-  const k = ORDER.indexOf(id)
-  if (act === 'desk') { const d = deskOf(id); return { key: `desk:${id}`, x: d.xc, y: 1.02, zone: 'office', office: id, pose: 'sit', facing: 'front', cover: 'desk' } }
-  if (act === 'lunch') { const [x, y] = CAFE_SEATS[k]; const far = x < 4; return { key: `cafe:${k}`, x, y, zone: 'cafe', pose: 'sit', facing: far ? 'front' : 'back', cover: far ? 'cafe' : undefined } }
-  if (act === 'coffee') return { key: `coffee:${k}`, x: 1.3 + (k % 2) * 0.55, y: 7.55 + k * 0.42, zone: 'cafe', pose: 'stand', facing: 'back' }
-  if (act === 'standup') { const a = (k / 8) * Math.PI * 2 + 0.3, x = HOLO[0] + Math.cos(a) * 1.65, y = HOLO[1] + Math.sin(a) * 1.65; return { key: `standup:${k}`, x, y, zone: 'atrium', pose: 'stand', facing: x + y > HOLO[0] + HOLO[1] ? 'back' : 'front' } }
-  if (act === 'review' && target) { const o = OFF[target]; return { key: `review:${target}`, x: (o.x0 + o.x1) / 2 + 0.55, y: 2.95, zone: 'office', office: target, pose: 'stand', facing: 'back' } }
-  if (act === 'meet') { const i = ['amara', 'zara', 'nia'].indexOf(id); const [x, y] = BOARD_SEATS[Math.max(0, i)]; return { key: `board:${id}`, x, y, zone: 'board', pose: 'sit', facing: 'front', cover: 'board' } }
-  return { key: 'out', x: 11.5, y: 16.8, zone: 'out', pose: 'stand', facing: 'front' }
-}
-
-// ---------- office hours ----------
-const rnd = (s: string) => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) } return ((h >>> 0) % 10000) / 10000 }
-function plan(id: AgentKey, t: Date): { act: Act; target?: AgentKey } {
-  const m = t.getHours() * 60 + t.getMinutes(), wd = t.getDay(), weekend = wd === 0 || wd === 6
-  const day = `${t.getFullYear()}-${t.getMonth()}-${t.getDate()}:${id}:`, r = (k: string) => rnd(day + k)
-  // Kenji watches the sites around the clock (he checks them every hour), Iris runs the nightly exam
-  if (id === 'kenji' && (m < 7 * 60 && m >= 60)) return { act: 'away' }
-  if (id === 'iris' && m >= 3 * 60 + 30 && m < 4 * 60 + 30) return { act: 'desk' }
-  if (weekend) return { act: id === 'kenji' ? 'desk' : 'away' }
-  const arrive = 8 * 60 + Math.round(r('in') * 50)
-  const leave = (id === 'leo' ? 19 * 60 + 10 : 17 * 60 + 10) + Math.round(r('out') * 65)
-  if (id !== 'kenji' && (m < arrive || m >= leave)) return { act: 'away' }
-  if (m >= 9 * 60 + 15 && m < 9 * 60 + 30 && (id === 'kenji' || m >= arrive)) return { act: 'standup' }
-  const lunch = (ORDER.indexOf(id) % 2 ? 12 * 60 + 35 : 11 * 60 + 55) + Math.round(r('lunch') * 8)
-  if (m >= lunch && m < lunch + 40) return { act: 'lunch' }
-  const c1 = 10 * 60 + Math.round(r('c1') * 70), c2 = 14 * 60 + 15 + Math.round(r('c2') * 95)
-  if ((m >= c1 && m < c1 + 9) || (m >= c2 && m < c2 + 9)) return { act: 'coffee' }
-  if (['amara', 'zara', 'nia'].includes(id) && m >= 15 * 60 + 30 && m < 15 * 60 + 55 && wd >= 1 && wd <= 5) return { act: 'meet' }
-  if (id === 'iris' && t.getHours() >= 10 && t.getHours() <= 16 && m % 60 >= 20 && m % 60 < 32) {
-    const mates = ORDER.filter(x => x !== 'iris')
-    return { act: 'review', target: mates[(t.getHours() + t.getDate()) % mates.length] }
-  }
-  return { act: 'desk' }
-}
-
-// ---------- walking ----------
-function exitPath(s: Spot): Pt[] {
-  if (s.zone === 'office') { const ox = OFF[s.office!].x0, dx = ox + 0.85; return s.y < 2.4 ? [[s.x, s.y], [ox + 0.42, s.y], [ox + 0.42, 3.3], [dx, 4.6], [dx, CORR]] : [[s.x, s.y], [dx, 3.3], [dx, 4.6], [dx, CORR]] }
-  if (s.zone === 'cafe') return [[s.x, s.y], [s.x, 7.35], [6.3, 7.35], [6.3, 6.5], [6.3, CORR]]
-  if (s.zone === 'atrium') { const lane = s.x > HOLO[0] - 0.4 ? 17 : 11.4; return [[s.x, s.y], [lane, s.y], [lane, 6.9], [lane, CORR]] }
-  if (s.zone === 'board') return s.y > 11 ? [[s.x, s.y], [20.35, s.y], [20.35, 8.8], [20.1, 7.3], [20.1, CORR]] : [[s.x, s.y], [s.x, 8.8], [20.1, 8.8], [20.1, 7.3], [20.1, CORR]]
-  return [[11.5, 16.8], [11.5, 14.9], [11.5, 6.6], [11.5, CORR]]
-}
-function route(a: Spot, b: Spot): Pt[] {
-  if (a.zone === b.zone && a.office === b.office && a.zone !== 'out') return [[a.x, a.y], [b.x, b.y]]
-  const p = [...exitPath(a), ...exitPath(b).reverse()]
-  return p.filter((q, i) => i === 0 || Math.hypot(q[0] - p[i - 1][0], q[1] - p[i - 1][1]) > 0.01)
-}
-
-// ---------- sky and light ----------
-const SKY: [number, string, string, number][] = [ // hour, top, horizon, darkness
-  [0, '#04070e', '#0c1730', 0.56], [5.5, '#05080f', '#111b34', 0.55], [7, '#27325a', '#e39b74', 0.3], [9, '#5d97cc', '#d2e4ef', 0.04],
-  [16.5, '#5d97cc', '#d7e6ee', 0.05], [18.6, '#2a2552', '#ee8d5c', 0.24], [20.5, '#070b16', '#16203a', 0.5], [24, '#04070e', '#0c1730', 0.56],
-]
-function skyAt(h: number) {
-  for (let i = 0; i < SKY.length - 1; i++) {
-    const [h0, t0, b0, d0] = SKY[i], [h1, t1, b1, d1] = SKY[i + 1]
-    if (h >= h0 && h <= h1) { const t = (h - h0) / (h1 - h0 || 1); return { top: mix(t0, t1, t), low: mix(b0, b1, t), dark: d0 + (d1 - d0) * t } }
-  }
-  return { top: SKY[0][1], low: SKY[0][2], dark: SKY[0][3] }
-}
 
 // ---------- people ----------
 function Hair({ id, back }: { id: AgentKey; back: boolean }) {
@@ -467,11 +388,6 @@ const FrontGlass = memo(function FrontGlass() {
 })
 
 // ---------- callouts: architectural labels with live status ----------
-const SHORT: Record<AgentKey, string> = { fatima: 'Assistant', amara: 'Finance', carlos: 'Creative', leo: 'Growth', nia: 'Comms', kenji: 'Tech', zara: 'Accounts', iris: 'Quality' }
-const ACT_LABEL: Record<Act, [string, string]> = {
-  desk: ['At desk', '#5ee0a0'], standup: ['Stand-up', '#7cc0ff'], coffee: ['Coffee', '#f5c451'], lunch: ['Lunch', '#f5c451'],
-  review: ['Reviewing work', '#b892ff'], meet: ['In a meeting', '#7cc0ff'], away: ['Out of office', '#5b6270'],
-}
 function Callout({ ax, ay, bx, by, w = 118, h = 42, accent, title, right, sub, dot, bar }: { ax: number; ay: number; bx: number; by: number; w?: number; h?: number; accent: string; title: string; right?: string; sub: string; dot: string; bar?: number | null }) {
   // the leader runs to the nearest edge of the label
   const end = ay > by + h ? `${ax},${by + h}` : ax < bx ? `${bx},${by + h / 2}` : `${bx + w},${by + h / 2}`
@@ -493,7 +409,7 @@ function Callout({ ax, ay, bx, by, w = 118, h = 42, accent, title, right, sub, d
 // ---------- the live layer ----------
 type Sim = { spot: Spot; pos: Pt; path: Pt[] | null; seg: number; flip: boolean }
 
-export default function Office({ team, now, live, status, needsVoice, talking, onOpen: openProp, onCore }: Props) {
+export default function Office({ team, now, live, status, needsVoice, talking, onOpen: openProp, onCore, onMode }: Props) {
   const openRef = useRef(openProp); openRef.current = openProp
   const [onOpen] = useState(() => (id: AgentKey) => openRef.current(id))
   const present = useMemo(() => new Set(team.map(t => t.id)), [team])
@@ -749,6 +665,7 @@ export default function Office({ team, now, live, status, needsVoice, talking, o
           })()}
         </svg>
       </div>
+      {onMode && <div className="of-mode"><button type="button" onClick={() => onMode('3d')}>3D</button><button className="is-on" type="button">2D</button></div>}
     </div>
   )
 }

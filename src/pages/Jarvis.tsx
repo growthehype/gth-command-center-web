@@ -8,6 +8,7 @@ import { useAppStore } from '@/lib/store'
 import { primeSpeech, listen, canListen, type ListenHandle } from '@/lib/voice'
 import { IS_TOUCH_DEVICE } from '@/lib/device'
 import Office from '@/components/jarvis/Office'
+import Office3D from '@/components/jarvis/office/Office3D'
 import { recordListen, canRecord, primeRecorder } from '@/lib/record-listen'
 import { listMics, chosenMicId, savedMicId, saveMicId, openMic, type Mic as MicDevice } from '@/lib/mic'
 import { speakJarvis, speakStream, warmQuickLines, stopJarvis, primeAudio, voiceLevel, startWake, resetVoiceProblems, setVoiceEconomy, JARVIS_VOICES, savedJarvisVoice, saveJarvisVoice, VOICE_SPEEDS, savedVoiceSpeed, saveVoiceSpeed, type VoiceSpeed, type WakeHandle, type VoiceProblem } from '@/lib/jarvis-audio'
@@ -248,6 +249,12 @@ export default function Jarvis() {
   // Office: the team at work in their office. Command: the dashboard panels.
   const [view, setView] = useState<'office' | 'command'>(() => { try { return localStorage.getItem('gth_jarvis_view') === 'command' ? 'command' : 'office' } catch { return 'office' } })
   const pickView = (v: 'office' | 'command') => { setView(v); try { localStorage.setItem('gth_jarvis_view', v) } catch { /* private mode */ } }
+  // The office in 3D when the device can draw it; 2D if it can't or runs slow
+  const [officeMode, setOfficeMode] = useState<'2d' | '3d'>(() => {
+    try { const m = localStorage.getItem('gth_office_mode'); if (m === '2d' || m === '3d') return m } catch { /* private mode */ }
+    try { const c = document.createElement('canvas'); return c.getContext('webgl2') || c.getContext('webgl') ? '3d' : '2d' } catch { return '2d' }
+  })
+  const pickOfficeMode = (m: '2d' | '3d') => { setOfficeMode(m); try { localStorage.setItem('gth_office_mode', m) } catch { /* private mode */ } }
   const [menu, setMenu] = useState(false)
   const [needsMic, setNeedsMic] = useState(false)
   const needsMicRef = useRef(false)
@@ -1150,7 +1157,21 @@ export default function Jarvis() {
         <section className="jv-centre">
           {view === 'office' ? (
             <div className="jv-office">
-              <Office
+              {officeMode === '3d' ? (
+                <Office3D
+                  team={(hud?.team || []).map(a => ({ id: a.id, name: a.name, role: a.role, count: a.count, headline: a.headline, score: a.growth?.score != null ? Math.round(a.growth.score) : null }))}
+                  now={clock}
+                  live={crewNow ? { id: crewNow.id, text: priv ? hideMoney(crewNow.headline) : crewNow.headline } : null}
+                  status={needsMic ? 'Tap me to turn on voice' : statusLabel}
+                  talking={talkingAbout}
+                  snowing={/snow/i.test(String(hud?.weather?.now?.sky || ''))}
+                  paused={!!agentOpen || view !== 'office'}
+                  onOpen={id => setAgentOpen(id)}
+                  onCore={() => { primeAudio(); if (needsMic) activateVoice(); else pushToTalk() }}
+                  onMode={pickOfficeMode}
+                  onSlow={() => pickOfficeMode('2d')}
+                />
+              ) : <Office
                 team={(hud?.team || []).map(a => ({ id: a.id, name: a.name, role: a.role, count: a.count, headline: a.headline, score: a.growth?.score != null ? Math.round(a.growth.score) : null }))}
                 now={clock}
                 live={crewNow ? { id: crewNow.id, text: priv ? hideMoney(crewNow.headline) : crewNow.headline } : null}
@@ -1159,7 +1180,8 @@ export default function Jarvis() {
                 talking={talkingAbout}
                 onOpen={id => setAgentOpen(id)}
                 onCore={() => { primeAudio(); if (needsMic) activateVoice(); else pushToTalk() }}
-              />
+                onMode={pickOfficeMode}
+              />}
             </div>
           ) : <>
           <div className="jv-reactor-wrap">
