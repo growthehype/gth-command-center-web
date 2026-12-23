@@ -1159,7 +1159,7 @@ export default function Jarvis() {
             <div className="jv-office">
               {officeMode === '3d' ? (
                 <Office3D
-                  team={(hud?.team || []).map(a => ({ id: a.id, name: a.name, role: a.role, count: a.count, headline: a.headline, score: a.growth?.score != null ? Math.round(a.growth.score) : null }))}
+                  team={(hud?.team || []).map(a => ({ id: a.id, name: a.name, role: a.role, count: a.count, headline: priv ? hideMoney(a.headline) : a.headline, score: a.growth?.score != null ? Math.round(a.growth.score) : null }))}
                   now={clock}
                   live={crewNow ? { id: crewNow.id, text: priv ? hideMoney(crewNow.headline) : crewNow.headline } : null}
                   status={needsMic ? 'Tap me to turn on voice' : statusLabel}

@@ -5517,3 +5517,52 @@ button.brf-goal:hover { border-color: var(--color-border-hard); }
   .o3-stage .of-mode { bottom: auto; top: 12px; left: auto; right: 12px; }
 }
 .of.is-3d .o3-stage { min-height: clamp(420px, calc(100dvh - 300px), 980px); }
+
+/* 3D office, luxe pass: HUD along the bottom, the team panel on the right */
+.of.is-3d .of-hud { inset: auto 22px 18px 22px; align-items: flex-end; }
+.of.is-3d .of-title { padding: 10px 14px; border-radius: 14px; background: rgba(8,7,6,.72); border: 1px solid rgba(255,255,255,.06); }
+.of-stats .of-stat { display: flex; flex-direction: column; align-items: flex-start; height: auto; padding: 4px 12px 4px 4px; margin-right: 6px; border-radius: 9px; background: none; color: inherit; border-right: 1px solid rgba(255,255,255,.07); transition: background .2s; }
+.of-stats .of-stat:hover, .of-stats .of-stat.is-on { background: rgba(201,166,107,.12); }
+.of-stats .of-stat.is-on b { color: #f0d7a2; }
+.of-stats .of-stat:nth-last-of-type(1) { border-right: 0; }
+.of-stats .of-play { height: 34px; padding: 0 16px; border-radius: 10px; font-size: 12px; font-weight: 700; letter-spacing: .02em; color: #1a1206; background: linear-gradient(180deg, #f3dcab, #c9a66b); }
+.o3-stage .of-mode { left: auto; right: 16px; bottom: auto; top: 16px; }
+.o3-teambtn { position: absolute; z-index: 3; top: 16px; right: 112px; height: 31px; padding: 0 14px; border-radius: 999px; border: 1px solid rgba(201,166,107,.5); background: rgba(8,7,6,.78); color: #f0d7a2; font-size: 11.5px; font-weight: 700; letter-spacing: .04em; }
+.o3-teambtn.is-on { background: rgba(201,166,107,.2); }
+.o3-panel { position: absolute; z-index: 3; top: 58px; right: 16px; bottom: 96px; width: min(360px, calc(100% - 32px)); display: flex; flex-direction: column; border: 1px solid rgba(255,255,255,.08); border-radius: 16px; background: #0a0908; box-shadow: 0 30px 80px rgba(0,0,0,.5); animation: of-pop .35s cubic-bezier(.22,1,.36,1) both; overflow: hidden; }
+.o3-tabs { display: flex; gap: 4px; padding: 10px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid rgba(255,255,255,.06); flex: none; }
+.o3-tabs::-webkit-scrollbar { display: none; }
+.o3-tabs button { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 999px; font-size: 11px; font-weight: 600; color: #9aa0a8; }
+.o3-tabs button em { font-style: normal; font-size: 10px; padding: 1px 6px; border-radius: 999px; background: rgba(255,255,255,.07); color: #d6d2ca; font-variant-numeric: tabular-nums; }
+.o3-tabs button.is-on { background: rgba(201,166,107,.16); color: #f0d7a2; }
+.o3-panel ul { flex: 1; overflow-y: auto; padding: 6px; scrollbar-width: thin; }
+.o3-panel li > button { width: 100%; display: flex; gap: 12px; align-items: flex-start; padding: 10px; border-radius: 12px; text-align: left; transition: background .2s; }
+.o3-panel li > button:hover { background: rgba(255,255,255,.04); }
+.o3-panel li > button > svg { flex: none; border-radius: 50%; box-shadow: 0 0 0 2px var(--ag); }
+.o3-row { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.o3-row-top { display: flex; align-items: center; gap: 7px; }
+.o3-row-top b { font-size: 13.5px; font-weight: 700; color: #f4efe6; }
+.o3-row-top i { width: 6px; height: 6px; border-radius: 50%; flex: none; }
+.o3-row-top em { font-style: normal; font-size: 11px; color: #c9cdd3; }
+.o3-row-role { font-size: 10.5px; color: #8b919b; letter-spacing: .02em; }
+.o3-row-now { font-size: 12px; line-height: 1.4; color: #dcd7ce; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.o3-empty { padding: 18px; color: #8b919b; font-size: 12px; }
+@media (max-width: 860px) {
+  .of.is-3d .of-hud { position: static; inset: auto; align-items: stretch; }
+  .of.is-3d .of-title { padding: 0; background: none; border: 0; }
+  .of-stats .of-stat:nth-of-type(4) { display: none; }
+  .o3-teambtn { top: 12px; right: 96px; }
+  .o3-panel { top: 52px; bottom: 12px; right: 12px; }
+}
+.o3-live { display: flex; align-items: center; gap: 8px; margin-top: 8px; max-width: 420px; padding: 6px 10px 6px 6px; border-radius: 999px; background: rgba(255,255,255,.04); border: 1px solid color-mix(in srgb, var(--ag) 45%, transparent); text-align: left; animation: of-pop .45s cubic-bezier(.22,1,.36,1) both; }
+.o3-live svg { flex: none; border-radius: 50%; }
+.o3-live b { flex: none; font-size: 10px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--ag); }
+.o3-live span { font-size: 12px; color: #e6e1d8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 860px) { .o3-live { max-width: 100%; } }
+@media (max-width: 860px) {
+  .jv-dock { z-index: 6; }
+  .of-stats { padding-left: 6px; gap: 0; }
+  .of-stats .of-stat { padding: 4px 8px 4px 4px; margin-right: 2px; }
+  .of-stats .of-play { padding: 0 10px; font-size: 11px; white-space: nowrap; }
+}
+.jv-main.is-office .jv-music-open { position: absolute; z-index: 4; right: 28px; bottom: 96px; margin: 0; }
