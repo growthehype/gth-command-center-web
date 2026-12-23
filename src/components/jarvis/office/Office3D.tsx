@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Maximize2, Minimize2 } from 'lucide-react'
 import AgentAvatar, { LOOKS, NICK, CREW_NAME, type AgentKey } from '../AgentAvatar'
 import { ORDER, plan, ACT_LABEL, SHORT, type Act } from './sim'
 import { IS_TOUCH_DEVICE } from '@/lib/device'
@@ -55,8 +56,15 @@ export default function Office3D({ team, now, live, status, talking, snowing, pa
   const day = t.toLocaleDateString('en-CA', { weekday: 'short' })
   void ORDER
 
+  // full screen: the office takes the whole display (Esc or the button again to come back)
+  const root = useRef<HTMLDivElement>(null)
+  const [full, setFull] = useState(false)
+  useEffect(() => { const on = () => setFull(document.fullscreenElement === root.current); document.addEventListener('fullscreenchange', on); return () => document.removeEventListener('fullscreenchange', on) }, [])
+  const canFull = typeof document !== 'undefined' && !!document.fullscreenEnabled
+  const toggleFull = () => { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else root.current?.requestFullscreen?.().catch(() => {}) }
+
   return (
-    <div className="of is-3d">
+    <div className={`of is-3d${full ? ' is-full' : ''}`} ref={root}>
       <div className="of-hud">
         <div className="of-title">
           <em><i className={demo != null ? 'is-play' : ''} />{demo != null ? 'Playing a day' : 'Live'}</em>
@@ -75,7 +83,7 @@ export default function Office3D({ team, now, live, status, talking, snowing, pa
       <div className="of-scroll o3-stage" ref={host}>
         <div className="o3-scrim" />
         {!ready && <div className="o3-loading"><i /><span>Opening the office</span></div>}
-        <div className="of-mode"><button className="is-on" type="button">3D</button><button type="button" onClick={() => onMode('2d')}>2D</button></div>
+        <div className="of-mode"><button className="is-on" type="button">3D</button><button type="button" onClick={() => onMode('2d')}>2D</button>{canFull && <button type="button" className="of-full" onClick={toggleFull} aria-label={full ? 'Exit full screen' : 'Full screen'} title={full ? 'Exit full screen' : 'Full screen'}>{full ? <Minimize2 size={13} /> : <Maximize2 size={13} />}</button>}</div>
         <button type="button" className={`o3-teambtn${panel ? ' is-on' : ''}`} onClick={() => setPanel(p => (p ? null : 'all'))}>{panel ? 'Close' : CREW_NAME}</button>
         {panel && (
           <aside className="o3-panel" aria-label="The team right now">

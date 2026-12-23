@@ -5566,3 +5566,11 @@ button.brf-goal:hover { border-color: var(--color-border-hard); }
   .of-stats .of-play { padding: 0 10px; font-size: 11px; white-space: nowrap; }
 }
 .jv-main.is-office .jv-music-open { position: absolute; z-index: 4; right: 28px; bottom: 96px; margin: 0; }
+
+/* 3D office: full screen button and full screen mode */
+.of-mode .of-full { display: inline-grid; place-items: center; min-width: 30px; padding: 0 8px; color: #c9cdd4; }
+.of-mode .of-full:hover { color: #fff; }
+.o3-teambtn { right: 148px; }
+.of.is-3d:fullscreen { width: 100vw; height: 100vh; background: #05070b; }
+.of.is-3d:fullscreen .o3-stage { height: 100vh; min-height: 100vh; border-radius: 0; }
+@media (max-width: 860px) { .o3-teambtn { right: 128px; } }

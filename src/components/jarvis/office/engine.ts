@@ -93,7 +93,7 @@ function calacatta(rep: [number, number] = [2, 2]) {
 function rugTex(accent: string, round = false) {
   const [c, g] = canvas(512, 512)
   const base = new THREE.Color(accent).lerp(new THREE.Color('#1a1714'), 0.78).getStyle(), line = new THREE.Color(accent).lerp(new THREE.Color('#e9dcc4'), 0.35).getStyle()
-  if (round) { g.fillStyle = '#e8e3da'; g.beginPath(); g.arc(256, 256, 254, 0, 7); g.fill(); g.strokeStyle = '#c9a66b'; g.lineWidth = 10; g.beginPath(); g.arc(256, 256, 226, 0, 7); g.stroke(); g.lineWidth = 2; for (let r = 60; r < 210; r += 30) { g.strokeStyle = `rgba(40,38,36,${0.1 + (r % 60 ? 0.04 : 0.1)})`; g.beginPath(); g.arc(256, 256, r, 0, 7); g.stroke() } return tex(c) }
+  if (round) { g.fillStyle = '#d6cfc3'; g.beginPath(); g.arc(256, 256, 254, 0, 7); g.fill(); g.strokeStyle = '#c9a66b'; g.lineWidth = 10; g.beginPath(); g.arc(256, 256, 226, 0, 7); g.stroke(); g.lineWidth = 2; for (let r = 60; r < 210; r += 30) { g.strokeStyle = `rgba(40,38,36,${0.1 + (r % 60 ? 0.04 : 0.1)})`; g.beginPath(); g.arc(256, 256, r, 0, 7); g.stroke() } return tex(c) }
   g.fillStyle = base; g.fillRect(0, 0, 512, 512)
   g.strokeStyle = line; g.lineWidth = 6; g.strokeRect(22, 22, 468, 468); g.lineWidth = 2; g.strokeRect(40, 40, 432, 432)
   g.globalAlpha = 0.35; g.lineWidth = 1.5
@@ -326,18 +326,45 @@ export class OfficeEngine {
     this.camera.aspect = w / h
     // frame the room so it fills the stage: straight on from the open side on wide screens,
     // from the far end on tall phone screens (the long row of offices runs up the screen)
-    const vf = THREE.MathUtils.degToRad(this.camera.fov / 2), hf = Math.atan(Math.tan(vf) * this.camera.aspect)
     const tall = this.camera.aspect < 1
-    const dist = tall ? Math.max(9.2 / Math.tan(hf), 11 / Math.tan(vf)) : Math.max(11.5 / Math.tan(hf), 8.0 / Math.tan(vf))
-    const theta = THREE.MathUtils.degToRad(tall ? 22 : 90), phi = THREE.MathUtils.degToRad(tall ? 44 : 50)
-    const t = this.controls.target
-    this.camera.position.set(t.x + dist * Math.sin(phi) * Math.cos(theta), t.y + dist * Math.cos(phi), t.z + dist * Math.sin(phi) * Math.sin(theta))
+    const { dist, pos, target } = this.fit(tall)
+    const t = this.controls.target; t.copy(target)
+    this.camera.position.copy(pos)
     this.camDist = dist; if (this.scene.fog instanceof THREE.Fog) { this.scene.fog.near = dist + 12; this.scene.fog.far = dist + 120 }
     this.controls.minDistance = dist * 0.45; this.controls.maxDistance = dist * 1.25
     this.controls.minPolarAngle = THREE.MathUtils.degToRad(30); this.controls.maxPolarAngle = THREE.MathUtils.degToRad(66)
     const az = Math.atan2(this.camera.position.x - t.x, this.camera.position.z - t.z)
     this.controls.minAzimuthAngle = az - 0.6; this.controls.maxAzimuthAngle = az + 0.6
     this.camera.updateProjectionMatrix(); this.controls.update()
+  }
+  // the room fills the stage: for each camera height try the tightest framing that still shows every
+  // corner of the floor and walls, and keep the angle that fills the most of the screen
+  private fit(tall: boolean) {
+    const tf = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)), ta = tf * this.camera.aspect
+    const pts: THREE.Vector3[] = []; for (const x of [0, W]) for (const y of [0, D]) for (const z of [0, WALL]) pts.push(V(x, y, z))
+    const centre = V(W / 2, D / 2, WALL * 0.3), theta = THREE.MathUtils.degToRad(tall ? 22 : 90)
+    let best = { score: -1, dist: 30, pos: new THREE.Vector3(), target: centre.clone() }
+    const [p0, p1] = tall ? [36, 54] : [34, 56]
+    for (let deg = p0; deg <= p1; deg += 1) {
+      const phi = THREE.MathUtils.degToRad(deg)
+      const back = new THREE.Vector3(Math.sin(phi) * Math.cos(theta), Math.cos(phi), Math.sin(phi) * Math.sin(theta)), fwd = back.clone().negate()
+      const right = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0)).normalize(), up = new THREE.Vector3().crossVectors(right, fwd)
+      let cam = centre.clone()
+      const box = (c: THREE.Vector3) => { let x0 = 9, x1 = -9, y0 = 9, y1 = -9, behind = false; for (const p of pts) { const d = p.clone().sub(c), z = d.dot(fwd); if (z < 0.5) behind = true; const sx = d.dot(right) / (z * ta), sy = d.dot(up) / (z * tf); x0 = Math.min(x0, sx); x1 = Math.max(x1, sx); y0 = Math.min(y0, sy); y1 = Math.max(y1, sy) } return { x0, x1, y0, y1, behind } }
+      let side = new THREE.Vector3()
+      for (let it = 0; it < 4; it++) {
+        // pull in or out until the widest side just touches the frame, then centre the room
+        let lo = 4, hi = 90
+        for (let k = 0; k < 28; k++) { const m = (lo + hi) / 2, b = box(centre.clone().addScaledVector(back, m).add(side)); if (b.behind || Math.max((b.x1 - b.x0) / 2, (b.y1 - b.y0) / 2) > 0.985) lo = m; else hi = m }
+        cam = centre.clone().addScaledVector(back, hi).add(side)
+        const b = box(cam), z = centre.clone().sub(cam).dot(fwd)
+        side.addScaledVector(right, ((b.x0 + b.x1) / 2) * z * ta).addScaledVector(up, ((b.y0 + b.y1) / 2) * z * tf)
+      }
+      cam = centre.clone().addScaledVector(back, centre.clone().sub(cam).dot(fwd)).add(side)
+      const b = box(cam), score = ((b.x1 - b.x0) / 2) * ((b.y1 - b.y0) / 2) - Math.abs(deg - (tall ? 44 : 48)) * 0.004
+      if (score > best.score) { const z = centre.clone().sub(cam).dot(fwd); best = { score, dist: z, pos: cam.clone(), target: cam.clone().addScaledVector(fwd, z) } }
+    }
+    return best
   }
   private onVis = () => { this.last = performance.now() }
   private onDown = (e: PointerEvent) => { this.down = { x: e.clientX, y: e.clientY } }
@@ -624,18 +651,18 @@ export class OfficeEngine {
     const base = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.88, 0.12, 48), marble); base.position.copy(at(0.06)); core.add(base)
     const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.64, 0.38, 48), this.std('#15181e', 0.22, 0.9)); ped.position.copy(at(0.31)); core.add(ped)
     const brassRing = new THREE.Mesh(new THREE.TorusGeometry(0.61, 0.02, 10, 64), brass); brassRing.rotation.x = Math.PI / 2; brassRing.position.copy(at(0.5)); core.add(brassRing)
-    const topDisc = new THREE.Mesh(new THREE.CircleGeometry(0.44, 48), this.glow('#7cc0ff', 1.6)); topDisc.rotation.x = -Math.PI / 2; topDisc.position.copy(at(0.505)); core.add(topDisc)
-    const column = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.42, WALL - 0.7, 48, 1, true), new THREE.MeshBasicMaterial({ map: vertical([[0, 'rgba(124,192,255,0)'], [0.75, 'rgba(124,192,255,0.1)'], [1, 'rgba(124,192,255,0.28)']]), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }))
+    const topDisc = new THREE.Mesh(new THREE.CircleGeometry(0.44, 48), this.glow('#7cc0ff', 0.7)); topDisc.rotation.x = -Math.PI / 2; topDisc.position.copy(at(0.505)); core.add(topDisc)
+    const column = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.42, WALL - 0.7, 48, 1, true), new THREE.MeshBasicMaterial({ map: vertical([[0, 'rgba(124,192,255,0)'], [0.75, 'rgba(124,192,255,0.04)'], [1, 'rgba(124,192,255,0.1)']]), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }))
     column.position.copy(at(0.5 + (WALL - 0.7) / 2)); core.add(column)
     ;[[0.95, 1.35, 0.01, 0.18], [0.7, 1.9, 0.008, -0.25], [0.45, 2.4, 0.009, 0.1], [0.55, 0.95, 0.007, 0]].forEach(([r, z, tube, tilt], i) => {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(r, tube, 8, 96, i === 0 ? Math.PI * 1.6 : Math.PI * 2), this.glow(i === 1 ? '#d6ecff' : '#6fb6ff', 2.6)); ring.rotation.x = Math.PI / 2 + tilt; ring.position.copy(at(z)); core.add(ring); this.anim.rings.push(ring)
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(r, tube, 8, 96, i === 0 ? Math.PI * 1.6 : Math.PI * 2), this.glow(i === 1 ? '#d6ecff' : '#6fb6ff', 1.05)); ring.rotation.x = Math.PI / 2 + tilt; ring.position.copy(at(z)); core.add(ring); this.anim.rings.push(ring)
     })
-    for (let i = 0; i < 4; i++) { const dot = new THREE.Mesh(new THREE.SphereGeometry(i % 2 ? 0.028 : 0.04, 10, 8), this.glow(i % 2 ? '#ffffff' : '#9fd0ff', 3.5)); core.add(dot); this.anim.dots.push(dot) }
-    const logo = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.logoTex(), color: new THREE.Color('#d9ecff').multiplyScalar(1.4), transparent: true, toneMapped: false, depthWrite: false }))
+    for (let i = 0; i < 4; i++) { const dot = new THREE.Mesh(new THREE.SphereGeometry(i % 2 ? 0.028 : 0.04, 10, 8), this.glow(i % 2 ? '#ffffff' : '#9fd0ff', 1.3)); core.add(dot); this.anim.dots.push(dot) }
+    const logo = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.logoTex(), color: new THREE.Color('#d9ecff').multiplyScalar(0.85), transparent: true, toneMapped: false, depthWrite: false }))
     logo.scale.set(0.6, 0.6, 1); logo.position.copy(at(1.65)); core.add(logo)
-    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: radial('rgba(110,180,255,0.8)'), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, opacity: 0.26 })); halo.scale.set(2.0, 2.0, 1); halo.position.copy(at(1.65)); core.add(halo); this.anim.halo = halo
-    const light = new THREE.PointLight('#6fb6ff', 4, 7, 1.6); light.position.copy(at(1.6)); core.add(light); this.anim.coreLight = light
-    const corePool = new THREE.MeshBasicMaterial({ map: radial('rgba(90,170,255,0.9)'), transparent: true, opacity: 0.12, blending: THREE.AdditiveBlending, depthWrite: false })
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: radial('rgba(110,180,255,0.8)'), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, opacity: 0.09 })); halo.scale.set(1.6, 1.6, 1); halo.position.copy(at(1.65)); core.add(halo); this.anim.halo = halo
+    const light = new THREE.PointLight('#6fb6ff', 1.2, 5, 1.8); light.position.copy(at(1.6)); core.add(light); this.anim.coreLight = light
+    const corePool = new THREE.MeshBasicMaterial({ map: radial('rgba(90,170,255,0.9)'), transparent: true, opacity: 0.05, blending: THREE.AdditiveBlending, depthWrite: false })
     const cp = new THREE.Mesh(new THREE.PlaneGeometry(5, 5), corePool); cp.rotation.x = -Math.PI / 2; cp.position.copy(at(0.015)); cp.renderOrder = 2; core.add(cp)
     const coreHit = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 3, 12), new THREE.MeshBasicMaterial({ visible: false })); coreHit.position.copy(at(1.5)); coreHit.userData.hit = 'core'; core.add(coreHit); this.hits.push(coreHit)
 
@@ -965,7 +992,7 @@ export class OfficeEngine {
     const a = ((hour - 6) / 12) * Math.PI
     sun.position.copy(V(-12 - Math.cos(a) * 14, -22, 8 + Math.sin(Math.max(0, a)) * 26))
     this.dyn.hemi.intensity = 0.4 + day * 0.3
-    if (this.dyn.fill) this.dyn.fill.intensity = 6 + (1 - day) * 22
+    if (this.dyn.fill) this.dyn.fill.intensity = 4 + (1 - day) * 7
     this.dyn.lamps.forEach(m => m.color.set(new THREE.Color('#ffd59a').multiplyScalar(0.6 + (1 - day) * 2.2)))
     this.renderer.toneMappingExposure = 1.0 + (1 - day) * 0.15
     if (this.bloom) this.bloom.strength = 0.28 + (1 - day) * 0.22
@@ -1001,12 +1028,12 @@ export class OfficeEngine {
         t.el.innerHTML = `<i style="background:${dot}"></i><b>${m.name}</b><em>${m.count || ''}</em><span>${NICK[id]} · ${lbl}</span>${m.score != null ? `<u><s style="width:${Math.max(4, Math.min(100, m.score))}%"></s></u>` : ''}`
       }
     }
-    const cafe = this.tag('cafe', V(0.05, 10.6, WALL + 0.95), 'o3-tag is-place')
+    const cafe = this.tag('cafe', V(2.4, 7.4, WALL + 0.5), 'o3-tag is-place')
     const onBreak = [...this.plans.values()].filter(p => p.act === 'lunch' || p.act === 'coffee').length
     const ck = `c${onBreak}${this.anim.chef?.root.visible}`; if (cafe.key !== ck) { cafe.key = ck; cafe.el.innerHTML = `<i style="background:${onBreak ? '#f5c451' : '#5b6270'}"></i><b>Chef's kitchen</b><span>${onBreak ? `${onBreak} at the table` : this.anim.chef?.root.visible ? 'Private chef in · lunch 11:55' : 'Espresso bar · open'}</span>` }
     const core = this.tag('core', V(HOLO[0], HOLO[1], WALL + 0.55), 'o3-tag is-core', () => this.o.onCore())
     const st = this.state.status || 'Standing by'; if (core.key !== st) { core.key = st; core.el.innerHTML = `<i></i><b>Jarvis</b><span>${JARVIS_NICK} · ${st.replace(/</g, '&lt;')}</span>` }
-    const board = this.tag('board', V(W - 0.2, 8.2, 3.3), 'o3-tag is-place')
+    const board = this.tag('board', V(22.0, 8.3, 3.4), 'o3-tag is-place')
     const inMeet = [...this.plans.values()].filter(p => p.act === 'meet').length
     const bk = `b${inMeet}`; if (board.key !== bk) { board.key = bk; board.el.innerHTML = `<i style="background:${inMeet ? '#7cc0ff' : '#5b6270'}"></i><b>Boardroom</b><span>${inMeet ? `In session · ${inMeet}` : 'Client review 3:30'}</span>` }
     // the live line: their latest real work, over their head (or their office when they're out)
@@ -1074,8 +1101,8 @@ export class OfficeEngine {
     const pace = speaking ? 2.2 : listening ? 1.7 : thinking ? 3 : 1
     this.anim.rings.forEach((r, i) => { r.rotation.z += dt * (i % 2 ? -0.5 : 0.35) * pace })
     this.anim.dots.forEach((d, i) => { const r = [1.0, 0.72, 1.0, 0.45][i], z = [1.35, 1.9, 1.35, 2.45][i], a = t * [0.9, -1.3, 0.6, 1.7][i] * pace + i * 1.7; d.position.set(Math.cos(a) * r, z + Math.sin(a * 2) * 0.03, Math.sin(a) * r) })
-    if (this.anim.halo) { const k = speaking ? 2.5 + Math.sin(t * 9) * 0.35 : listening ? 2.7 : 2.3 + Math.sin(t * 1.4) * 0.12; this.anim.halo.scale.set(k, k, 1) }
-    if (this.anim.coreLight) this.anim.coreLight.intensity = (speaking ? 9 : listening ? 8 : 5.5) + Math.sin(t * 2) * 0.6
+    if (this.anim.halo) { const k = speaking ? 1.9 + Math.sin(t * 9) * 0.25 : listening ? 2.0 : 1.6 + Math.sin(t * 1.4) * 0.08; this.anim.halo.scale.set(k, k, 1) }
+    if (this.anim.coreLight) this.anim.coreLight.intensity = (speaking ? 3 : listening ? 2.6 : 1.2) + Math.sin(t * 2) * 0.2
     this.anim.leds.forEach((m, i) => { m.visible = Math.sin(t * (2 + i * 0.7) + i) > -0.3 })
     // light pools follow whoever is at their desk
     for (const p of this.dyn.pools) {
@@ -1097,7 +1124,7 @@ export class OfficeEngine {
     }
     // the waterfall, the fire, the twinkling lights
     this.anim.water?.forEach((w, i) => { w.offset.y += dt * (i ? 0.75 : 0.5) })
-    if (this.anim.fire) { const fl = 0.85 + Math.sin(t * 7.3) * 0.08 + Math.sin(t * 13.1) * 0.06; this.anim.fire.tex.offset.x += dt * 0.05; this.anim.fire.mats.forEach((m, i) => { m.opacity = i ? 0.6 + Math.sin(t * 5 + 1) * 0.15 : fl }); if (this.anim.fire.light) this.anim.fire.light.intensity = 1.6 * fl + this.dark * 2; this.anim.fire.pool.opacity = (0.12 + this.dark * 0.3) * fl }
+    if (this.anim.fire) { const fl = 0.85 + Math.sin(t * 7.3) * 0.08 + Math.sin(t * 13.1) * 0.06; this.anim.fire.tex.offset.x += dt * 0.05; this.anim.fire.mats.forEach((m, i) => { m.opacity = i ? 0.6 + Math.sin(t * 5 + 1) * 0.15 : fl }); if (this.anim.fire.light) this.anim.fire.light.intensity = 1.4 * fl + this.dark * 0.8; this.anim.fire.pool.opacity = (0.08 + this.dark * 0.12) * fl }
     this.anim.twinkle.forEach((m, i) => { const k = 2.2 + Math.sin(t * (1.3 + (i % 2) * 0.9) + i) * 1.1; m.color.set(i % 2 ? '#fff2d6' : '#ffd59a').multiplyScalar(k) })
     // the chef works service on weekdays
     if (this.anim.chef) {
