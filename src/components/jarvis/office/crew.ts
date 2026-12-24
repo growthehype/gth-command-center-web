@@ -11,7 +11,7 @@ export const CREW: Record<AgentKey | 'reception' | 'chef', Fig> = {
   nia: { skin: '#6b4430', hair: '#120d0b', hairStyle: 'flattop', wear: 'bomber', jacket: '#1f3a30', sleeves: '#e4dccb', top: '#17181b', neck: 'crew', trouser: '#24262b', shoe: '#f1eee8', shoes: 'sneaker', rolled: true, beard: 'full', glasses: 'shades', chain: true },
   kenji: { skin: '#e8c29b', hair: '#121214', hairStyle: 'swept', wear: 'overshirt', jacket: '#3c5573', top: '#141518', neck: 'crew', trouser: '#1d1f24', shoe: '#17181b', shoes: 'sneaker', rolled: true, moustache: true, glasses: 'square', headphones: true },
   zara: { skin: '#d3a07a', hair: '#5b4532', hairStyle: 'swept', wear: 'overshirt', jacket: '#3a4c63', fur: '#e4d8c2', top: '#efebe3', neck: 'crew', trouser: '#1c1e24', shoe: '#5a3822', shoes: 'boot', beard: 'stubble', moustache: true, scarf: '#8c3a24', hat: { kind: 'western', color: '#7d5c3e', band: '#2c1d13' } },
-  iris: { skin: '#dfae8b', hair: '#a3a7af', hairStyle: 'side', woman: true, jacket: '#6d7178', top: '#141518', neck: 'knit', trouser: '#17181b', shoe: '#f1eee8', shoes: 'sneaker', glasses: 'round' },
+  iris: { skin: '#f2caac', hair: '#b99262', hairStyle: 'waves', woman: true, glam: true, eyes: '#4f7f94', jacket: '#ece5da', top: '#141416', neck: 'scoop', trouser: '#ece5da', shoe: '#141416', shoes: 'boot', belt: true, hoops: true, chain: true },
   reception: { skin: '#dcae93', hair: '#2f1d14', hairStyle: 'bun', woman: true, wear: 'knit', jacket: '#2a2c31', top: '#efebe3', neck: 'crew', trouser: '#1b1c20', shoe: '#f1eee8', shoes: 'sneaker', hoops: true },
   chef: { skin: '#c58b66', hair: '#21160f', hairStyle: 'fade', jacket: '#efece6', top: '#efece6', neck: 'shell', trouser: '#1c1e23', shoe: '#101114', moustache: true, chef: true },
 }

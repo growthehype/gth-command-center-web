@@ -6,10 +6,10 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
  * hair and beards that follow the skull with a clean edge. Creative agency, not boardroom (Omar, Dec 23, 2026):
  * chore jackets, denim, knits, good beards, sneakers. Professional, but cool.
  */
-export type HairStyle = 'side' | 'fade' | 'swept' | 'bun' | 'long' | 'bob' | 'afro' | 'flattop' | 'mane' | 'hijab'
+export type HairStyle = 'side' | 'fade' | 'swept' | 'bun' | 'long' | 'bob' | 'afro' | 'flattop' | 'mane' | 'waves' | 'hijab'
 export type Fig = {
-  skin: string; hair: string; hairStyle: HairStyle; woman?: boolean
-  jacket: string; top: string; neck: 'shirt' | 'knit' | 'crew' | 'shell' | 'tie'; trouser: string; shoe: string
+  skin: string; hair: string; hairStyle: HairStyle; woman?: boolean; glam?: boolean
+  jacket: string; top: string; belt?: boolean; eyes?: string; neck: 'scoop' | 'shirt' | 'knit' | 'crew' | 'shell' | 'tie'; trouser: string; shoe: string
   beard?: 'full' | 'short' | 'stubble'; moustache?: boolean; glasses?: 'round' | 'square' | 'shades' | 'tinted'; earrings?: boolean; square?: string; tie?: string; vest?: string
   /** blazer (default), overshirt worn open, zip bomber, or a crewneck knit */
   wear?: 'blazer' | 'overshirt' | 'bomber' | 'biker' | 'knit'
@@ -68,8 +68,8 @@ function loft(rings: Ring[], seg: number, rows: number, crease = 0, sq = 1) {
 const RX = 0.1, RY = 0.136, RZ = 0.115
 /** A point on the head for a direction. Narrower at the jaw, a soft chin, brow, nose and eye sockets. */
 function headAt(nx: number, ny: number, nz: number, w: number): P3 {
-  let x = nx * RX, z = nz * RZ; const y = ny * RY, dn = ss(0.05, 1, -ny), fr = cl(nz * 1.6)
-  x *= 1 - (w ? 0.3 : 0.19) * Math.pow(dn, 1.7); x *= 1 + 0.035 * ga(ny - 0.35, 0.35)
+  let x = nx * RX, z = nz * RZ; const y = ny * RY * (w === 2 && ny < 0 ? 0.93 : 1), dn = ss(0.05, 1, -ny), fr = cl(nz * 1.6)
+  x *= 1 - (w === 2 ? 0.36 : w ? 0.3 : 0.19) * Math.pow(dn, w === 2 ? 1.5 : 1.7); if (w === 2) x *= 1 + 0.03 * ga(ny + 0.2, 0.22); x *= 1 + 0.035 * ga(ny - 0.35, 0.35)
   if (nz < 0) z *= 1 + 0.1 * ga(ny - 0.25, 0.45) - 0.36 * dn
   z += fr * (0.013 * ga(y + 0.122, 0.022) * ga(x, 0.03) - 0.004 * ga(y + 0.094, 0.01) * ga(x, 0.03))
   z -= fr * 0.0075 * ga(y - 0.006, 0.016) * ga(Math.abs(x) - 0.037, 0.019)
@@ -77,7 +77,7 @@ function headAt(nx: number, ny: number, nz: number, w: number): P3 {
   z += fr * 0.0035 * ga(y + 0.03, 0.022) * ga(Math.abs(x) - 0.052, 0.018)
   // nose
   const np = ss(0.026, -0.024, y) * ss(-0.046, -0.031, y)
-  z += fr * ((w ? 0.02 : 0.024) * np * ga(x, mix(0.0066, 0.0098, ss(0.01, -0.03, y))) + 0.007 * ga(y + 0.03, 0.0085) * ga(Math.abs(x) - 0.0115, 0.0055))
+  z += w === 2 ? fr * (0.0135 * np * ga(x, mix(0.0052, 0.0072, ss(0.01, -0.03, y))) + 0.003 * ga(y + 0.026, 0.008) * ga(x, 0.0085) + 0.0028 * ga(y + 0.031, 0.007) * ga(Math.abs(x) - 0.0095, 0.0048)) : fr * ((w ? 0.02 : 0.024) * np * ga(x, mix(0.0066, 0.0098, ss(0.01, -0.03, y))) + 0.007 * ga(y + 0.03, 0.0085) * ga(Math.abs(x) - 0.0115, 0.0055))
   // lips sit on a slight rise
   z += fr * 0.004 * ga(y + 0.066, 0.014) * ga(x, 0.024)
   return [x, y, z]
@@ -109,12 +109,12 @@ function stroke(pts: [number, number][], w: number, h: number, d: number, out: n
 }
 
 export function buildFigure(f: Fig, std: Std, touch = false, detail = touch ? 0.45 : 0.8): Parts {
-  const w = f.woman ? 1 : 0, q = detail, n = (v: number) => Math.max(6, Math.round(v * q))
+  const w = f.glam ? 2 : f.woman ? 1 : 0, q = detail, n = (v: number) => Math.max(6, Math.round(v * q))
   const root = new THREE.Group(), inner = new THREE.Group(); root.add(inner)
   // everything of one material in one joint becomes one mesh
   const bags = new Map<THREE.Object3D, Map<THREE.Material, THREE.BufferGeometry[]>>()
   const add = (par: THREE.Object3D, g: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0, rot?: P3, sc?: P3) => {
-    for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k)
+    for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal' && !(k === 'color' && m.vertexColors)) g.deleteAttribute(k)
     const o = new THREE.Object3D(); o.position.set(x, y, z); if (rot) o.rotation.set(...rot); if (sc) o.scale.set(...sc); o.updateMatrix(); g.applyMatrix4(o.matrix)
     const b = bags.get(par) || new Map(); bags.set(par, b); const l = b.get(m) || []; b.set(m, l); l.push(g)
   }
@@ -127,8 +127,8 @@ export function buildFigure(f: Fig, std: Std, touch = false, detail = touch ? 0.
   const S = w ? 0.91 : 1, wear = f.wear || 'blazer', short = !f.chef && (wear === 'bomber' || wear === 'biker' || wear === 'knit'), zipped = wear === 'bomber' || wear === 'biker', boxy = wear === 'blazer' || f.chef ? 0 : wear === 'knit' ? 0.006 : 0.008
   const rib = std(tone(f.jacket, 0.82), 0.92), hem = f.chef ? 0.8 : short ? 0.862 : wear === 'overshirt' ? 0.83 : 0.79
   const torso: Ring[] = [
-    { y: hem, rx: short ? 0.162 : 0.17, rz: short ? 0.12 : 0.116 }, { y: short ? 0.915 : 0.9, rx: short ? 0.176 : 0.168, rz: short ? 0.13 : 0.118 }, { y: 1.06, rx: (w ? 0.13 : 0.15) + boxy * (w ? 2.4 : 1.6), rz: (w ? 0.092 : 0.104) + boxy },
-    { y: 1.2, rx: (w ? 0.142 : 0.164) + boxy, rz: w ? 0.105 : 0.114, z: 0.002 }, { y: 1.31, rx: 0.183 * S, rz: 0.12, z: 0.003 }, { y: 1.39, rx: 0.2 * S, rz: 0.11, z: -0.002 },
+    { y: hem, rx: short ? 0.162 : 0.17, rz: short ? 0.12 : 0.116 }, { y: short ? 0.915 : 0.9, rx: short ? 0.176 : 0.168, rz: short ? 0.13 : 0.118 }, { y: 1.06, rx: (w === 2 ? 0.115 : w ? 0.13 : 0.15) + boxy * (w ? 2.4 : 1.6), rz: (w ? 0.092 : 0.104) + boxy },
+    { y: 1.2, rx: (w === 2 ? 0.137 : w ? 0.142 : 0.164) + boxy, rz: w === 2 ? 0.108 : w ? 0.105 : 0.114, z: 0.002 }, { y: 1.31, rx: 0.183 * S, rz: 0.12, z: 0.003 }, { y: 1.39, rx: 0.2 * S, rz: 0.11, z: -0.002 },
     { y: 1.437, rx: 0.194 * S, rz: 0.092, z: -0.007 }, { y: 1.476, rx: 0.13 * S, rz: 0.07, z: -0.012 }, { y: 1.506, rx: 0.068, rz: 0.056, z: -0.01 }, { y: 1.512, rx: 0.05, rz: 0.045, z: -0.008 },
   ]
   const SQ = 0.9, front = (x: number, y: number) => { const s = at(torso, y), k = cl(Math.pow(Math.min(0.999, Math.abs(x) / s.rx), 1 / SQ)); return s.z + s.rz * Math.pow(Math.sqrt(1 - k * k), SQ) }
@@ -170,7 +170,8 @@ export function buildFigure(f: Fig, std: Std, touch = false, detail = touch ? 0.
     }
   } else if (!f.chef) {
     // what's under the blazer
-    add(inner, patch(yb, 1.505, y => -V(y) - 0.0012, y => V(y) + 0.0012, 0.0022, 1, 26, 10, false), f.neck === 'tie' || f.neck === 'shirt' ? std(tone(f.top, 0.93), 0.82) : top)
+    if (f.neck === 'scoop') add(inner, patch(1.352, 1.505, y => -V(y) - 0.0012, y => V(y) + 0.0012, 0.0014, 1, 14, 10, false), skin)
+    add(inner, patch(yb, f.neck === 'scoop' ? 1.362 : 1.505, y => -V(y) - 0.0012, y => V(y) + 0.0012, 0.0022, 1, 26, 10, false), f.neck === 'tie' || f.neck === 'shirt' ? std(tone(f.top, 0.93), 0.82) : top)
     const L = curve([[yb - 0.005, 0.004], [yb + 0.06, 0.02], [1.375, w ? 0.036 : 0.043], [1.392, w ? 0.04 : 0.047]]), K = curve([[1.386, 0.012], [1.402, 0.03], [1.45, 0.03], [1.5, 0.024]])
     ;[-1, 1].forEach(sd => {
       add(inner, patch(yb - 0.004, 1.39, y => Math.max(0, V(y) - 0.002), y => V(y) + L(y), 0.0085, sd, 26, 9), lap)
@@ -179,7 +180,7 @@ export function buildFigure(f: Fig, std: Std, touch = false, detail = touch ? 0.
     })
     const fr = curve([[0.79, 0.009], [0.9, 0.0035], [yb, 0.0015]])
     add(inner, patch(0.795, yb, y => -fr(y) * 0.2 - 0.001, y => fr(y) - 0.0002 + 0.001, 0.0016, 1, 18, 2, false), seam)
-    ;[yb - 0.012, yb - 0.1].forEach(y => add(inner, new THREE.CylinderGeometry(0.0085, 0.0085, 0.004, n(16)), button, -0.006, y, front(0.006, y) + 0.003, [Math.PI / 2, 0, 0]))
+    ;(f.belt ? [yb - 0.012] : [yb - 0.012, yb - 0.1]).forEach(y => add(inner, new THREE.CylinderGeometry(0.0085, 0.0085, 0.004, n(16)), button, -0.006, y, front(0.006, y) + 0.003, [Math.PI / 2, 0, 0]))
     add(inner, patch(1.322, 1.334, () => 0.082, () => 0.128, 0.0045, 1, 4, 8), lap)
     if (f.square) add(inner, patch(1.332, 1.35, () => 0.085, () => 0.125, 0.0038, 1, 6, 8), std(f.square, 0.8))
     if (f.vest) {
@@ -187,6 +188,11 @@ export function buildFigure(f: Fig, std: Std, touch = false, detail = touch ? 0.
       const vc = std(f.vest, 0.86), vb = std(tone(f.vest, 0.45), 0.45), open = (y: number) => Math.max(0.0004, (y - 1.245) * 0.3)
       ;[-1, 1].forEach(sd => add(inner, patch(yb + 0.004, 1.43, y => Math.min(open(y), V(y)), y => V(y) + 0.0012, 0.0074, sd, 26, 8), vc))
       ;[1.2, 1.236].forEach(y => add(inner, new THREE.SphereGeometry(0.0052, n(12), n(8)), vb, 0, y, front(0, y) + 0.0082, undefined, [1, 1, 0.5]))
+    }
+    if (f.belt) {
+      const bt = [1.034, 1.066].map(y => { const t = at(torso, y); return { y, rx: t.rx + 0.0045, rz: t.rz + 0.0045, z: t.z } }), gold = std('#caa56a', 0.3, 1)
+      add(inner, loft([{ ...bt[0], rx: bt[0].rx - 0.006, rz: bt[0].rz - 0.006 }, ...bt, { ...bt[1], rx: bt[1].rx - 0.006, rz: bt[1].rz - 0.006 }], n(48), n(8), 0, SQ), std('#121113', 0.45))
+      add(inner, new THREE.TorusGeometry(0.0165, 0.003, 8, n(30)), gold, 0, 1.05, front(0, 1.05) + 0.0075)
     }
   } else {
     // chef's whites: a crossed front and two rows of buttons
@@ -225,6 +231,7 @@ export function buildFigure(f: Fig, std: Std, touch = false, detail = touch ? 0.
   }
   else if (f.neck === 'knit') band(0.032, top)
   else if (f.neck === 'crew') tee()
+  else if (f.neck === 'scoop') { /* bare neckline, just jewellery */ }
   else if (f.neck === 'shell') add(inner, grid(n(12), n(12), (r, c) => { const u = c * 2 - 1, y = mix(1.422 + 0.03 * u * u, 1.519, r), x = u * mix(0.052, 0.03, ss(0.55, 1, r)); return [x, y, front(x, Math.min(y, 1.503)) + 0.0034] }, false, true), skin)
   else {
     band(f.neck === 'tie' ? 0.018 : 0.012, top, 0.056)
@@ -248,7 +255,7 @@ export function buildFigure(f: Fig, std: Std, touch = false, detail = touch ? 0.
     const hip = group(inner, x, 0.93, 0)
     add(hip, loft([{ y: -0.49, rx: 0.012, rz: 0.014 }, { y: -0.478, rx: 0.036, rz: 0.04 }, { y: -0.44, rx: 0.054, rz: 0.059 }, { y: -0.24, rx: w ? 0.065 : 0.069, rz: 0.074 }, { y: -0.12, rx: 0.069, rz: 0.07 }, { y: -0.03, rx: 0.07, rz: 0.074 }, { y: 0.02, rx: 0.06, rz: 0.064 }], n(24), n(22), 0.045), trouser)
     const knee = group(hip, 0, -0.44, 0)
-    add(knee, loft([{ y: -0.425, rx: 0.046, rz: 0.056, z: 0.004 }, { y: -0.41, rx: 0.049, rz: 0.058, z: 0.003 }, { y: -0.2, rx: w ? 0.045 : 0.05, rz: 0.057, z: -0.004 }, { y: 0, rx: 0.053, rz: 0.058 }, { y: 0.035, rx: 0.036, rz: 0.04 }, { y: 0.048, rx: 0.01, rz: 0.012 }], n(24), n(20), 0.045), trouser)
+    add(knee, loft([...(w === 2 ? [{ y: -0.45, rx: 0.062, rz: 0.076, z: 0.006 }, { y: -0.435, rx: 0.065, rz: 0.079, z: 0.005 }, { y: -0.2, rx: 0.056, rz: 0.067, z: -0.002 }] : [{ y: -0.425, rx: 0.046, rz: 0.056, z: 0.004 }, { y: -0.41, rx: 0.049, rz: 0.058, z: 0.003 }, { y: -0.2, rx: w ? 0.045 : 0.05, rz: 0.057, z: -0.004 }]), { y: 0, rx: 0.053, rz: 0.058 }, { y: 0.035, rx: 0.036, rz: 0.04 }, { y: 0.048, rx: 0.01, rz: 0.012 }], n(24), n(20), 0.045), trouser)
     const sneaker = f.shoes === 'sneaker'
     if (f.rolled) add(knee, loft([{ y: -0.412, rx: 0.0535, rz: 0.0625, z: 0.003 }, { y: -0.408, rx: 0.0555, rz: 0.0645, z: 0.003 }, { y: -0.372, rx: 0.0545, rz: 0.0635, z: 0.002 }, { y: -0.369, rx: 0.049, rz: 0.058, z: 0.002 }], n(24), n(8)), std(tone(f.trouser, 1.1), 0.9))
     if (f.shoes === 'boot') add(knee, loft([{ y: -0.47, rx: 0.036, rz: 0.05, z: 0.004 }, { y: -0.4, rx: 0.037, rz: 0.046, z: -0.002 }], n(20), 5), shoe)
@@ -265,7 +272,7 @@ export function buildFigure(f: Fig, std: Std, touch = false, detail = touch ? 0.
     add(sh, loft([{ y: -0.332, rx: 0.004, rz: 0.004 }, { y: -0.329, rx: 0.016 * r, rz: 0.018 * r }, { y: -0.322, rx: 0.027 * r, rz: 0.029 * r }, { y: -0.309, rx: 0.0378 * r, rz: 0.041 * r }, { y: -0.285, rx: 0.0428 * r, rz: 0.0462 * r }, { y: -0.14, rx: 0.048 * r, rz: 0.054 * r }, { y: -0.04, rx: 0.054 * r, rz: 0.064 * r, x: sd * 0.001 }, { y: 0.004, rx: 0.049 * r, rz: 0.06 * r, x: -sd * 0.004 }, { y: 0.031, rx: 0.036 * r, rz: 0.043 * r, x: -sd * 0.014 }, { y: 0.045, rx: 0.014, rz: 0.018, x: -sd * 0.024 }, { y: 0.047, rx: 0.002, rz: 0.003, x: -sd * 0.026 }], n(24), n(26)), slv)
     const el = group(sh, 0, -0.29, 0)
     add(el, loft([{ y: -0.232, rx: 0.031 * r, rz: 0.034 * r }, { y: -0.226, rx: 0.035 * r, rz: 0.038 * r }, { y: -0.1, rx: 0.039 * r, rz: 0.043 * r }, { y: -0.005, rx: 0.0428 * r, rz: 0.0462 * r }, { y: 0.019, rx: 0.038 * r, rz: 0.041 * r }, { y: 0.032, rx: 0.0275 * r, rz: 0.03 * r }, { y: 0.039, rx: 0.016 * r, rz: 0.018 * r }, { y: 0.042, rx: 0.004, rz: 0.004 }], n(22), n(18)), slv)
-    add(el, loft([{ y: -0.243, rx: 0.026 * r, rz: 0.03 * r }, { y: -0.24, rx: 0.0295 * r, rz: 0.0325 * r }, { y: -0.2, rx: 0.03 * r, rz: 0.033 * r }], n(20), 4), f.chef ? cloth : short ? rib : wear === 'overshirt' ? lap : f.neck === 'shell' || f.neck === 'crew' || f.neck === 'knit' ? cloth : top)
+    add(el, loft([{ y: -0.243, rx: 0.026 * r, rz: 0.03 * r }, { y: -0.24, rx: 0.0295 * r, rz: 0.0325 * r }, { y: -0.2, rx: 0.03 * r, rz: 0.033 * r }], n(20), 4), f.chef ? cloth : short ? rib : wear === 'overshirt' ? lap : f.neck === 'shell' || f.neck === 'scoop' || f.neck === 'crew' || f.neck === 'knit' ? cloth : top)
     if (f.fur) add(el, grid(n(12), n(40), (rr, c) => { const u = c * Math.PI * 2, b = rr * Math.PI * 2, k = 1 + 0.05 * Math.sin(u * 9 + b * 2); return [Math.sin(u) * (0.031 + Math.cos(b) * 0.013) * k, -0.214 + Math.sin(b) * 0.021, Math.cos(u) * (0.034 + Math.cos(b) * 0.013) * k] }, true, true), std(f.fur, 0.98))
     // hand: a palm, four fingers and a thumb, relaxed
     add(el, loft([{ y: -0.318, rx: 0.0095, rz: 0.027 }, { y: -0.3, rx: 0.0125 * r, rz: 0.033 * r }, { y: -0.272, rx: 0.0145 * r, rz: 0.031 * r }, { y: -0.245, rx: 0.0165 * r, rz: 0.021 * r }, { y: -0.22, rx: 0.018 * r, rz: 0.021 * r }], n(18), n(12)), skin)
@@ -278,31 +285,46 @@ export function buildFigure(f: Fig, std: Std, touch = false, detail = touch ? 0.
 
   // ---------- head ----------
   const head = group(inner, 0, 1.68, 0.004), R = n(64), C = n(84)
-  add(head, grid(R, C, (r, c) => headAt(...dir(r, c), w), true, true), skin)
+  if (w === 2) head.scale.set(1.045, 0.945, 1.03)
+  const face = grid(R, C, (r, c) => headAt(...dir(r, c), w), true, true)
+  if (w === 2) { // soft light under the chin, so the jaw never reads as stubble
+    const N = face.getAttribute('normal') as THREE.BufferAttribute, P0 = face.getAttribute('position') as THREE.BufferAttribute, v = new THREE.Vector3()
+    for (let i = 0; i < N.count; i++) { v.fromBufferAttribute(N, i); const k = 1 - 0.8 * ga(P0.getX(i), 0.014) * ga(P0.getY(i) + 0.018, 0.028); if (v.y < 0) v.y *= 1 - 0.78 * k; if (v.z > 0) v.z += 0.35 * k; v.y += 0.12 * k; v.normalize(); N.setXYZ(i, v.x, v.y, v.z) }
+  }
+  add(head, face, skin)
   const hooded = f.hairStyle === 'hijab', inkSkin = std(tone(f.skin, 0.8), 0.6)
   if (!hooded) [-1, 1].forEach(sd => {
     add(head, new THREE.SphereGeometry(1, n(16), n(14)), skin, sd * 0.1, -0.006, -0.006, [0, sd * 0.35, sd * -0.1], [0.0095, 0.027, 0.0165])
     add(head, new THREE.SphereGeometry(1, n(12), n(10)), inkSkin, sd * 0.1065, -0.004, -0.002, [0, sd * 0.35, sd * -0.1], [0.005, 0.017, 0.009])
   })
   // eyes, with lids that rest slightly lowered, so nobody stares
-  const white = std('#efeae3', 0.35), iris = std('#2b1a10', 0.25), glint = std('#ffffff', 0.2), liner = std(tone(f.skin, 0.28), 0.6), lids: THREE.Group[] = []
+  const white = std('#efeae3', 0.35), iris = std(f.eyes || '#2b1a10', 0.25), pupil = std('#0c0908', 0.2), glint = std('#ffffff', 0.2), liner = std(f.glam ? '#1a100c' : tone(f.skin, 0.28), 0.6), lids: THREE.Group[] = []
   ;[-1, 1].forEach(sd => {
-    const x = sd * 0.037, y = 0.006, e = group(head, x, y, faceZ(x, y, w) - 0.0092); e.scale.setScalar(w ? 1.22 : 1.14); e.rotation.y = sd * 0.12
+    const x = sd * (w === 2 ? 0.0385 : 0.037), y = w === 2 ? 0.0 : 0.006, e = group(head, x, y, faceZ(x, y, w) - (w === 2 ? 0.0118 : 0.0092)); e.scale.setScalar(w === 2 ? 1.36 : w ? 1.22 : 1.14); e.rotation.y = sd * 0.12
     add(e, new THREE.SphereGeometry(0.0148, n(20), n(16)), white, 0, 0, 0, undefined, [1.12, 0.92, 1])
-    add(e, new THREE.SphereGeometry(0.0078, n(16), n(12)), iris, -sd * 0.0008, 0, 0.0094, undefined, [1, 1, 0.82])
-    add(e, new THREE.SphereGeometry(0.0016, 6, 5), glint, 0.0028, 0.0032, 0.0152)
-    const lid = group(e, 0, 0, 0); lid.rotation.x = w ? -0.46 : -0.38; lids.push(lid)
+    add(e, new THREE.SphereGeometry(0.0078, n(16), n(12)), iris, -sd * 0.0008, 0, w === 2 ? 0.0094 : 0.0094, undefined, w === 2 ? [1.16, 1.16, 0.86] : [1, 1, 0.82])
+    if (w === 2) add(e, new THREE.SphereGeometry(0.0045, n(14), n(10)), pupil, -sd * 0.0008, 0, 0.0129, undefined, [1, 1, 0.75])
+    add(e, new THREE.SphereGeometry(0.0016, 6, 5), glint, 0.0028, 0.0034, w === 2 ? 0.0168 : 0.0152, undefined, w === 2 ? [1.35, 1.35, 1] : undefined)
+    const lid = group(e, 0, 0, 0); lid.rotation.x = f.glam ? -0.5 : w ? -0.46 : -0.38; lids.push(lid)
     add(lid, new THREE.SphereGeometry(0.016, n(20), n(10), 0, Math.PI * 2, 0, Math.PI / 2), skin, 0, 0, 0, undefined, [1.13, 0.96, 1.02])
-    add(lid, new THREE.TorusGeometry(0.0163, w ? 0.0014 : 0.0008, 5, n(20), Math.PI), liner, 0, 0, 0, [Math.PI / 2, 0, 0], [1.13, 1.03, 1])
+    add(lid, new THREE.TorusGeometry(0.0163, f.glam ? 0.0017 : w ? 0.0014 : 0.0008, 5, n(20), Math.PI), liner, 0, 0, 0, [Math.PI / 2, 0, 0], [1.13, 1.03, 1])
     const low = new THREE.SphereGeometry(0.0157, n(18), n(8), 0, Math.PI * 2, Math.PI / 2, Math.PI / 2); add(e, low, skin, 0, -0.0004, -0.0003, [0.46, 0, 0], [1.12, 0.94, 0.985])
-    const b = w ? 0.0026 : 0.0042
-    add(head, stroke(w ? [[sd * 0.017, 0.0325], [sd * 0.035, 0.0395], [sd * 0.058, 0.0325]] : [[sd * 0.016, 0.031], [sd * 0.036, 0.0365], [sd * 0.059, 0.0295]], w, b, 0.0016, 0.0008, 0.6), std(tone(f.hair, f.hairStyle === 'hijab' ? 0.35 : 0.95), 0.75))
+    const b = f.glam ? 0.0027 : w ? 0.0026 : 0.0042
+if (f.glam) add(head, stroke([[sd * 0.0555, 0.0065], [sd * 0.0605, 0.0095], [sd * 0.0645, 0.0145]], w, 0.0015, 0.001, 0.0012, 0.3), liner)
+    add(head, stroke(w === 2 ? [[sd * 0.0175, 0.0295], [sd * 0.041, 0.0375], [sd * 0.0625, 0.0285]] : w ? [[sd * 0.017, 0.0325], [sd * 0.035, 0.0395], [sd * 0.058, 0.0325]] : [[sd * 0.016, 0.031], [sd * 0.036, 0.0365], [sd * 0.059, 0.0295]], w, b, 0.0016, 0.0008, 0.6), std(tone(f.hair, f.hairStyle === 'hijab' ? 0.35 : f.glam ? 0.62 : 0.95), 0.75))
   })
   // a small, easy smile
-  const lip = std('#' + new THREE.Color(f.skin).lerp(new THREE.Color(w ? '#a8433f' : '#9a5a4c'), w ? 0.55 : 0.4).getHexString(), 0.5), line = std(tone(f.skin, 0.42), 0.7)
+  const lip = std('#' + new THREE.Color(f.skin).lerp(new THREE.Color(f.glam ? '#d43a5e' : w ? '#a8433f' : '#9a5a4c'), f.glam ? 0.7 : w ? 0.55 : 0.4).getHexString(), 0.5), line = std(tone(f.skin, 0.42), 0.7)
+  if (w === 2) {
+    // fuller lips, softly closed
+    add(head, stroke([[-0.0255, -0.0562], [-0.0095, -0.0562], [0, -0.0574], [0.0095, -0.0562], [0.0255, -0.0562]], w, 0.0031, 0.0026, 0.0004, 0.8), lip)
+    add(head, stroke([[-0.0225, -0.0592], [0, -0.0654], [0.0225, -0.0592]], w, 0.0046, 0.0036, 0.0002, 0.8), lip)
+    add(head, stroke([[-0.031, -0.0535], [-0.024, -0.0572], [-0.0105, -0.0598], [0, -0.0606], [0.0105, -0.0598], [0.024, -0.0572], [0.031, -0.0535]], w, 0.0009, 0.0012, 0.0026, 0.35), line)
+  } else {
   add(head, stroke([[-0.024, -0.0625], [-0.01, -0.0652], [0, -0.066], [0.01, -0.0652], [0.024, -0.0625]], w, 0.0034, 0.0026, 0.0002), lip)
   add(head, stroke([[-0.022, -0.069], [0, -0.0742], [0.022, -0.069]], w, 0.0046, 0.0036, 0), lip)
   add(head, stroke([[-0.031, -0.0605], [-0.022, -0.0655], [0, -0.0695], [0.022, -0.0655], [0.031, -0.0605]], w, 0.0013, 0.0014, 0.0022, 0.4), line)
+  }
 
   // ---------- hair ----------
   const M = curve([[0, 0.09], [0.55, 0.088], [0.85, 0.074], [1.02, 0.045], [1.2, 0.005], [1.42, -0.004], [1.62, 0.004], [1.85, -0.045], [2.3, -0.078], [3.15, -0.09]])
@@ -348,6 +370,44 @@ export function buildFigure(f: Fig, std: Std, touch = false, detail = touch ? 0.
     }
     add(head, grid(n(24), n(52), fall(1), false, false), hair); add(head, grid(n(24), n(52), fall(0.1), false, true), hair)
     add(head, grid(3, n(52), (r, c) => { const a = fall(1)(1, c), b = fall(0.1)(1, c); return [mix(a[0], b[0], r), mix(a[1], b[1], r) - 0.003 * Math.sin(Math.PI * r), mix(a[2], b[2], r)] }), hair)
+  }
+  if (f.hairStyle === 'waves') {
+    // long, full waves from a side part, opening around the face and resting on the shoulders. Dark roots, caramel ends
+    cap(Fm, (x, y, z) => mix(0.002, 0.0105, ss(-0.01, 0.05, z)) + strands(Math.abs(x) + y * 0.2, 520) - 0.007 * ga(x - 0.02, 0.0026) * ss(-0.03, 0.06, z) * up(y))
+    const RW = n(76), CW = n(150), T0 = 0.151, sway = (a: number, y: number) => 0.15 * ss(0.03, -0.1, y) * Math.sin(y * 40 + 1.3 * Math.sin(a * 2 + 0.6))
+    const place = (rr: number, c: number): [number, number, number] => {
+      const e = Math.pow(rr, 1.35), y0 = mix(T0, -0.3, e), a0 = mix(0.02, 0.84, Math.pow(ss(0.141, 0.062, y0), 0.75)) - 0.1 * ss(-0.02, -0.12, y0), a = mix(a0, Math.PI * 2 - a0, c)
+      return [a, mix(T0, -0.305 + 0.085 * Math.pow(Math.abs(Math.sin(a)), 5) + 0.012 * Math.sin(a * 9), e), a0]
+    }
+    const wave = (out: number) => (rr: number, c: number): P3 => {
+      const [a, y] = place(rr, c), front = Math.max(0, Math.cos(a)), bk = Math.max(0, -Math.cos(a)), low = ss(0.02, -0.12, y), k = Math.min(1, Math.min(c, 1 - c) * 16), sk = y > 0 ? Math.sqrt(Math.max(0, 1 - (y / (T0 + 0.0003)) ** 2.7)) : 1, s = a + sway(a, y)
+      const vol = mix(0.012, 0.03, ss(0.12, -0.04, y)) * (1 - 0.45 * ss(-0.22, -0.3, y)), waves = low * 0.0085 * Math.sin(y * 40 + 1.3 * Math.sin(a * 2 + 0.6) + 1.2), fine = (0.35 + 0.65 * low) * (0.0036 * Math.sin(s * 15) + 0.0018 * Math.sin(s * 34 + 1))
+      const t = mix(0.1, 1, out * Math.sqrt(k)) * (vol + waves + fine * ss(0.15, 0.115, y)), part = 0.006 * ga(Math.sin(a) * RX * sk - 0.02, 0.004) * ss(0.1, 0.14, y) * (Math.cos(a) > 0 ? 1 : 0)
+      const x = Math.sin(a) * (RX * sk + t * Math.max(sk, 0.2)), z = Math.cos(a) * ((RZ - 0.002) * sk + t * Math.max(sk, 0.2))
+      return [x * (1 - 0.1 * low * front) * (1 + 0.06 * bk * low), y - part, z * (1 - 0.1 * bk * ss(-0.04, -0.13, y) + 0.12 * bk * ss(-0.17, -0.24, y)) + 0.045 * ss(-0.07, -0.22, y) * front + 0.012 * ss(-0.07, -0.22, y) * (1 - bk)]
+    }
+    const hm = hair.clone(); hm.vertexColors = true; hm.color.set('#ffffff'); hm.roughness = 0.52
+    const root2 = new THREE.Color(tone(f.hair, 0.68)), mid = new THREE.Color(f.hair), tip = new THREE.Color(f.hair).lerp(new THREE.Color('#f0e0c0'), 0.6)
+    const tint = (g: THREE.BufferGeometry, rows: number, at2: (r: number, c: number) => [number, number]) => {
+      const C2 = new Float32Array(g.getAttribute('position').count * 3), q2 = new THREE.Color(); let o = 0
+      for (let r = 0; r <= rows; r++) for (let c = 0; c <= CW; c++) { const [rr, cc] = at2(r / rows, c / CW), [a, y] = place(rr, cc), s = a + sway(a, y); q2.copy(root2).lerp(mid, ss(0.13, 0.04, y)).lerp(tip, cl(ss(0.02, -0.24, y) * 0.75 + 0.34 * ss(0.35, 0.95, Math.sin(s * 15 + 0.4)) * ss(0.11, 0.0, y) + 0.3 * ss(0.12, 0.02, Math.min(cc, 1 - cc)) * ss(0.09, -0.03, y))); C2.set([q2.r, q2.g, q2.b], o); o += 3 }
+      g.setAttribute('color', new THREE.BufferAttribute(C2, 3)); return g
+    }
+    add(head, tint(grid(RW, CW, wave(1)), RW, (r, c) => [r, c]), hm); add(head, tint(grid(RW, CW, wave(0.1), false, true), RW, (r, c) => [r, c]), hm)
+    add(head, tint(grid(3, CW, (rr, c) => { const a = wave(1)(1, c), b = wave(0.1)(1, c); return [mix(a[0], b[0], rr), mix(a[1], b[1], rr) - 0.004 * Math.sin(Math.PI * rr), mix(a[2], b[2], rr)] }), 3, (_r, c) => [1, c]), hm)
+    // curtain pieces sweep off the part, over the forehead, and flick out past the cheekbones
+    ;[-1, 1].forEach(sd => {
+      const x0 = 0.018, L = new THREE.CatmullRomCurve3(([[x0 - sd * 0.004, 0.139, 0.036], [x0 + sd * 0.012, 0.133, 0.068], [mix(x0, sd * 0.05, 0.8) + sd * 0.004, 0.094, 0.1], [sd * 0.083, 0.044, 0.096], [sd * 0.0985, -0.018, 0.077], [sd * 0.106, -0.07, 0.068], [sd * 0.124, -0.128, 0.07]] as P3[]).map(v => new THREE.Vector3(...v)), false, 'centripetal')
+      const C0 = new THREE.Vector3(), T1 = new THREE.Vector3(), O1 = new THREE.Vector3(), S1 = new THREE.Vector3(), R1 = n(64), K1 = n(44)
+      const g = grid(R1, K1, (rr, c) => {
+        L.getPoint(rr, C0); L.getTangent(rr, T1); O1.set(C0.x * 1.1, Math.max(0, C0.y - 0.01) * 1.25, C0.z).normalize(); S1.crossVectors(T1, O1).normalize(); O1.crossVectors(S1, T1).normalize()
+        const th = c * Math.PI * 2, k = Math.pow(Math.max(0, 1 - Math.pow(rr, 6)), 0.55) * mix(0.35, 1, ss(0, 0.35, rr)) * (1 - 0.25 * ss(0.6, 1, rr)), cu = Math.cos(th), sv = Math.sin(th)
+        const wv = 0.007 * ss(0.45, 0.8, rr) * Math.sin(rr * 13), u = (cu * 0.027 + wv) * k, v = (Math.sign(sv) * Math.pow(Math.abs(sv), 0.8) * 0.0095 + (sv > 0 ? 0.0013 * Math.sin(cu * 9 + rr * 5) + 0.0006 * Math.sin(cu * 23) : 0)) * k - 0.0045 * cu * cu
+        return [C0.x + S1.x * u + O1.x * v, C0.y + S1.y * u + O1.y * v, C0.z + S1.z * u + O1.z * v]
+      }, true, true)
+      const C3 = new Float32Array(g.getAttribute('position').count * 3), q3 = new THREE.Color(); for (let k = 0; k < C3.length / 3; k++) { const v = Math.floor(k / K1) / R1, cu = Math.cos((k % K1) / K1 * Math.PI * 2); q3.copy(root2).lerp(mid, ss(0, 0.25, v)).lerp(tip, ss(0.12, 0.75, v) * (0.8 + 0.2 * Math.sin(cu * 9 + v * 5))); C3.set([q3.r, q3.g, q3.b], k * 3) }
+      g.setAttribute('color', new THREE.BufferAttribute(C3, 3)); add(head, g, hm)
+    })
   }
   if (f.hat) {
     const west = f.hat.kind === 'western', hm = std(f.hat.color, 0.9), hb = std(f.hat.band, 0.6), y0 = 0.05, top2 = west ? 0.192 : 0.172, B = west ? 0.092 : 0.066, hx = 0.114, hz = 0.133

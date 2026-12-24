@@ -116,14 +116,14 @@ function Hair({ id, back }: { id: AgentKey; back: boolean }) {
       {st === 'afro' ? <circle cx={0} cy={-56.2} r={9.6} fill={h} /> : <circle cx={0} cy={-54.6} r={6.9} fill={h} />}
       {st === 'flattop' && <path d="M-6.9 -55 L-6.6 -65.4 Q0 -66.4 6.6 -65.4 L6.9 -55 Z" fill={h} />}
       {st === 'bun' && <circle cx={0} cy={-53} r={3} fill={h} stroke={hi} strokeWidth={0.5} />}
-      {(st === 'long' || st === 'mane') && <path d="M-6.9 -55 Q-8.6 -46 -7 -40 Q0 -38.4 7 -40 Q8.6 -46 6.9 -55 Z" fill={h} />}
+      {(st === 'long' || st === 'mane' || st === 'waves') && <path d="M-6.9 -55 Q-8.6 -46 -7 -40 Q0 -38.4 7 -40 Q8.6 -46 6.9 -55 Z" fill={h} />}
       <path d="M-3 -60 Q0 -62 3 -60" stroke={hi} strokeWidth={1.1} fill="none" opacity={0.6} />
     </g>
   )
   if (st === 'flattop') return <path d="M-6.9 -54.5 L-6.6 -65.4 Q0 -66.4 6.6 -65.4 L6.9 -54.5 Q6 -58.4 4.6 -58.8 L-4.6 -58.8 Q-6 -58.4 -6.9 -54.5 Z" fill={h} />
   if (st === 'side') return <g>{cap}<path d="M-6.4 -58 Q-3 -65 6 -61 Q3 -59.8 -0.5 -59.3 Z" fill={h} /><path d="M-3 -62.6 Q1 -64 4.6 -61.6" stroke={hi} strokeWidth={0.7} fill="none" /></g>
   if (st === 'swept') return <g>{cap}<path d="M-6 -58.4 Q-4 -65 1 -64.6 Q6 -64.4 6.4 -58.4 Q3 -60.4 0 -60.4 Q-3 -60.4 -6 -58.4 Z" fill={h} /></g>
-  if (st === 'long' || st === 'mane') return <g><path d="M-7.1 -55 Q-8.8 -46 -7.4 -40 L-4.2 -40.6 L-5.4 -55 Z M7.1 -55 Q8.8 -46 7.4 -40 L4.2 -40.6 L5.4 -55 Z" fill={h} />{cap}<path d="M0 -62.4 L0 -59.8" stroke={hi} strokeWidth={0.6} /></g>
+  if (st === 'long' || st === 'mane' || st === 'waves') return <g><path d="M-7.1 -55 Q-8.8 -46 -7.4 -40 L-4.2 -40.6 L-5.4 -55 Z M7.1 -55 Q8.8 -46 7.4 -40 L4.2 -40.6 L5.4 -55 Z" fill={h} />{cap}<path d="M0 -62.4 L0 -59.8" stroke={hi} strokeWidth={0.6} /></g>
   return cap
 }
 /** Hats, on top of the hair and the same from both sides. */
