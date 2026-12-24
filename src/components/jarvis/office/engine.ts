@@ -8,6 +8,9 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { CSS2DRenderer, CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRenderer.js'
 import { LOOKS, NICK, JARVIS_NICK, type AgentKey } from '../AgentAvatar'
+import { buildFigure, type Fig, type Parts } from './people'
+import { CREW } from './crew'
+import { buildCorgi } from './corgi'
 import { jobAge, type Job, W, D, WALL, ORDER, OFF, DEPTH, CORR, HOLO, deskOf, spotFor, plan, route, exitPath, skyAt, rnd, SHORT, ACT_LABEL, actLabel, MEALS, type Pt, type Spot, type Act } from './sim'
 
 /**
@@ -20,8 +23,10 @@ import { jobAge, type Job, W, D, WALL, ORDER, OFF, DEPTH, CORR, HOLO, deskOf, sp
  */
 
 export type Mate3D = { id: AgentKey; name: string; role: string; count: number; score?: number | null; job?: Job | null }
+/** The hip of the leading leg sits back a touch while walking, so the thigh stays inside the jacket. */
+const hipShift = (sw: number) => sw < 0 ? sw * 0.1 : sw * 0.035
 export type EngineState = { team: Mate3D[]; t: Date; speed: number; live: { id: AgentKey; text: string } | null; status: string; talking: AgentKey[]; snowing: boolean; paused: boolean }
-type Opts = { touch: boolean; onOpen: (id: AgentKey) => void; onCore: () => void; onSlow: () => void }
+type Opts = { touch: boolean; onOpen: (id: AgentKey) => void; onCore: () => void; onSlow: () => void; detail?: number }
 
 // world metres (x along the window wall, y into the room, z up) to three.js
 const V = (x: number, y: number, z = 0) => new THREE.Vector3(x - W / 2, z, y - D / 2)
@@ -128,20 +133,6 @@ function boardRug() {
   g.strokeStyle = '#cdbfa6'; g.lineWidth = 3; g.strokeRect(26, 26, 460, 460)
   g.strokeStyle = 'rgba(205,191,166,0.35)'; g.lineWidth = 1; g.strokeRect(40, 40, 432, 432)
   return tex(c)
-}
-// blue merle coat: silver grey with black patches
-function merleTex() {
-  // blue merle as in Omar's photo: silvery white base, soft blue-grey marbling, fine grey ticking, a few ragged black patches
-  const [c, g] = canvas(512, 512)
-  g.fillStyle = '#cdd2d8'; g.fillRect(0, 0, 512, 512)
-  g.filter = 'blur(7px)'
-  for (let i = 0; i < 70; i++) { const v = 128 + rnd('mg' + i) * 40; g.fillStyle = `rgba(${v},${v + 9},${v + 22},0.4)`; g.beginPath(); const x = rnd('mgx' + i) * 512, y = rnd('mgy' + i) * 512, r = 22 + rnd('mgr' + i) * 50; g.ellipse(x, y, r, r * (0.4 + rnd('mge' + i) * 0.6), rnd('mga' + i) * 3, 0, 7); g.fill() }
-  g.filter = 'none'
-  for (let i = 0; i < 600; i++) { const v = 105 + rnd('mt' + i) * 50; g.fillStyle = `rgba(${v},${v + 8},${v + 18},0.3)`; g.beginPath(); g.ellipse(rnd('mtx' + i) * 512, rnd('mty' + i) * 512, 1 + rnd('mtr' + i) * 2.2, 0.8 + rnd('mts' + i) * 1.4, rnd('mta' + i) * 3, 0, 7); g.fill() }
-  // ragged black patches built from clustered blobs, plus a scatter of small black spots
-  for (let p = 0; p < 5; p++) { const cx = rnd('mpx' + p) * 512, cy = rnd('mpy' + p) * 512, size = 24 + rnd('mps' + p) * 30; g.fillStyle = '#1b1c1f'; for (let k = 0; k < 9; k++) { g.beginPath(); g.ellipse(cx + (rnd(`mk${p}${k}`) - 0.5) * size * 2.2, cy + (rnd(`ml${p}${k}`) - 0.5) * size * 1.4, size * (0.3 + rnd(`mm${p}${k}`) * 0.4), size * (0.2 + rnd(`mn${p}${k}`) * 0.3), rnd(`mo${p}${k}`) * 3, 0, 7); g.fill() } }
-  for (let i = 0; i < 10; i++) { g.fillStyle = '#1e1f22'; g.beginPath(); const r = 3 + rnd('mbr' + i) * 7; g.ellipse(rnd('mbx' + i) * 512, rnd('mby' + i) * 512, r, r * (0.6 + rnd('mbe' + i) * 0.5), rnd('mba' + i) * 3, 0, 7); g.fill() }
-  return tex(c, [1, 1])
 }
 // silver dapple: near-black coat with silver grey dapples
 function dappleTex() {
@@ -292,8 +283,6 @@ function needleTex() {
 }
 
 // ---------- the engine ----------
-type Fig = { skin: string; hair: string; hairStyle: string; outfit: string; inner: string; trouser: string; shoe: string; collar: string; glasses?: boolean; beard?: boolean; headset?: boolean; earrings?: boolean; toque?: boolean; apron?: boolean }
-type Parts = { root: THREE.Group; inner: THREE.Group; legL: THREE.Group; legR: THREE.Group; kneeL: THREE.Group; kneeR: THREE.Group; armL: THREE.Group; armR: THREE.Group; elbowL: THREE.Group; elbowR: THREE.Group; head: THREE.Group }
 type Body = Parts & {
   id: AgentKey; ring: THREE.Mesh
   spot: Spot; pos: Pt; path: Pt[] | null; seg: number; face: number; phase: number
@@ -970,7 +959,7 @@ export class OfficeEngine {
     this.contact(rc, 16.95, 14.07, 3.4, 1.3, 0.5); this.underglow(rc, 15.6, 13.7, 18.3, 14.45, 0.5)
     this.box(rc, 15.6, 13.7, 0, 18.3, 14.45, 1.0, marble, 0.04)
     {
-      const r = this.figure({ skin: '#e0b096', hair: '#3b2416', hairStyle: 'bob', outfit: '#141416', inner: '#f2efe9', trouser: '#141416', shoe: '#0f0f12', collar: 'blazer', earrings: true })
+      const r = this.figure(CREW.reception)
       r.root.position.copy(V(16.95, 13.2, 0)); r.root.rotation.y = 0; rc.add(r.root); this.contact(rc, 16.95, 13.2, 0.7, 0.7, 0.45)
       this.receptionist = r
       const mon = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.26), this.glow('#cfe3ff', 0.7)); mon.position.copy(V(16.4, 13.82, 1.24)); mon.rotation.y = Math.PI; rc.add(mon)
@@ -1024,34 +1013,36 @@ export class OfficeEngine {
     this.makeDog('Snax', 'VP of Barketing · merle corgi', false, 8, [...OfficeEngine.BEDS.snax])
     this.makeDog('Opie', 'Silver dapple dachshund', true, 8, [...OfficeEngine.BEDS.opie])
   }
-  private makeDog(name: string, sub: string, long: boolean, spot: number, pos: Pt) {
+  // Opie: the dachshund
+  private dachshund() {
     const root = new THREE.Group(), body = new THREE.Group(); root.add(body)
-    const coat = new THREE.MeshStandardMaterial({ map: long ? dappleTex() : merleTex(), roughness: 0.85 })
-    const copper = this.std(long ? '#a8693a' : '#b8733a', 0.8), white = this.std('#f3ede4', 0.85), dark = this.std('#1a1410', 0.4), pink = this.std('#d98a8a', 0.6)
-    const bodyLen = long ? 0.56 : 0.38, legH = long ? 0.1 : 0.13, legY = long ? 0.13 : 0.17, bodyY = long ? 0.2 : 0.25, r = long ? 0.1 : 0.112
+    const coat = new THREE.MeshStandardMaterial({ map: dappleTex(), roughness: 0.85 })
+    const copper = this.std('#a8693a', 0.8), dark = this.std('#1a1410', 0.4), pink = this.std('#d98a8a', 0.6)
+    const bodyLen = 0.56, legH = 0.1, legY = 0.13, bodyY = 0.2, r = 0.1
     const torso = new THREE.Mesh(new THREE.CapsuleGeometry(r, bodyLen, 6, 16), coat); torso.rotation.x = Math.PI / 2; torso.position.set(0, bodyY, 0); body.add(torso)
-    const belly = new THREE.Mesh(new THREE.CapsuleGeometry(r * 0.82, bodyLen * 0.8, 6, 12), long ? copper : white); belly.rotation.x = Math.PI / 2; belly.position.set(0, bodyY - r * 0.4, 0.02); body.add(belly)
-    if (!long) { const chest = new THREE.Mesh(new THREE.SphereGeometry(0.105, 16, 12), white); chest.position.set(0, 0.27, 0.22); body.add(chest) }
+    const belly = new THREE.Mesh(new THREE.CapsuleGeometry(r * 0.82, bodyLen * 0.8, 6, 12), copper); belly.rotation.x = Math.PI / 2; belly.position.set(0, bodyY - r * 0.4, 0.02); body.add(belly)
     const front = bodyLen / 2 + r * 0.6
-    const head = new THREE.Group(); head.position.set(0, bodyY + (long ? 0.13 : 0.17), front + (long ? 0.06 : 0.04)); body.add(head)
-    const neck = new THREE.Mesh(new THREE.CapsuleGeometry(long ? 0.06 : 0.08, 0.1, 4, 10), coat); neck.position.set(0, bodyY + 0.07, front - 0.02); neck.rotation.x = 0.6; body.add(neck)
-    const skull = new THREE.Mesh(new THREE.SphereGeometry(long ? 0.085 : 0.11, 18, 14), coat); skull.scale.set(1, 0.95, long ? 1.1 : 1); head.add(skull)
-    if (!long) { const blaze = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 10), white); blaze.position.set(0, 0.03, 0.07); blaze.scale.set(0.7, 1.4, 0.6); head.add(blaze) }
-    const snout = new THREE.Mesh(new THREE.CapsuleGeometry(long ? 0.04 : 0.055, long ? 0.12 : 0.05, 4, 10), long ? coat : white); snout.rotation.x = Math.PI / 2; snout.position.set(0, -0.03, long ? 0.12 : 0.1); head.add(snout)
-    if (long) { const muz = new THREE.Mesh(new THREE.SphereGeometry(0.04, 10, 8), copper); muz.position.set(0, -0.05, 0.13); muz.scale.set(1, 0.6, 1.4); head.add(muz) }
-    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 8), dark); nose.position.set(0, -0.02, long ? 0.21 : 0.17); head.add(nose)
-    ;[-1, 1].forEach(sd => { const e = new THREE.Mesh(new THREE.SphereGeometry(0.016, 8, 6), dark); e.position.set(sd * (long ? 0.038 : 0.045), 0.025, long ? 0.07 : 0.095); head.add(e); const br = new THREE.Mesh(new THREE.SphereGeometry(0.013, 8, 6), copper); br.position.set(sd * 0.04, 0.055, long ? 0.065 : 0.09); head.add(br); if (!long) { const ch = new THREE.Mesh(new THREE.SphereGeometry(0.035, 10, 8), copper); ch.position.set(sd * 0.07, -0.02, 0.07); ch.scale.set(1, 0.8, 0.8); head.add(ch) } })
+    const head = new THREE.Group(); head.position.set(0, bodyY + 0.13, front + 0.06); body.add(head)
+    const neck = new THREE.Mesh(new THREE.CapsuleGeometry(0.06, 0.1, 4, 10), coat); neck.position.set(0, bodyY + 0.07, front - 0.02); neck.rotation.x = 0.6; body.add(neck)
+    const skull = new THREE.Mesh(new THREE.SphereGeometry(0.085, 18, 14), coat); skull.scale.set(1, 0.95, 1.1); head.add(skull)
+    const snout = new THREE.Mesh(new THREE.CapsuleGeometry(0.04, 0.12, 4, 10), coat); snout.rotation.x = Math.PI / 2; snout.position.set(0, -0.03, 0.12); head.add(snout)
+    const muz = new THREE.Mesh(new THREE.SphereGeometry(0.04, 10, 8), copper); muz.position.set(0, -0.05, 0.13); muz.scale.set(1, 0.6, 1.4); head.add(muz)
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 8), dark); nose.position.set(0, -0.02, 0.21); head.add(nose)
+    ;[-1, 1].forEach(sd => { const e = new THREE.Mesh(new THREE.SphereGeometry(0.016, 8, 6), dark); e.position.set(sd * 0.038, 0.025, 0.07); head.add(e); const br = new THREE.Mesh(new THREE.SphereGeometry(0.013, 8, 6), copper); br.position.set(sd * 0.04, 0.055, 0.065); head.add(br) })
     const ears: THREE.Object3D[] = []
     ;[-1, 1].forEach(sd => {
-      if (long) { const ep = new THREE.Group(); ep.position.set(sd * 0.075, 0.03, -0.01); head.add(ep); const ear = new THREE.Mesh(new THREE.CapsuleGeometry(0.035, 0.08, 4, 8), coat); ear.scale.set(0.45, 1, 1); ear.position.set(sd * 0.01, -0.07, 0); ep.add(ear); ears.push(ep) }
-      else { const ear = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.13, 4), coat); ear.position.set(sd * 0.065, 0.12, -0.01); ear.rotation.z = -sd * 0.143; ear.rotation.y = Math.PI / 4; head.add(ear); const inner = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.08, 4), pink); inner.position.set(sd * 0.066, 0.115, 0.012); inner.rotation.copy(ear.rotation); head.add(inner); ears.push(ear) }
+      const ep = new THREE.Group(); ep.position.set(sd * 0.075, 0.03, -0.01); head.add(ep); const ear = new THREE.Mesh(new THREE.CapsuleGeometry(0.035, 0.08, 4, 8), coat); ear.scale.set(0.45, 1, 1); ear.position.set(sd * 0.01, -0.07, 0); ep.add(ear); ears.push(ep)
     })
-    const tongue = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.006, 0.04), pink); tongue.position.set(0, -0.07, long ? 0.17 : 0.15); head.add(tongue)
+    const tongue = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.006, 0.04), pink); tongue.position.set(0, -0.07, 0.17); head.add(tongue)
     const legs: THREE.Object3D[] = [], lz = bodyLen / 2 - 0.02
-    ;[[-0.065, lz], [0.065, lz], [-0.065, -lz], [0.065, -lz]].forEach(([x, z]) => { const p = new THREE.Group(); p.position.set(x, legY, z); const l = new THREE.Mesh(new THREE.CapsuleGeometry(0.032, legH - 0.02, 4, 8), long ? coat : z > 0 ? white : copper); l.position.y = -legH / 2 - 0.01; p.add(l); const paw = new THREE.Mesh(new THREE.SphereGeometry(0.038, 8, 6), long ? copper : white); paw.position.set(0, -legH - 0.03, 0.012); paw.scale.set(1, 0.6, 1.25); p.add(paw); body.add(p); legs.push(p) })
+    ;[[-0.065, lz], [0.065, lz], [-0.065, -lz], [0.065, -lz]].forEach(([x, z]) => { const p = new THREE.Group(); p.position.set(x, legY, z); const l = new THREE.Mesh(new THREE.CapsuleGeometry(0.032, legH - 0.02, 4, 8), coat); l.position.y = -legH / 2 - 0.01; p.add(l); const paw = new THREE.Mesh(new THREE.SphereGeometry(0.038, 8, 6), copper); paw.position.set(0, -legH - 0.03, 0.012); paw.scale.set(1, 0.6, 1.25); p.add(paw); body.add(p); legs.push(p) })
     const tail = new THREE.Group(); tail.position.set(0, bodyY + 0.04, -bodyLen / 2 - r * 0.7); body.add(tail)
-    const tm = new THREE.Mesh(new THREE.CapsuleGeometry(long ? 0.025 : 0.04, long ? 0.24 : 0.12, 4, 8), coat); tm.position.set(0, long ? 0.04 : 0.06, long ? -0.11 : -0.03); tm.rotation.x = long ? -1.1 : -0.7; tail.add(tm)
-    const collar = new THREE.Mesh(new THREE.TorusGeometry(long ? 0.065 : 0.085, 0.013, 6, 20), this.std(long ? '#e8e2d8' : '#111113', 0.4)); collar.position.set(0, bodyY + 0.1, front - 0.02); collar.rotation.x = Math.PI / 2.6; body.add(collar)
+    const tm = new THREE.Mesh(new THREE.CapsuleGeometry(0.025, 0.24, 4, 8), coat); tm.position.set(0, 0.04, -0.11); tm.rotation.x = -1.1; tail.add(tm)
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.065, 0.013, 6, 20), this.std('#e8e2d8', 0.4)); collar.position.set(0, bodyY + 0.1, front - 0.02); collar.rotation.x = Math.PI / 2.6; body.add(collar)
+    return { root, body, legs, tail, head, ears }
+  }
+  private makeDog(name: string, sub: string, long: boolean, spot: number, pos: Pt) {
+    const { root, body, legs, tail, head, ears } = long ? this.dachshund() : buildCorgi(this.o.touch)
     if (!this.o.touch) root.traverse(o => { if ((o as THREE.Mesh).isMesh) o.castShadow = true })
     root.scale.setScalar(1.15); this.contact(root, 0, 0, 0.5, long ? 0.9 : 0.75, 0.4).position.set(0, 0.012, 0)
     this.scene.add(root)
@@ -1148,7 +1139,7 @@ export class OfficeEngine {
     ;[13.35, 13.55].forEach(y => { this.cyl(k, 0.5, y, 1.02, 1.035, 0.1, this.std('#ffffff', 0.25)); const f = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), this.std('#a65a32', 0.6)); f.position.copy(V(0.5, y, 1.06)); f.scale.set(1, 0.5, 1); k.add(f) })
     this.box(k, 0.1, 13.3, 1.55, 0.8, 13.6, 1.6, brass); this.box(k, 0.15, 13.35, 1.54, 0.75, 13.55, 1.55, this.glow('#ffb46a', 1))
     // the private chef, in whites and a toque, plating at the counter (the kitchen never closes)
-    const chef = this.figure({ skin: '#c98e6a', hair: '#2a1d14', hairStyle: 'undercut', outfit: '#f4f2ee', inner: '#f4f2ee', trouser: '#1c1f27', shoe: '#0f0f12', collar: 'shirt', beard: true, toque: true, apron: true })
+    const chef = this.figure(CREW.chef)
     const root = chef.root; root.position.copy(V(1.3, 12.55, 0)); root.rotation.y = -Math.PI / 2
     chef.elbowL.rotation.x = -1.2; chef.elbowR.rotation.x = -1.3; chef.armL.rotation.x = -0.35
     k.add(root); this.chefShadow = this.contact(k, 1.3, 12.55, 0.7, 0.7, 0.45); this.anim.chef = { root, armL: chef.armL, armR: chef.armR }; this.chefParts = chef
@@ -1212,7 +1203,8 @@ export class OfficeEngine {
     } else this.servePhase = 0
     c.root.position.copy(V(pos[0], pos[1], 0)); c.root.rotation.y = face
     if (this.chefShadow) this.chefShadow.position.copy(V(pos[0], pos[1], 0.016))
-    const sw = walking ? Math.sin(t * 9) * 0.5 : 0
+    const sw = walking ? Math.sin(t * 9) * 0.42 : 0
+    c.legL.position.z = hipShift(sw); c.legR.position.z = hipShift(-sw)
     c.legL.rotation.x = sw; c.legR.rotation.x = -sw; c.kneeL.rotation.x = walking ? Math.max(0, sw) * 1.1 : 0; c.kneeR.rotation.x = walking ? Math.max(0, -sw) * 1.1 : 0
     // carrying a plate in each hand when walking out, plating at the counter otherwise
     if (walking) { c.armL.rotation.x = -0.55; c.armR.rotation.x = -0.55; c.elbowL.rotation.x = -1.0; c.elbowR.rotation.x = -1.0 }
@@ -1355,83 +1347,16 @@ export class OfficeEngine {
   }
 
   // ---------- people ----------
-  // a properly built person: tapered tailoring, knees and elbows, a face, real shoes
-  private figure(f: Fig): Parts {
-    const root = new THREE.Group(), inner = new THREE.Group(); root.add(inner)
-    const skin = this.std(f.skin, 0.62), hair = this.std(f.hair, 0.7), outfit = this.std(f.outfit, 0.72)
-    const sleeve = this.std(new THREE.Color(f.outfit).multiplyScalar(0.9).getStyle(), 0.72), lapel = this.std(new THREE.Color(f.outfit).multiplyScalar(0.78).getStyle(), 0.6)
-    const trouser = this.std(f.trouser, 0.78), shoe = this.std(f.shoe, 0.45), shirt = this.std(f.inner, 0.7)
-    const add = (par: THREE.Object3D, geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); par.add(o); return o }
-    // legs: hip, thigh, knee, shin, shoe
-    const leg = (x: number) => {
-      const hip = new THREE.Group(); hip.position.set(x, 0.93, 0); inner.add(hip)
-      add(hip, new THREE.CapsuleGeometry(0.07, 0.34, 6, 14), trouser, 0, -0.21, 0)
-      const knee = new THREE.Group(); knee.position.set(0, -0.44, 0); hip.add(knee)
-      add(knee, new THREE.CapsuleGeometry(0.058, 0.34, 6, 12), trouser, 0, -0.2, 0)
-      const sh = add(knee, new RoundedBoxGeometry(0.11, 0.075, 0.26, 2, 0.03), shoe, 0, -0.43, 0.045); void sh
-      return { hip, knee }
-    }
-    const L = leg(-0.095), R = leg(0.095)
-    add(inner, new THREE.CylinderGeometry(0.155, 0.15, 0.16, 20), trouser, 0, 0.93, 0).scale.z = 0.72
-    add(inner, new THREE.CylinderGeometry(0.152, 0.152, 0.03, 20), this.std('#141414', 0.4, 0.2), 0, 1.0, 0).scale.z = 0.74
-    // torso: tailored, wider at the shoulders, a shirt showing at the neck
-    const torso = add(inner, new THREE.CylinderGeometry(0.205, 0.158, 0.5, 24), outfit, 0, 1.24, 0); torso.scale.z = 0.66
-    ;[-1, 1].forEach(sd => add(inner, new THREE.SphereGeometry(0.088, 16, 12), outfit, sd * 0.19, 1.45, 0).scale.set(1, 0.8, 0.85))
-    if (f.collar === 'blazer' || f.collar === 'jacket' || f.apron) {
-      const v = new THREE.Shape(); v.moveTo(-0.07, 0); v.lineTo(0.07, 0); v.lineTo(0, -0.2); v.closePath()
-      const vm = new THREE.Mesh(new THREE.ShapeGeometry(v), shirt); vm.position.set(0, 1.47, 0.125); inner.add(vm)
-      ;[-1, 1].forEach(sd => { const lp = add(inner, new THREE.BoxGeometry(0.025, 0.24, 0.012), lapel, sd * 0.045, 1.37, 0.128); lp.rotation.z = sd * 0.32 })
-      ;[1.3, 1.2].forEach(y => add(inner, new THREE.SphereGeometry(0.011, 8, 6), this.std('#1a1a1a', 0.4), 0, y, 0.13))
-    } else if (f.collar === 'turtleneck') add(inner, new THREE.CylinderGeometry(0.068, 0.075, 0.08, 16), outfit, 0, 1.52, 0)
-    else if (f.collar === 'hoodie') { const hd = add(inner, new THREE.TorusGeometry(0.11, 0.035, 8, 20), outfit, 0, 1.47, -0.03); hd.rotation.x = Math.PI / 2.3 }
-    else add(inner, new THREE.CylinderGeometry(0.07, 0.08, 0.05, 16), shirt, 0, 1.5, 0)
-    if (f.apron) { const ap = add(inner, new RoundedBoxGeometry(0.34, 0.68, 0.02, 1, 0.008), this.std('#141416', 0.8), 0, 0.98, 0.135); void ap }
-    // arms: shoulder, upper arm, elbow, forearm, hand
-    const arm = (x: number) => {
-      const sh = new THREE.Group(); sh.position.set(x, 1.43, 0); inner.add(sh)
-      add(sh, new THREE.CapsuleGeometry(0.055, 0.22, 6, 12), sleeve, 0, -0.14, 0)
-      const el = new THREE.Group(); el.position.set(0, -0.29, 0); sh.add(el)
-      add(el, new THREE.CapsuleGeometry(0.047, 0.2, 6, 12), sleeve, 0, -0.12, 0)
-      add(el, new THREE.CylinderGeometry(0.048, 0.05, 0.03, 12), shirt, 0, -0.235, 0)
-      add(el, new THREE.SphereGeometry(0.046, 12, 10), skin, 0, -0.29, 0.005).scale.set(0.85, 1.15, 0.7)
-      return { sh, el }
-    }
-    const AL = arm(-0.245), AR = arm(0.245)
-    // head
-    add(inner, new THREE.CylinderGeometry(0.048, 0.055, 0.1, 12), skin, 0, 1.55, 0)
-    const head = new THREE.Group(); head.position.set(0, 1.72, 0); inner.add(head)
-    add(head, new THREE.SphereGeometry(0.128, 28, 22), skin, 0, 0, 0).scale.set(0.93, 1.07, 0.98)
-    add(head, new THREE.SphereGeometry(0.085, 18, 12), skin, 0, -0.07, 0.035).scale.set(1, 0.8, 0.9)
-    ;[-1, 1].forEach(sd => add(head, new THREE.SphereGeometry(0.026, 10, 8), skin, sd * 0.122, -0.005, -0.005).scale.set(0.5, 1, 0.8))
-    add(head, new THREE.SphereGeometry(0.019, 10, 8), this.std(new THREE.Color(f.skin).multiplyScalar(0.92).getStyle(), 0.6), 0, -0.025, 0.128).scale.set(0.9, 1.1, 1.2)
-    const eyeW = this.std('#f4f1ec', 0.4), eyeD = this.std('#1d140e', 0.3)
-    ;[-1, 1].forEach(sd => {
-      add(head, new THREE.SphereGeometry(0.019, 10, 8), eyeW, sd * 0.043, 0.012, 0.108).scale.set(1, 0.7, 0.5)
-      add(head, new THREE.SphereGeometry(0.011, 8, 6), eyeD, sd * 0.043, 0.012, 0.117)
-      const br = add(head, new THREE.BoxGeometry(0.04, 0.008, 0.01), hair, sd * 0.044, 0.045, 0.117); br.rotation.z = sd * -0.12
-    })
-    add(head, new THREE.BoxGeometry(0.045, 0.007, 0.008), this.std(new THREE.Color(f.skin).multiplyScalar(0.72).getStyle(), 0.6), 0, -0.07, 0.112)
-    const hy = 0, hd = (m: THREE.Mesh) => { head.add(m); return m }
-    switch (f.hairStyle) {
-      case 'hijab': { const c = hd(new THREE.Mesh(new THREE.SphereGeometry(0.155, 24, 18), hair)); c.position.set(0, hy + 0.012, -0.018); c.scale.set(1, 1.1, 1); const dr = hd(new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.23, 0.3, 24), hair)); dr.position.set(0, hy - 0.2, -0.015); const face = hd(new THREE.Mesh(new THREE.SphereGeometry(0.112, 22, 16), skin)); face.position.set(0, hy - 0.01, 0.045); face.scale.set(0.88, 1.05, 1); break }
-      case 'puff': { const p = hd(new THREE.Mesh(new THREE.SphereGeometry(0.135, 22, 16), hair)); p.position.set(0, hy + 0.16, -0.035); const c = hd(new THREE.Mesh(new THREE.SphereGeometry(0.135, 22, 16, 0, Math.PI * 2, 0, Math.PI / 2.1), hair)); c.position.set(0, hy + 0.012, -0.012); break }
-      case 'quiff': { const c = hd(new THREE.Mesh(new THREE.SphereGeometry(0.135, 22, 16, 0, Math.PI * 2, 0, Math.PI / 2.4), hair)); c.position.set(0, hy + 0.022, -0.012); const q = hd(new THREE.Mesh(new THREE.SphereGeometry(0.066, 14, 10), hair)); q.position.set(0.02, hy + 0.12, 0.06); q.scale.set(1.6, 0.75, 1); break }
-      case 'messy': { const c = hd(new THREE.Mesh(new THREE.SphereGeometry(0.138, 22, 16, 0, Math.PI * 2, 0, Math.PI / 2.3), hair)); c.position.set(0, hy + 0.02, -0.012); for (let i = 0; i < 6; i++) { const t = hd(new THREE.Mesh(new THREE.ConeGeometry(0.036, 0.08, 6), hair)); t.position.set(-0.09 + i * 0.036, hy + 0.13, -0.02 + (i % 2) * 0.04); t.rotation.z = (i - 2.5) * 0.28 } break }
-      case 'bob': { const c = hd(new THREE.Mesh(new THREE.SphereGeometry(0.145, 22, 16, 0, Math.PI * 2, 0, Math.PI / 1.62), hair)); c.position.set(0, hy + 0.02, -0.016); const fr = hd(new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.04, 0.05), hair)); fr.position.set(0, hy + 0.085, 0.1); break }
-      case 'undercut': { const c = hd(new THREE.Mesh(new THREE.SphereGeometry(0.134, 22, 16, 0, Math.PI * 2, 0, Math.PI / 2.8), hair)); c.position.set(0, hy + 0.04, -0.006); c.scale.set(1, 0.85, 1); break }
-      case 'waves': { const c = hd(new THREE.Mesh(new THREE.SphereGeometry(0.142, 22, 16, 0, Math.PI * 2, 0, Math.PI / 2.1), hair)); c.position.set(0, hy + 0.016, -0.012); const b = hd(new THREE.Mesh(new THREE.CapsuleGeometry(0.115, 0.24, 6, 14), hair)); b.position.set(0, hy - 0.17, -0.065); b.scale.set(1.12, 1, 0.58); break }
-    }
-    if (f.glasses) { const gm = this.std('#0d0d0f', 0.3, 0.4); [-0.044, 0.044].forEach(x => { const r = hd(new THREE.Mesh(new THREE.TorusGeometry(0.027, 0.005, 6, 18), gm)); r.position.set(x, hy + 0.012, 0.125) }); const b = hd(new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.005, 0.005), gm)); b.position.set(0, hy + 0.015, 0.128) }
-    if (f.beard) { const b = hd(new THREE.Mesh(new THREE.SphereGeometry(0.112, 18, 12, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2.4), hair)); b.position.set(0, hy - 0.02, 0.022) }
-    if (f.headset) { const h = hd(new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.01, 6, 24, Math.PI), this.std('#26262b', 0.4))); h.position.set(0, hy + 0.02, 0); [-1, 1].forEach(sd => { const c = hd(new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.02, 14), this.std('#26262b', 0.4))); c.rotation.z = Math.PI / 2; c.position.set(sd * 0.135, hy, 0) }) }
-    if (f.earrings) [-1, 1].forEach(sd => { const e = hd(new THREE.Mesh(new THREE.SphereGeometry(0.012, 8, 6), this.std('#caa56a', 0.3, 1))); e.position.set(sd * 0.12, hy - 0.05, 0) })
-    if (f.toque) { const w = this.std('#f6f4f0', 0.8); const band = hd(new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.08, 22), w)); band.position.set(0, hy + 0.1, 0); const puff = hd(new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.125, 0.2, 22), w)); puff.position.set(0, hy + 0.24, 0); const top = hd(new THREE.Mesh(new THREE.SphereGeometry(0.17, 22, 12, 0, Math.PI * 2, 0, Math.PI / 2), w)); top.position.set(0, hy + 0.34, 0); top.scale.y = 0.55 }
-    if (!this.o.touch) root.traverse(o => { if ((o as THREE.Mesh).isMesh) o.castShadow = true })
-    return { root, inner, legL: L.hip, legR: R.hip, kneeL: L.knee, kneeR: R.knee, armL: AL.sh, armR: AR.sh, elbowL: AL.el, elbowR: AR.el, head }
+  // modelled in people.ts, dressed in crew.ts
+  private figure(f: Fig): Parts { return buildFigure(f, (c, r = 0.6, m = 0) => this.std(c, r, m), this.o.touch, this.o.detail) }
+  // a quick blink every few seconds; open is wherever the lid was modelled
+  private blink(lids: THREE.Group[], t: number) {
+    const p = t % 4.3, k = p < 0.16 ? Math.sin((p / 0.16) * Math.PI) : 0
+    for (const l of lids) { const open = l.userData.open ??= l.rotation.x; l.rotation.x = open + (0.5 - open) * k }
   }
   private person(id: AgentKey): Body {
     const L = LOOKS[id]
-    const parts = this.figure({ skin: L.skin, hair: L.hair, hairStyle: L.hairStyle, outfit: L.outfit, inner: L.inner, trouser: id === 'iris' ? '#2a2c33' : id === 'leo' ? '#2b3140' : '#16181d', shoe: id === 'leo' ? '#e9e6e0' : '#0f0f12', collar: L.collar, glasses: L.glasses, beard: L.beard, headset: L.headset, earrings: L.earrings })
+    const parts = this.figure(CREW[id])
     const { root } = parts
     // a soft ring in their colour so you can pick them out
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.3, 0.33, 56), this.glow(L.accent, 1.3, 0.85)); ring.rotation.x = -Math.PI / 2; ring.position.y = 0.012; root.add(ring)
@@ -1577,7 +1502,8 @@ export class OfficeEngine {
       // turn smoothly toward where they're facing
       let diff = b.face - b.root.rotation.y; diff = Math.atan2(Math.sin(diff), Math.cos(diff)); b.root.rotation.y += diff * Math.min(1, dt * 8)
       b.phase += dt * (walking ? 7.5 * Math.min(2.5, Math.sqrt(speed)) : 1)
-      const sw = walking ? Math.sin(b.phase) * 0.55 : 0
+      const sw = walking ? Math.sin(b.phase) * 0.44 : 0
+      b.legL.position.z = hipShift(sw); b.legR.position.z = hipShift(-sw) // hips roll with the step, so thighs stay inside the jacket
       b.inner.position.y = sitting ? -0.43 : walking ? Math.abs(Math.cos(b.phase)) * 0.025 : Math.sin(t * 1.6 + b.phase) * 0.003
       b.legL.rotation.x = sitting ? -Math.PI / 2 : sw; b.legR.rotation.x = sitting ? -Math.PI / 2 : -sw
       b.kneeL.rotation.x = sitting ? Math.PI / 2 : walking ? Math.max(0, sw) * 1.1 : 0; b.kneeR.rotation.x = sitting ? Math.PI / 2 : walking ? Math.max(0, -sw) * 1.1 : 0
@@ -1588,6 +1514,7 @@ export class OfficeEngine {
       b.elbowL.rotation.x = typing ? -1.05 + Math.sin(t * 9 + b.phase) * 0.05 : sitting ? -0.9 : walking ? -0.3 : -0.12
       b.elbowR.rotation.x = typing ? -1.05 + Math.sin(t * 9 + b.phase + 2) * 0.05 : sitting ? -0.9 : walking ? -0.3 : -0.12
       b.head.rotation.y = walking ? 0 : Math.sin(t * 0.3 + b.phase) * 0.15
+      this.blink(b.lids, t + ORDER.indexOf(b.id) * 1.37)
       const talked = this.state.talking.includes(b.id)
       b.ring.scale.setScalar(talked ? 1.15 + Math.sin(t * 6) * 0.08 : this.plans.get(b.id)?.act === 'work' ? 1.12 + Math.sin(t * 2.2) * 0.1 : 1)
     }
@@ -1630,7 +1557,7 @@ export class OfficeEngine {
       this.stepService(m, dt, t)
       if (this.receptionist) {
         const r = this.receptionist, cyc = t % 18, waving = cyc > 14
-        r.head.rotation.y = Math.sin(t * 0.4) * 0.35
+        r.head.rotation.y = Math.sin(t * 0.4) * 0.35; this.blink(r.lids, t + 0.6)
         r.armR.rotation.x = waving ? -2.6 : -0.35; r.armR.rotation.z = waving ? 0.25 + Math.sin(t * 9) * 0.25 : 0.05; r.elbowR.rotation.x = waving ? -0.3 : -1.1
         r.armL.rotation.x = -0.35; r.elbowL.rotation.x = -1.1
       }
