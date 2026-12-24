@@ -109,7 +109,7 @@ export async function contextBlock(userId: string): Promise<string> {
   const tz = (iso: string) => new Date(iso).toLocaleTimeString('en-CA', { timeZone: 'America/Edmonton', hour: 'numeric', minute: '2-digit' })
   return [
     rules.length ? `Rules Omar has taught you. Always follow them, they beat anything above:\n${rules.map(r => `- ${r.rule}`).join('\n')}` : '',
-    lessons.length ? `Lessons from your own nightly self-tests (follow them):\n${lessons.slice(0, 15).map(l => `- ${l.lesson}`).join('\n')}` : '',
+    lessons.length ? `Lessons from your own nightly self-tests (follow them, except where one clashes with an instruction above or a rule Omar taught you: those win):\n${lessons.slice(0, 15).map(l => `- ${l.lesson}`).join('\n')}` : '',
     facts.length ? `Things Omar has told you that stay true (use them, don't recite them):\n${facts.slice(0, 80).map(f => `- ${f.about && f.about !== 'general' ? `${f.about}: ` : ''}${f.fact}`).join('\n')}` : '',
     fresh.length ? `What you did lately (use this for "that", "it", "the draft", "send it"):\n${fresh.map(d => `- ${tz(d.at)} ${d.tool}: ${d.what}`).join('\n')}` : '',
   ].filter(Boolean).join('\n\n')
