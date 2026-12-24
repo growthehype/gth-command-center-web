@@ -34,6 +34,7 @@ Omar's CRM for Grow The Hype. Live at https://app.growthehype.ca. Everything in 
 ## Lessons learned the hard way (add to this list when something bites)
 - The writing model thinks before answering by default. On a small `max_tokens` budget the thinking can use it all and return no text. `askClaude` turns thinking off for jobs of 2000 tokens or less (falls back to low effort), so keep it that way.
 - `askClaude` heals rejected request fields (thinking, output_config, temperature) in up to three rounds. One round wasn't enough: a call needing two fixes failed, and Iris held work she couldn't review. Keep the loop.
+- The nightly exam's judge needs the full date with the year (Dec 24, 2026). Without it the model assumed 2025 and marked right answers about late tasks as wrong, and the lessons it drew from that went into Jarvis's prompt. The exam's evidence must also follow Omar's standing rules for Jarvis (the dogs' reminders aren't listed), or the nightly lessons teach Jarvis to break them.
 - Plain voice questions run with low effort: it was faster and scored better on the exam than full thinking.
 - Never let the model work out weekdays. Write them into the data ("Tue Dec 22") or give a list of days.
 - Gmail `internalDate` from `searchMessageMeta` is an ISO string, not milliseconds.
