@@ -512,15 +512,41 @@ async function getClientDocuments(userId: string, a: Args) {
 async function listTasks(userId: string, a: Args) {
   const sb = getAdminClient()
   const names = await clientNames(userId)
-  let q = sb.from('tasks').select('id, text, description, due_date, priority, done, client_id, completed_at').eq('user_id', userId)
+  let q = sb.from('tasks').select('id, text, description, due_date, priority, done, client_id, completed_at, tags', { count: 'exact' }).eq('user_id', userId)
   const status = a.status || 'open'
   if (status === 'open') q = q.eq('done', false)
   if (status === 'done') q = q.eq('done', true)
   if (a.client) q = q.eq('client_id', (await resolveClient(userId, a.client)).id)
   const before = date(a.due_before, 'due_before')
   if (before) q = q.lte('due_date', before)
-  const { data } = await q.order(status === 'done' ? 'completed_at' : 'due_date', { ascending: status !== 'done', nullsFirst: false }).limit(Math.min(Number(a.limit) || 50, 200))
-  return (data || []).map(x => ({ id: x.id, text: x.text, detail: x.description || undefined, due: x.due_date || null, priority: x.priority || null, done: !!x.done, client: names.get(x.client_id) || null }))
+  const { data, count } = await q.order(status === 'done' ? 'completed_at' : 'due_date', { ascending: status !== 'done', nullsFirst: false }).limit(Math.min(Number(a.limit) || 50, 200))
+  // Counts first and details kept short: tool results are cut at about 12k characters, and a busy
+  // client's full details ran past that, so Jarvis miscounted and said "the list was cut off" (Dec 25, 2026).
+  const rows = data || []
+  const now = today()
+  const waiting = (x: any) => String(x.tags || '').includes('waiting')
+  const late = (x: any) => !x.done && !!x.due_date && x.due_date < now && !waiting(x)
+  const one = !!a.client
+  const base = rows.map(x => ({
+    id: x.id, text: x.text, due: x.due_date || null,
+    ...(x.priority === 'high' || x.priority === 'urgent' ? { priority: x.priority } : {}),
+    ...(status !== 'open' ? { done: !!x.done } : {}),
+    ...(waiting(x) ? { waiting_on_them: true } : {}),
+    ...(late(x) ? { overdue: true } : {}),
+    ...(one ? {} : { client: names.get(x.client_id) || null }),
+  }))
+  // Share what room is left (about 10.5k characters in all) among the task details
+  const withDetail = rows.filter(x => x.description).length || 1
+  const cut = Math.max(0, Math.min(600, Math.floor((10500 - JSON.stringify(base).length) / withDetail) - 12))
+  const tasks = base.map((t, i) => rows[i].description && cut >= 30 ? { ...t, detail: String(rows[i].description).slice(0, cut) } : t)
+  return {
+    today: now,
+    ...(one ? { client: names.get(rows[0]?.client_id) || String(a.client) } : {}),
+    total: Math.max(count ?? rows.length, rows.length),
+    ...(status === 'open' ? { overdue: rows.filter(late).length, waiting_on_them: rows.filter(waiting).length } : {}),
+    note: `overdue = past due and not waiting on someone else.${(count ?? rows.length) > rows.length ? ` Showing the first ${rows.length} of ${count}; overdue and waiting counts cover only these.` : ' This is the complete list for the filter given.'}`,
+    tasks,
+  }
 }
 
 async function addTask(userId: string, a: Args) {
