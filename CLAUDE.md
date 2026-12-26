@@ -36,6 +36,7 @@ Omar's CRM for Grow The Hype. Live at https://app.growthehype.ca. Everything in 
 - `askClaude` heals rejected request fields (thinking, output_config, temperature) in up to three rounds. One round wasn't enough: a call needing two fixes failed, and Iris held work she couldn't review. Keep the loop.
 - Plain voice questions run with low effort: it was faster and scored better on the exam than full thinking.
 - Never let the model work out weekdays. Write them into the data ("Tue Dec 22") or give a list of days.
+- That goes for judges too (Dec 26, 2026). Jarvis's exam judge was told the date without the year and given bare due dates, so it called Dec 21 "almost a year away" and Dec 18 "still ahead", marked right answers wrong, and dragged Client Eastwood to 29. `dueNote` in jarvis-eval.ts now writes the weekday and "N days past" or "in N days" beside every date; any prompt that shows dates gives the full date with the year.
 - Gmail `internalDate` from `searchMessageMeta` is an ISO string, not milliseconds.
 - `listEvents` gives all-day events a `date`, no `start`. Filter by `e.date`, not by parsing `start`.
 - The inbox job must ignore DRAFT messages, or Omar's own drafts look like client emails.
